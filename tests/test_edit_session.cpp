@@ -188,6 +188,13 @@ TEST_CASE("saving, the modified flag and autosave recovery", "[edit]") {
     CHECK(fromAutosave.cut().clips.size() == 2);
     CHECK(fromAutosave.project().sources[0].file == fromFile.project().sources[0].file);
 
+    // Recovering opens the backup's contents as unsaved changes to the real file.
+    EditSession recoveredSession;
+    REQUIRE_FALSE(recoveredSession.openRecovered(file, *recovered));
+    CHECK(recoveredSession.cut().clips.size() == 2);
+    CHECK(recoveredSession.file() == file);
+    CHECK(recoveredSession.modified());
+
     // Saving makes the project file current and removes the autosave.
     REQUIRE_FALSE(t.session.save());
     CHECK_FALSE(EditSession::newerAutosave(file));

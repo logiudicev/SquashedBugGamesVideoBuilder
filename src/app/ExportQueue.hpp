@@ -1,0 +1,71 @@
+// Exports run as separate tbr_studio processes, one at a time. The window
+// stays responsive, a crash in an export cannot take the editor down, and
+// cancelling is immediate.
+#pragma once
+
+#include "core/OutputPreset.hpp"
+#include "core/Project.hpp"
+
+#include <filesystem>
+#include <string>
+#include <vector>
+
+struct SDL_Process;
+
+namespace tbr {
+
+struct ExportJob {
+    enum class State { Waiting, Running, Done, Failed, Cancelled };
+    std::string label;                 ///< "9:16 Vertical 4K"
+    std::string presetId;
+    std::filesystem::path output;
+    std::filesystem::path snapshot;    ///< Copy of the project as it was when export was pressed.
+    bool draft = false;
+    State state = State::Waiting;
+    double progress = 0.0;
+    std::string message;               ///< Last warning or the error.
+};
+
+class ExportQueue {
+public:
+    ExportQueue() = default;
+    ~ExportQueue();
+    ExportQueue(const ExportQueue&) = delete;
+    ExportQueue& operator=(const ExportQueue&) = delete;
+
+    /// Where the program, its assets and the brand profile are.
+    void configure(std::filesystem::path root, std::filesystem::path brandFile, std::string backend);
+
+    /// Queues one job per preset. The project is copied now, so later edits do
+    /// not affect exports already queued. Returns an error message or empty.
+    [[nodiscard]] std::string add(const Project& project, const std::string& cutId,
+                                  const std::vector<OutputPreset>& presets, const std::filesystem::path& folder,
+                                  bool draft);
+
+    /// Call every frame: starts the next job and reads progress.
+    void update();
+    void cancelAll();
+    void clearFinished();
+
+    [[nodiscard]] const std::vector<ExportJob>& jobs() const { return jobs_; }
+    [[nodiscard]] bool busy() const;
+
+private:
+    void startNext();
+    void finish(ExportJob& job, ExportJob::State state, const std::string& message);
+
+    std::filesystem::path root_, brandFile_;
+    std::string backend_ = "auto";
+    std::vector<ExportJob> jobs_;
+    SDL_Process* process_ = nullptr;
+    std::size_t running_ = 0;
+    std::string pending_;  ///< Output of the running process not yet split into lines.
+    int snapshotCounter_ = 0;
+};
+
+/// "TBR_<project>_<cut>_<preset>_<fps>fps_v01.mp4": the first version number
+/// not already used in `folder`.
+[[nodiscard]] std::filesystem::path exportFileName(const std::filesystem::path& folder, const Project& project,
+                                                   const std::string& cutId, const OutputPreset& preset);
+
+}  // namespace tbr

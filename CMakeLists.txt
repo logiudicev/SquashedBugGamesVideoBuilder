@@ -235,6 +235,10 @@ target_link_libraries(tbr_audio PUBLIC tbr_core PRIVATE tbr_warnings tbr_miniaud
 add_executable(tbr_studio
   src/app/Doctor.cpp
   src/app/Doctor.hpp
+  src/app/Editor.cpp
+  src/app/Editor.hpp
+  src/app/ExportQueue.cpp
+  src/app/ExportQueue.hpp
   src/app/StudioApp.cpp
   src/app/StudioApp.hpp
   src/app/main.cpp
@@ -297,7 +301,13 @@ if(TBR_BUILD_TESTS)
   # so they are a separate program: run it directly, or through
   # "xvfb-run" on a machine without a screen. TBR_TEST_BACKEND chooses the
   # graphics backend (default: auto).
-  add_executable(tbr_gpu_tests tests/gpu/test_compositor.cpp tests/gpu/test_project_renderer.cpp)
+  add_executable(tbr_gpu_tests
+    src/app/ExportQueue.cpp
+    tests/gpu/test_compositor.cpp
+    tests/gpu/test_export_queue.cpp
+    tests/gpu/test_project_renderer.cpp)
+  # The export test launches the application itself.
+  add_dependencies(tbr_gpu_tests tbr_studio)
   target_link_libraries(tbr_gpu_tests PRIVATE tbr_render tbr_warnings Catch2::Catch2)
   target_compile_definitions(tbr_gpu_tests PRIVATE TBR_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 

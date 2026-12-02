@@ -23,6 +23,10 @@ public:
     void newProject();
     /// Returns an error message, or nothing on success.
     [[nodiscard]] std::optional<std::string> open(const std::filesystem::path& file);
+    /// Opens the automatic backup of `file` as unsaved changes to `file`:
+    /// saving writes to `file`, and until then the session counts as modified.
+    [[nodiscard]] std::optional<std::string> openRecovered(const std::filesystem::path& file,
+                                                           const std::filesystem::path& autosave);
     [[nodiscard]] std::optional<std::string> save();
     [[nodiscard]] std::optional<std::string> saveAs(const std::filesystem::path& file);
     /// Writes "<file>.autosave" if there are unsaved changes since the last

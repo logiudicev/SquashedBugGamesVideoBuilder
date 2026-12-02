@@ -1,0 +1,100 @@
+// The export queue starts real tbr_studio processes; this test waits for them.
+
+#include "app/ExportQueue.hpp"
+#include "media/MediaInfo.hpp"
+#include "media/TestPattern.hpp"
+
+#include <SDL3/SDL.h>
+#include <catch2/catch_test_macros.hpp>
+
+#include <cstdlib>
+#include <filesystem>
+
+using namespace tbr;
+namespace fs = std::filesystem;
+
+TEST_CASE("exports run in the background, report progress and can be cancelled", "[export]") {
+    const fs::path dir = fs::temp_directory_path() / ("tbr_export_test_" + std::to_string(std::rand()));
+    fs::create_directories(dir);
+    media::MovieSettings source;
+    source.width = 320;
+    source.height = 180;
+    source.speed = media::EncodeSpeed::Draft;
+    REQUIRE(media::writeTestPattern(dir / "bars.mp4", source, 1).empty());
+
+    Project project;
+    project.name = "Queue test: demo";
+    project.sources.push_back({"bars", dir / "bars.mp4", false, 1.0, ColorOverride::Auto, RangeOverride::Auto});
+    Cut cut;
+    cut.id = "main";
+    Clip clip;
+    clip.id = "c1";
+    clip.source = "bars";
+    clip.durationFrames = 20;
+    cut.clips.push_back(clip);
+    cut.endCard.durationFrames = 10;
+    project.cuts.push_back(cut);
+
+    const char* backendEnv = std::getenv("TBR_TEST_BACKEND");
+    ExportQueue queue;
+    queue.configure(TBR_SOURCE_DIR, fs::path(TBR_SOURCE_DIR) / "config" / "brand_config.json",
+                    backendEnv && *backendEnv ? backendEnv : "auto");
+    CHECK(queue.add(project, "main", {}, dir / "out", true) == "choose at least one format to export");
+
+    const std::vector<OutputPreset> presets = {*findOutputPreset("16x9-1080p"), *findOutputPreset("9x16-1080p")};
+    REQUIRE(queue.add(project, "main", presets, dir / "out", true).empty());
+    REQUIRE(queue.jobs().size() == 2);
+    // Names are distinct, versioned, and free of characters that trouble file systems.
+    CHECK(queue.jobs()[0].output.filename() == "TBR_Queue-test-demo_main_16x9-1080p_60fps_v01.mp4");
+    CHECK(queue.jobs()[1].output.filename() == "TBR_Queue-test-demo_main_9x16-1080p_60fps_v01.mp4");
+
+    bool sawProgress = false;
+    for (int i = 0; i < 6000 && queue.busy(); ++i) {
+        queue.update();
+        if (queue.jobs()[0].state == ExportJob::State::Running && queue.jobs()[0].progress > 0.0) sawProgress = true;
+        SDL_Delay(20);
+    }
+    for (const ExportJob& job : queue.jobs()) {
+        INFO(job.label << ": " << job.message);
+        REQUIRE(job.state == ExportJob::State::Done);
+        const media::ProbeResult probed = media::probe(job.output);
+        REQUIRE(probed.ok());
+        CHECK(probed.info->video->duration == rates::fps60.timeOf(30));
+    }
+    CHECK(sawProgress);
+    CHECK(media::probe(queue.jobs()[1].output).info->video->height == 1920);
+    // The project snapshot is removed when the batch is finished.
+    int leftovers = 0;
+    for (const auto& entry : fs::directory_iterator(dir / "out")) leftovers += entry.path().extension() == ".tbrproj";
+    CHECK(leftovers == 0);
+
+    // A second export of the same thing gets the next version number.
+    REQUIRE(queue.add(project, "main", {presets[0]}, dir / "out", true).empty());
+    CHECK(queue.jobs().back().output.filename() == "TBR_Queue-test-demo_main_16x9-1080p_60fps_v02.mp4");
+    // Cancel it as soon as it is running: nothing may be left behind.
+    for (int i = 0; i < 500 && queue.jobs().back().state == ExportJob::State::Waiting; ++i) {
+        queue.update();
+        SDL_Delay(5);
+    }
+    queue.cancelAll();
+    CHECK(queue.jobs().back().state == ExportJob::State::Cancelled);
+    CHECK_FALSE(queue.busy());
+    CHECK_FALSE(fs::exists(queue.jobs().back().output));
+    fs::path part = queue.jobs().back().output;
+    part += ".part";
+    CHECK_FALSE(fs::exists(part));
+
+    // A broken project fails with the reason, and the queue carries on.
+    Project broken = project;
+    broken.sources[0].file = dir / "missing.mp4";
+    REQUIRE(queue.add(broken, "main", {presets[0]}, dir / "out", true).empty());
+    for (int i = 0; i < 3000 && queue.busy(); ++i) {
+        queue.update();
+        SDL_Delay(10);
+    }
+    CHECK(queue.jobs().back().state == ExportJob::State::Failed);
+    CHECK(queue.jobs().back().message.find("cannot open") != std::string::npos);
+    queue.clearFinished();
+    CHECK(queue.jobs().empty());
+    fs::remove_all(dir);
+}

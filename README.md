@@ -6,24 +6,27 @@ adjust it, and exports mastered videos for every common aspect ratio at up to 4K
 
 Standalone C++20 program for Windows, macOS and Linux, built with CMake and vcpkg.
 
-**Status: milestones 0 to 2 of 7.** In place and tested: the build system and every
+**Status: milestones 0 to 3 of 7.** In place and tested: the build system and every
 third-party library, the exact timebase, output formats, the brand profile, the
 application shell, and the media layer (reading any capture with frame-rate conform
 and correct colour, sample-exact sound, writing H.264/AAC MP4 and ProRes/PCM MOV), and
 the GPU compositor (a project file rendered offscreen at any size up to 4K, with
 pixel-sharp or smooth scaling, fill or blurred-fit framing per output shape, kerned
 text with outline and shadow, logos, a colour grade from a `.cube` table, and the
-end card). The timeline editor, footage
-and music analysis, automatic editing and sound design are the following milestones. The full plan, the technology choices and the open
+end card), and the editor (drop footage in, play it with sound in any format, adjust
+clips, framing, text and the end card with unlimited undo, export every format in the
+background). Footage and music analysis, automatic beat-synced editing and sound
+design are the following milestones: until then, the editor starts each clip at the
+first four seconds of its footage and you choose the moments yourself. The full plan, the technology choices and the open
 questions are in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
 
-![The application shell: end-card preview, brand profile and system check](docs/images/studio-shell.png)
+![The editor: preview, timeline, inspector and export](docs/images/editor.png)
 
 What you can run today:
 
 | Command | What it does |
 | --- | --- |
-| `tbr_studio` | Opens the application shell: end-card preview in every output format, brand profile, system check |
+| `tbr_studio [project.tbrproj]` | Opens the editor |
 | `tbr_studio --doctor` | Checks every library, encoder, decoder, bundled font and the brand profile |
 | `tbr_studio --doctor --gpu` | Also starts the GPU backend and renders a 3840x2160 16-bit frame offscreen, the path 4K export will use |
 | `tbr_studio --list-presets` | Prints the output formats |
@@ -243,6 +246,36 @@ Then the application itself:
 ./build/debug/bin/tbr_studio
 ```
 
+### Using the editor
+
+1. **Drop gameplay captures onto the window** (or *Timeline > Add footage*). Each one
+   becomes a clip at the end of the timeline. Drop an audio file to set the music.
+2. **Choose a format** above the preview and press **Space** to play. Sound and
+   picture stay in step because the picture follows the sound card's clock.
+3. **Click a clip** to adjust it in the Inspector: where it starts in the footage,
+   its length, speed, framing for the format you are looking at (each output shape
+   keeps its own), its sound, and whether the footage is pixel art.
+4. **Add text** puts a callout at the playhead; click it to edit the words, style,
+   position and timing. With nothing selected the Inspector shows the project: name,
+   music, end card.
+5. **Export** ticks: the formats you want, then one button. Exports run in the
+   background, one after another, as files named
+   `TBR_<project>_<cut>_<format>_<fps>fps_v01.mp4` that never overwrite each other.
+
+Clips sit end to end: removing, trimming or reordering one closes the gap by itself.
+Everything can be undone (Ctrl+Z, Ctrl+Shift+Z). The project is backed up every 30
+seconds beside its file, and the editor offers the backup if it is newer when you
+open the project again.
+
+| Key | Action |
+| --- | --- |
+| Space | Play or pause |
+| Left, Right (with Shift: 10 frames) | Step one frame |
+| Home, End | Start, end |
+| Delete | Remove the selected clip or text |
+| Ctrl+S, Ctrl+O | Save, open |
+| Ctrl+Z, Ctrl+Shift+Z | Undo, redo |
+
 Command-line options:
 
 | Option | Meaning |
@@ -391,7 +424,8 @@ src/media/                          FFmpeg: probe, decode, conform, encode, tran
 src/graphics/                       text rasterising (FreeType + HarfBuzz)
 src/render/                         GPU device, compositor, project renderer
 src/ui/                             Dear ImGui renderer for bgfx
-src/app/                            entry point, system check, application shell
+src/audio/                          preview sound output
+src/app/                            entry point, editor, export queue, system check
 src/platform/                       locating resources at run time
 third_party/imgui_backends/         Dear ImGui SDL3 platform files
 tests/                              unit tests

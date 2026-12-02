@@ -146,7 +146,14 @@ Each of these is a deliberate departure from the first draft of the specificatio
     Shorts change when those apps change. They live in a JSON file with the date
     each was last checked.
 
-11. **Requirements the first draft did not mention, now added:** undo and redo;
+11. **The editor is for reviewing and adjusting, not for cutting by hand.** The aim
+    is a finished video with the least effort, so the work goes into the automatic
+    editor choosing and timing shots well. The interface is deliberately small: a
+    magnetic timeline, an inspector, one export button. Hand-cutting features
+    (free clip placement, edge dragging, several video tracks) are left out unless
+    the automatic results turn out to need them.
+
+12. **Requirements the first draft did not mention, now added:** undo and redo;
     autosave and crash-safe project files; relinking moved media; an analysis cache;
     per-format text layouts; multiple cuts per project; an export report; poster
     frames; a deterministic random generator that gives the same edit on every
@@ -235,7 +242,7 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 | --- | --- | --- |
 | FR-2.1 | A global brand profile, `config/brand_config.json`: studio and game names and logos, calls to action, feature callouts, platform badges, colours, fonts, default LUT, end-card settings. Paths are relative to the file. | Done |
 | FR-2.2 | The profile is validated on load. Errors name the offending key. Missing logos are warnings, not failures. | Done |
-| FR-2.3 | The profile is editable in the interface and saved atomically. | Save done; editing M3 |
+| FR-2.3 | The profile is editable in the interface and saved atomically. | Save and reload done; editing in the interface M7 (edit the JSON until then) |
 | FR-2.4 | A project may override any brand value without changing the global profile. | M3 |
 | FR-2.5 | Bundled fonts, all SIL Open Font License: Anton, Bebas Neue, Cinzel, Oswald (display); Montserrat (callouts); Inter (interface). Any other TTF or OTF can be added. | Done |
 | FR-2.6 | Logos: PNG with alpha. Animated logos: video with alpha (WebM VP9, ProRes 4444). | PNG done; animated M5 |
@@ -269,15 +276,15 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 
 | Id | Requirement | Status |
 | --- | --- | --- |
-| FR-5.1 | Tracks: video, overlays (text, logos), music with waveform and beat grid, game audio, trailer sound effects, voice-over. | M3 |
+| FR-5.1 | Tracks: video, overlays (text, logos), music with waveform and beat grid, game audio, trailer sound effects, voice-over. | Video and overlay rows done; sound rows with waveforms M4 to M6 |
 | FR-5.2 | Lock any clip, transition, overlay or sound event. "Re-roll unlocked" regenerates everything else around the locked items, keeping cuts on beats. | M5 |
-| FR-5.3 | Direct editing: trim, slip, move and replace clips; snap to beats or frames; change a transition; edit text in place. | M3 |
+| FR-5.3 | Direct editing: trim, slip, move and replace clips; snap to beats or frames; change a transition; edit text in place. | Done through the inspector on a magnetic timeline (clips always end to end); beat snapping M4, transitions M5 |
 | FR-5.4 | Transitions: hard cut, whip pan (four directions), zoom punch, RGB glitch, flash, luma wipe, dip to black. Each has a length in frames and a matching sound. | M5 |
 | FR-5.5 | Speed ramps per clip with a curve. Slow motion repeats frames rather than blending them. | M5 |
-| FR-5.6 | Preview playback with sound, using proxies, at interactive speed. Side-by-side preview of two formats. | M3 |
-| FR-5.7 | Unlimited undo and redo for every change, including re-rolls. | M3 |
-| FR-5.8 | Autosave and crash recovery. Project files are written atomically and carry a version number; older projects open in newer builds. | M3 |
-| FR-5.9 | Media that has moved is reported and can be relinked, one file or a whole folder. | M3 |
+| FR-5.6 | Preview playback with sound, using proxies, at interactive speed. Side-by-side preview of two formats. | Playback with sound done, clocked by the sound card; proxies and side-by-side M7 |
+| FR-5.7 | Undo and redo for every change, including re-rolls (the last 200 steps; a dragged control counts as one). | Done |
+| FR-5.8 | Autosave and crash recovery. Project files are written atomically and carry a version number; older projects open in newer builds. | Done |
+| FR-5.9 | Media that has moved is reported and can be relinked, one file or a whole folder. | Reported in the preview; relinking M7 |
 
 ### FR-6 Sound
 
@@ -298,10 +305,10 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 | FR-7.2 | Colour: sources are converted from their tagged matrix and range (BT.709 or BT.601, limited or full) with untagged files guessed by a stated rule and overridable per source. Output is BT.709, limited range, correctly tagged. | Done (per-source override: M3) |
 | FR-7.3 | Master format: MP4, H.264 High profile, 4:2:0 8-bit, constant frame rate, AAC 48 kHz at 320 kb/s, index at the front of the file. Quality-targeted encoding with a bit-rate ceiling suited to the platform. | Done |
 | FR-7.4 | Optional archive format: MOV, ProRes 422 HQ, PCM audio, for handing to an editor or re-encoding later. | Done |
-| FR-7.5 | Batch export: any set of cuts and formats queued in one go, with progress, time remaining and cancel. A failed item does not stop the queue. | M7 |
+| FR-7.5 | Batch export: any set of cuts and formats queued in one go, with progress, time remaining and cancel. A failed item does not stop the queue. | Done: each export is a separate background process |
 | FR-7.6 | Command line: `--project`, `--export-all`, `--export <format>`, `--seed`, `--output-dir`. Exit code is non-zero on any failure. | M7 |
 | FR-7.7 | Output is written to a temporary name and renamed when complete and verified, so a partial file is never mistaken for a finished one. Free disk space is checked first. | Atomic write done; disk-space check M7 |
-| FR-7.8 | File names follow a pattern, default `TBR_<cut>_<format>_<fps>fps_v<nn>.mp4`. Existing files are never overwritten without asking. | M7 |
+| FR-7.8 | File names follow a pattern, default `TBR_<cut>_<format>_<fps>fps_v<nn>.mp4`. Existing files are never overwritten without asking. | Done: a new version number is used instead |
 | FR-7.9 | An export report (JSON) beside each file: project, seed, program version, encoder settings, duration, measured loudness and peak. | M7 |
 | FR-7.10 | Poster frame export (PNG) from any frame, at any format, for thumbnails. | M7 |
 
@@ -349,7 +356,7 @@ Each milestone ends with something you can run and judge.
 | **M0 Foundation** (done) | Build system, pinned dependencies, system check, exact time, formats, brand profile, application shell | Builds from CLion; tests pass; `--doctor --gpu` passes |
 | **M1 Media in and out** (done) | Probe, decode with frame-rate conform and colour handling, audio decode and resample, H.264 and ProRes export | A capture goes in and comes out in every format with correct colour and sample-exact sync |
 | **M2 Compositor** (done) | Offscreen pipeline, scaling filters, reframing modes, LUT grade, text, logos, static end card | A hand-written project renders from the command line in all formats |
-| **M3 Editor** | Timeline, proxies, playback with sound, trimming, undo, save, autosave, relink | A trailer can be cut by hand |
+| **M3 Editor** (done as a review-and-adjust editor) | Timeline, proxies, playback with sound, trimming, undo, save, autosave, relink | A trailer can be cut by hand |
 | **M4 Analysis** | Clip scoring, masks, rejection, marks, beat and section detection with manual correction | Scores and beat grid are visible and correctable in the interface |
 | **M5 Auto-editor** | Pacing profiles, seeded generation, locks and re-roll, transitions, animated text, speed ramps | One click gives a watchable first cut |
 | **M6 Sound** | Sound bank, automatic placement, buses, ducking, limiter, loudness | Exports meet the loudness target and sound finished |

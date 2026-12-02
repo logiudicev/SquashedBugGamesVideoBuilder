@@ -37,6 +37,13 @@ int main(int argc, char** argv) {
     cli.add_option("--root", rootText, "Folder that contains assets/ and config/ (default: found automatically)");
     cli.add_option("--brand", brandText, "Brand profile to load (default: <root>/config/brand_config.json)");
     cli.add_option("--backend", backend, std::string("GPU backend: ") + tbr::GpuDevice::backendNames());
+    std::string projectText;
+    cli.add_option("project-file", projectText, "A .tbrproj file to open in the editor");
+    int screenshotFrame = 8;
+    bool autoPlay = false;
+    cli.add_option("--screenshot-frame", screenshotFrame, "With --screenshot: which interface frame to capture")
+        ->group("Diagnostics");
+    cli.add_flag("--play", autoPlay, "Start playing as soon as the project is open")->group("Diagnostics");
     cli.add_option("--screenshot", screenshotText, "Open the interface, save a PNG of it to this file and exit")
         ->group("Diagnostics");
 
@@ -92,6 +99,9 @@ int main(int argc, char** argv) {
     renderCommand->add_flag("--prores", renderProRes, "Write ProRes 422 HQ with PCM sound instead of H.264");
     renderCommand->add_flag("--draft", renderDraft, "Encode fast instead of at master quality");
     renderCommand->add_option("--quality", renderQuality, "H.264 quality level, lower is better (default 15)");
+    bool renderProgressLines = false;
+    renderCommand->add_flag("--progress-lines", renderProgressLines,
+                            "Print progress as lines (\"progress 0.42\") on standard output, for other programs to read");
     renderCommand->add_option("--encoder", renderEncoder, "Force an H.264 encoder, e.g. h264_nvenc");
 
     CLI11_PARSE(cli, argc, argv);
@@ -135,8 +145,13 @@ int main(int argc, char** argv) {
         options.progress = [&](double progress) {
             const int percent = static_cast<int>(progress * 100.0);
             if (percent != lastPercent) {
-                std::fprintf(stderr, "\r%3d %%", percent);
-                std::fflush(stderr);
+                if (renderProgressLines) {
+                    std::printf("progress %.2f\n", progress);
+                    std::fflush(stdout);
+                } else {
+                    std::fprintf(stderr, "\r%3d %%", percent);
+                    std::fflush(stderr);
+                }
                 lastPercent = percent;
             }
             return true;
@@ -149,7 +164,7 @@ int main(int argc, char** argv) {
             if (error.empty()) error = tbr::media::savePng(picture, tbr::pathFromUtf8(renderOutput));
         } else {
             error = tbr::renderCut(*loaded.project, *brand.config, tbr::pathFromUtf8(renderOutput), options, report);
-            std::fputc('\n', stderr);
+            if (!renderProgressLines) std::fputc('\n', stderr);
         }
         for (const std::string& warning : report.warnings) std::fprintf(stderr, "warning: %s\n", warning.c_str());
         if (!error.empty()) {
@@ -288,5 +303,8 @@ int main(int argc, char** argv) {
     options.brandFile = brandFile;
     options.backend = backend;
     options.screenshot = tbr::pathFromUtf8(screenshotText);
+    options.project = tbr::pathFromUtf8(projectText);
+    options.screenshotFrame = screenshotFrame;
+    options.autoPlay = autoPlay;
     return tbr::runStudio(options);
 }

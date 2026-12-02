@@ -52,6 +52,14 @@ std::optional<std::string> EditSession::open(const fs::path& file) {
     return std::nullopt;
 }
 
+std::optional<std::string> EditSession::openRecovered(const fs::path& file, const fs::path& autosave) {
+    ProjectLoadResult loaded = loadProject(autosave);
+    if (!loaded.ok()) return loaded.error;
+    reset(std::move(*loaded.project), file);
+    ++revision_;  // differs from what is on disk under `file`
+    return std::nullopt;
+}
+
 std::optional<std::string> EditSession::save() {
     if (file_.empty()) return "the project has no file name yet";
     if (auto error = saveProject(project_, file_)) return error;

@@ -1,0 +1,1054 @@
+#include "app/Editor.hpp"
+
+#include "core/Log.hpp"
+#include "core/PathText.hpp"
+#include "media/AudioReader.hpp"
+#include "ui/ImGuiBgfx.hpp"
+#include "version.hpp"
+
+#include <SDL3/SDL.h>
+#include <imgui_internal.h>
+#include <imgui_stdlib.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <format>
+
+namespace tbr {
+namespace {
+
+namespace fs = std::filesystem;
+
+constexpr int kPreviewLongSide = 960;
+constexpr ImVec4 kErrorColor{1.0f, 0.45f, 0.40f, 1.0f};
+constexpr ImVec4 kWarnColor{1.0f, 0.78f, 0.35f, 1.0f};
+constexpr ImVec4 kOkColor{0.45f, 0.85f, 0.50f, 1.0f};
+
+const SDL_DialogFileFilter kProjectFilter[] = {{"TBR Trailer Studio project", "tbrproj"}};
+const SDL_DialogFileFilter kVideoFilter[] = {{"Video", "mp4;mov;mkv;webm;avi;m4v;ts;flv"}, {"All files", "*"}};
+const SDL_DialogFileFilter kAudioFilter[] = {{"Audio", "wav;flac;mp3;ogg;opus;m4a;aac"}, {"All files", "*"}};
+
+std::string timecode(std::int64_t frame, Rate rate) {
+    const double fps = rate.perSecond();
+    const auto perSecond = static_cast<std::int64_t>(std::llround(fps));
+    const std::int64_t seconds = perSecond > 0 ? frame / perSecond : 0;
+    return std::format("{:02}:{:02}.{:02}", seconds / 60, seconds % 60, perSecond > 0 ? frame % perSecond : 0);
+}
+
+std::string fileLabel(const fs::path& file) { return pathToUtf8(file.filename()); }
+
+bool isVideoFile(const fs::path& file) {
+    std::string ext = pathToUtf8(file.extension());
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    for (const char* known : {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".ts", ".flv"}) {
+        if (ext == known) return true;
+    }
+    return false;
+}
+
+bool isAudioFile(const fs::path& file) {
+    std::string ext = pathToUtf8(file.extension());
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    for (const char* known : {".wav", ".flac", ".mp3", ".ogg", ".opus", ".m4a", ".aac"}) {
+        if (ext == known) return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+Editor::Editor(const StudioOptions& options, SDL_Window* window) : options_(options), window_(window) {
+    brand_ = loadBrandConfig(options_.brandFile);
+    if (!brand_.ok()) log::error("brand profile: {}", brand_.error);
+    checks_ = runSystemChecks({options_.root, options_.brandFile});
+    exports_.configure(options_.root, options_.brandFile, options_.backend);
+
+    const auto presets = outputPresets();
+    exportPresets_.assign(presets.size(), false);
+    for (std::size_t i = 0; i < presets.size(); ++i) {
+        // A sensible first choice: the 4K landscape master, plus the vertical
+        // and square formats at the size their platforms actually show.
+        const std::string_view id = presets[i].id;
+        exportPresets_[i] = id == "16x9-2160p" || id == "9x16-1080p" || id == "1x1-1080p";
+    }
+    audioProblem_ = audio_.start();
+    if (!audioProblem_.empty()) log::warn("{}", audioProblem_);
+    if (!options_.project.empty()) openProject(options_.project, true);
+}
+
+Editor::~Editor() {
+    exports_.cancelAll();
+    audio_.stop();
+}
+
+void Editor::releaseGpu() {
+    pause();
+    renderer_.reset();
+}
+
+std::string Editor::windowTitle() const {
+    std::string title = session_.project().name;
+    if (!session_.file().empty()) title += " (" + fileLabel(session_.file()) + ")";
+    if (session_.modified()) title += " *";
+    return title + " - TBR Trailer Studio";
+}
+
+const OutputPreset& Editor::preset() const { return outputPresets()[static_cast<std::size_t>(presetIndex_)]; }
+
+fs::path Editor::defaultExportFolder() const {
+    if (!session_.file().empty()) return session_.file().parent_path() / "exports";
+    if (const char* videos = SDL_GetUserFolder(SDL_FOLDER_VIDEOS)) return pathFromUtf8(videos) / "TBR Trailer Studio";
+    return fs::current_path() / "exports";
+}
+
+void Editor::status(const std::string& message, bool isError) {
+    statusText_ = message;
+    statusIsError_ = isError;
+    statusTicks_ = SDL_GetTicks();
+    if (isError) {
+        log::error("{}", message);
+    } else {
+        log::info("{}", message);
+    }
+}
+
+const media::MediaInfo* Editor::sourceInfo(const std::string& sourceId) {
+    const ProjectSource* source = session_.project().findSource(sourceId);
+    if (!source) return nullptr;
+    const std::string key = pathToUtf8(source->file);
+    auto it = probes_.find(key);
+    if (it == probes_.end()) it = probes_.emplace(key, media::probe(source->file)).first;
+    return it->second.ok() ? &*it->second.info : nullptr;
+}
+
+// --- files -------------------------------------------------------------------
+
+void Editor::dialogCallback(void* userdata, const char* const* files, int) {
+    // May be called from another thread: only queue the result here.
+    auto* request = static_cast<std::pair<Editor*, DialogKind>*>(userdata);
+    DialogResult result{request->second, {}};
+    for (const char* const* file = files; file && *file; ++file) result.paths.emplace_back(*file);
+    {
+        const std::lock_guard lock(request->first->dialogMutex_);
+        request->first->dialogResults_.push_back(std::move(result));
+    }
+    delete request;
+}
+
+void Editor::showDialog(DialogKind kind) {
+    auto* request = new std::pair<Editor*, DialogKind>(this, kind);
+    const std::string folder = session_.file().empty() ? std::string{} : pathToUtf8(session_.file().parent_path());
+    const char* start = folder.empty() ? nullptr : folder.c_str();
+    switch (kind) {
+        case DialogKind::OpenProject: SDL_ShowOpenFileDialog(dialogCallback, request, window_, kProjectFilter, 1, start, false); break;
+        case DialogKind::SaveProject: SDL_ShowSaveFileDialog(dialogCallback, request, window_, kProjectFilter, 1, start); break;
+        case DialogKind::AddFootage: SDL_ShowOpenFileDialog(dialogCallback, request, window_, kVideoFilter, 2, start, true); break;
+        case DialogKind::ChooseMusic: SDL_ShowOpenFileDialog(dialogCallback, request, window_, kAudioFilter, 2, start, false); break;
+        case DialogKind::ExportFolder: SDL_ShowOpenFolderDialog(dialogCallback, request, window_, start, false); break;
+    }
+}
+
+void Editor::handleDialogResults() {
+    std::vector<DialogResult> results;
+    {
+        const std::lock_guard lock(dialogMutex_);
+        results.swap(dialogResults_);
+    }
+    for (const DialogResult& result : results) {
+        if (result.paths.empty()) continue;  // cancelled
+        switch (result.kind) {
+            case DialogKind::OpenProject: openProject(pathFromUtf8(result.paths.front()), true); break;
+            case DialogKind::SaveProject: {
+                fs::path file = pathFromUtf8(result.paths.front());
+                if (file.extension() != ".tbrproj") file += ".tbrproj";
+                if (auto error = session_.saveAs(file)) {
+                    status(*error, true);
+                } else {
+                    status("Saved " + fileLabel(file));
+                }
+                break;
+            }
+            case DialogKind::AddFootage:
+                for (const std::string& path : result.paths) addFootage(path, true);
+                break;
+            case DialogKind::ChooseMusic:
+                session_.setMusic(pathFromUtf8(result.paths.front()), session_.project().musicGainDb, Time{});
+                break;
+            case DialogKind::ExportFolder: exportFolder_ = pathFromUtf8(result.paths.front()); break;
+        }
+    }
+}
+
+void Editor::openProject(const fs::path& file, bool checkAutosave) {
+    if (checkAutosave) {
+        if (const auto autosave = EditSession::newerAutosave(file)) {
+            recoverFile_ = file;
+            recoverAutosave_ = *autosave;
+            return;  // the recovery popup decides which one to open
+        }
+    }
+    pause();
+    if (auto error = session_.open(file)) {
+        status(*error, true);
+        return;
+    }
+    selectedClip_.clear();
+    selectedOverlay_.clear();
+    selectedEndCard_ = false;
+    frame_ = 0;
+    exportFolder_.clear();
+    status("Opened " + fileLabel(file));
+}
+
+void Editor::saveOrAsk() {
+    if (session_.file().empty()) {
+        showDialog(DialogKind::SaveProject);
+    } else if (auto error = session_.save()) {
+        status(*error, true);
+    } else {
+        status("Saved " + fileLabel(session_.file()));
+    }
+}
+
+void Editor::addFootage(const std::string& path, bool appendClip) {
+    const fs::path file = pathFromUtf8(path);
+    const media::ProbeResult probed = media::probe(file);
+    if (!probed.ok()) {
+        status(probed.error, true);
+        return;
+    }
+    if (!probed.info->video) {
+        status(fileLabel(file) + " has no picture; to use it as music, choose it under Project > Music", true);
+        return;
+    }
+    if (probed.info->video->hdr) {
+        status(fileLabel(file) + " is HDR, which is not supported; record in SDR", true);
+        return;
+    }
+    const std::string id = session_.addSource(file);
+    if (id.empty()) return;
+    if (appendClip) {
+        // Until the automatic editor chooses the moments, start with the
+        // first four seconds; trim in the inspector.
+        const Rate rate = session_.project().frameRate;
+        const std::int64_t available = std::max<std::int64_t>(1, rate.indexAt(probed.info->video->duration));
+        const std::int64_t length = std::min<std::int64_t>(available, rate.indexAt(Time::fromSeconds(4)));
+        selectedClip_ = session_.appendClip(id, Time{}, length);
+        selectedOverlay_.clear();
+        selectedEndCard_ = false;
+    }
+    status("Added " + fileLabel(file));
+}
+
+void Editor::fileDropped(const std::string& path) {
+    const fs::path file = pathFromUtf8(path);
+    if (file.extension() == ".tbrproj") {
+        openProject(file, true);
+    } else if (isAudioFile(file) && !isVideoFile(file)) {
+        session_.setMusic(file, session_.project().musicGainDb, Time{});
+        status("Music set to " + fileLabel(file));
+    } else {
+        addFootage(path, true);
+    }
+}
+
+// --- preview and playback ------------------------------------------------------
+
+void Editor::ensureRenderer() {
+    if (renderer_ && rendererRevision_ == session_.revision() && rendererPreset_ == presetIndex_) return;
+    if (!brand_.ok()) {
+        previewError_ = "The brand profile could not be loaded: " + brand_.error;
+        renderer_.reset();
+        return;
+    }
+    const bool wasPlaying = playing_;
+    pause();
+    rendererRevision_ = session_.revision();
+    rendererPreset_ = presetIndex_;
+    renderer_.reset();
+    previewError_.clear();
+    totalFrames_ = session_.cut().totalFrames();
+    if (session_.cut().clips.empty()) return;
+
+    RenderOptions options;
+    options.cutId = session_.cut().id;
+    options.preset = preset();
+    // The preview is the same picture at a smaller size.
+    const double scale = static_cast<double>(kPreviewLongSide) / std::max(options.preset.width, options.preset.height);
+    options.preset.width = std::max(2, static_cast<int>(std::lround(options.preset.width * scale / 2.0)) * 2);
+    options.preset.height = std::max(2, static_cast<int>(std::lround(options.preset.height * scale / 2.0)) * 2);
+    auto renderer = std::make_unique<CutRenderer>(session_.project(), *brand_.config, options);
+    if (std::string error = renderer->prepare(); !error.empty()) {
+        previewError_ = error;
+        return;
+    }
+    totalFrames_ = renderer->totalFrames();
+    frame_ = std::clamp<std::int64_t>(frame_, 0, std::max<std::int64_t>(totalFrames_ - 1, 0));
+    renderer_ = std::move(renderer);
+    (void)wasPlaying;
+}
+
+void Editor::play() {
+    if (!renderer_ || totalFrames_ <= 0) return;
+    if (frame_ >= totalFrames_ - 1) frame_ = 0;
+    audio_.clear();
+    playing_ = true;
+    playStartFrame_ = queuedFrame_ = frame_;
+    playStartTicks_ = SDL_GetTicksNS();
+}
+
+void Editor::pause() {
+    if (!playing_) return;
+    playing_ = false;
+    audio_.clear();
+}
+
+void Editor::seek(std::int64_t frame) {
+    pause();
+    frame_ = std::clamp<std::int64_t>(frame, 0, std::max<std::int64_t>(totalFrames_ - 1, 0));
+}
+
+void Editor::updatePlayback() {
+    if (!playing_ || !renderer_) return;
+    const Rate rate = session_.project().frameRate;
+    // Keep about a tenth of a second of sound queued ahead of the device.
+    while (queuedFrame_ < totalFrames_ && audio_.queued() < 4800) {
+        if (std::string error = renderer_->mixAudio(queuedFrame_, mixBuffer_); !error.empty()) {
+            status(error, true);
+            pause();
+            return;
+        }
+        if (audio_.running() && audio_.push(mixBuffer_) < mixBuffer_.size() / 2) break;
+        ++queuedFrame_;
+        if (!audio_.running()) break;  // nothing consumes the queue; mix only to stay in step
+    }
+    std::int64_t now;
+    if (audio_.running()) {
+        // The sound card is the clock: the picture shows whichever frame the
+        // sample now being played belongs to.
+        const Time elapsed = media::kAudioRate.timeOf(audio_.played());
+        now = rate.indexAt(rate.timeOf(playStartFrame_) + elapsed);
+        if (queuedFrame_ >= totalFrames_ && audio_.queued() == 0) now = totalFrames_;
+    } else {
+        const double seconds = static_cast<double>(SDL_GetTicksNS() - playStartTicks_) / 1e9;
+        now = playStartFrame_ + static_cast<std::int64_t>(seconds * rate.perSecond());
+        queuedFrame_ = now;
+    }
+    if (now >= totalFrames_) {
+        frame_ = totalFrames_ - 1;
+        pause();
+    } else {
+        frame_ = now;
+    }
+}
+
+void Editor::previewPanel() {
+    ImGui::Begin("Preview");
+    const auto presets = outputPresets();
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 13);
+    if (ImGui::BeginCombo("##format", std::string(preset().label).c_str())) {
+        for (int i = 0; i < static_cast<int>(presets.size()); ++i) {
+            if (ImGui::Selectable(std::string(presets[static_cast<std::size_t>(i)].label).c_str(), i == presetIndex_)) presetIndex_ = i;
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::SameLine();
+    ImGui::Checkbox("Safe area", &showSafeArea_);
+    ImGui::SameLine();
+    ImGui::TextDisabled("%d x %d  -  %s", preset().width, preset().height, std::string(preset().platforms).c_str());
+
+    ensureRenderer();
+    if (autoPlay_ && renderer_) {
+        autoPlay_ = false;
+        play();
+    }
+    updatePlayback();
+
+    const float transportHeight = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y;
+    ImVec2 area = ImGui::GetContentRegionAvail();
+    area.y -= transportHeight;
+    if (area.x > 16 && area.y > 16) {
+        const float fit = std::min(area.x / static_cast<float>(preset().width), area.y / static_cast<float>(preset().height));
+        const ImVec2 size(static_cast<float>(preset().width) * fit, static_cast<float>(preset().height) * fit);
+        const ImVec2 origin = ImGui::GetCursorScreenPos();
+        const ImVec2 min(std::floor(origin.x + (area.x - size.x) * 0.5f), std::floor(origin.y + (area.y - size.y) * 0.5f));
+        const ImVec2 max(min.x + size.x, min.y + size.y);
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        draw->AddRectFilled(min, max, IM_COL32(0, 0, 0, 255));
+
+        bgfx::TextureHandle texture = BGFX_INVALID_HANDLE;
+        bool flipped = false;
+        std::string error = previewError_;
+        if (renderer_ && error.empty()) error = renderer_->drawFrameLive(frame_, texture, flipped);
+        if (bgfx::isValid(texture) && error.empty()) {
+            draw->AddImage(imgui_bgfx::textureId(texture), min, max, ImVec2(0, flipped ? 1.0f : 0.0f),
+                           ImVec2(1, flipped ? 0.0f : 1.0f));
+        } else {
+            const char* hint = !error.empty() ? error.c_str()
+                                              : "Drop gameplay captures here,\nor use Footage > Add footage";
+            const ImVec2 textSize = ImGui::CalcTextSize(hint, nullptr, false, size.x * 0.8f);
+            ImGui::SetCursorScreenPos(ImVec2(min.x + (size.x - textSize.x) * 0.5f, min.y + (size.y - textSize.y) * 0.5f));
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + size.x * 0.8f);
+            ImGui::TextColored(error.empty() ? ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled) : kErrorColor, "%s", hint);
+            ImGui::PopTextWrapPos();
+        }
+        if (showSafeArea_) {
+            // Same margins the renderer keeps text inside (see ProjectRenderer::safeArea).
+            const bool vertical = preset().height > preset().width;
+            const float mx = size.x * 0.07f, mt = size.y * (vertical ? 0.12f : 0.07f), mb = size.y * (vertical ? 0.20f : 0.07f);
+            draw->AddRect(ImVec2(min.x + mx, min.y + mt), ImVec2(max.x - mx, max.y - mb), IM_COL32(255, 255, 255, 90));
+        }
+        draw->AddRect(min, max, IM_COL32(255, 255, 255, 40));
+        ImGui::SetCursorScreenPos(origin);
+        ImGui::Dummy(area);
+    }
+
+    // Transport
+    const Rate rate = session_.project().frameRate;
+    if (ImGui::Button(playing_ ? "Pause" : "Play", ImVec2(ImGui::GetFontSize() * 4.5f, 0))) {
+        if (playing_) {
+            pause();
+        } else {
+            play();
+        }
+    }
+    ImGui::SameLine();
+    ImGui::Text("%s / %s", timecode(frame_, rate).c_str(), timecode(totalFrames_, rate).c_str());
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    int frame = static_cast<int>(frame_);
+    if (ImGui::SliderInt("##position", &frame, 0, static_cast<int>(std::max<std::int64_t>(totalFrames_ - 1, 0)), "frame %d")) {
+        seek(frame);
+    }
+    if (!audioProblem_.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", audioProblem_.c_str());
+    ImGui::End();
+}
+
+// --- timeline --------------------------------------------------------------------
+
+void Editor::timelinePanel() {
+    ImGui::Begin("Timeline");
+    const Cut& cut = session_.cut();
+    const Rate rate = session_.project().frameRate;
+
+    if (ImGui::Button("Add footage...")) showDialog(DialogKind::AddFootage);
+    ImGui::SameLine();
+    if (ImGui::Button("Add text")) {
+        const std::int64_t length = rate.indexAt(Time::fromSeconds(2));
+        const std::int64_t start = std::clamp<std::int64_t>(frame_, 0, std::max<std::int64_t>(cut.bodyFrames() - 1, 0));
+        selectedOverlay_ = session_.addTextOverlay("YOUR TEXT HERE", start, length);
+        selectedClip_.clear();
+        selectedEndCard_ = false;
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(selectedClip_.empty());
+    const auto clipIndex = [&]() -> int {
+        for (std::size_t i = 0; i < cut.clips.size(); ++i) {
+            if (cut.clips[i].id == selectedClip_) return static_cast<int>(i);
+        }
+        return -1;
+    };
+    if (ImGui::Button("< Earlier")) {
+        if (const int i = clipIndex(); i > 0) session_.moveClip(selectedClip_, static_cast<std::size_t>(i - 1));
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Later >")) {
+        if (const int i = clipIndex(); i >= 0 && i + 1 < static_cast<int>(cut.clips.size())) {
+            session_.moveClip(selectedClip_, static_cast<std::size_t>(i + 1));
+        }
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(selectedClip_.empty() && selectedOverlay_.empty());
+    if (ImGui::Button("Remove")) {
+        if (!selectedClip_.empty()) session_.removeClip(selectedClip_);
+        if (!selectedOverlay_.empty()) session_.removeOverlay(selectedOverlay_);
+        selectedClip_.clear();
+        selectedOverlay_.clear();
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::TextDisabled("%d clips, %s", static_cast<int>(cut.clips.size()), timecode(cut.totalFrames(), rate).c_str());
+
+    // The strip: a ruler, a row of overlays, a row of clips and the end card.
+    const std::int64_t total = std::max<std::int64_t>(cut.totalFrames(), 1);
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    const float width = std::max(ImGui::GetContentRegionAvail().x, 50.0f);
+    const float em = ImGui::GetFontSize();
+    // Overlays that overlap in time are stacked in lanes.
+    std::vector<int> lanes(cut.overlays.size(), 0);
+    std::vector<std::int64_t> laneEnds;
+    for (std::size_t i = 0; i < cut.overlays.size(); ++i) {
+        std::size_t lane = 0;
+        while (lane < laneEnds.size() && laneEnds[lane] > cut.overlays[i].timelineFrame) ++lane;
+        if (lane == laneEnds.size()) laneEnds.push_back(0);
+        laneEnds[lane] = cut.overlays[i].endFrame();
+        lanes[i] = static_cast<int>(lane);
+    }
+    const float laneHeight = em * 1.4f;
+    const float rulerHeight = em * 1.2f, overlayHeight = laneHeight * static_cast<float>(std::max<std::size_t>(laneEnds.size(), 1)),
+                clipHeight = em * 3.0f, gap = em * 0.25f;
+    const float height = rulerHeight + overlayHeight + clipHeight + gap * 2;
+    const auto xOf = [&](std::int64_t frame) { return origin.x + width * static_cast<float>(frame) / static_cast<float>(total); };
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const ImU32 accent = ImGui::GetColorU32(ImGuiCol_ButtonActive);
+    draw->AddRectFilled(origin, ImVec2(origin.x + width, origin.y + height), IM_COL32(18, 19, 22, 255), 4.0f);
+
+    // Ruler: a tick every second, a label every few.
+    const auto perSecond = static_cast<std::int64_t>(std::llround(rate.perSecond()));
+    const std::int64_t seconds = total / std::max<std::int64_t>(perSecond, 1);
+    const std::int64_t labelEvery = std::max<std::int64_t>(1, static_cast<std::int64_t>(std::ceil(static_cast<float>(seconds) * em * 3.0f / width)));
+    for (std::int64_t s = 0; s <= seconds; ++s) {
+        const float x = xOf(s * perSecond);
+        draw->AddLine(ImVec2(x, origin.y), ImVec2(x, origin.y + (s % labelEvery == 0 ? rulerHeight : rulerHeight * 0.4f)), IM_COL32(255, 255, 255, 50));
+        if (s % labelEvery == 0) {
+            const std::string label = std::format("{}s", s);
+            draw->AddText(ImVec2(x + 3, origin.y), IM_COL32(255, 255, 255, 110), label.c_str());
+        }
+    }
+
+    const float overlayTop = origin.y + rulerHeight + gap, clipTop = overlayTop + overlayHeight + gap;
+    std::string clickedClip, clickedOverlay;
+    bool clickedEndCard = false;
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    ImGui::InvisibleButton("timeline", ImVec2(width, height));
+    const bool hovered = ImGui::IsItemHovered(), active = ImGui::IsItemActive();
+    const bool clicked = ImGui::IsItemClicked();
+
+    for (std::size_t i = 0; i < cut.overlays.size(); ++i) {
+        const Overlay& overlay = cut.overlays[i];
+        const float laneTop = overlayTop + laneHeight * static_cast<float>(lanes[i]);
+        const ImVec2 a(xOf(overlay.timelineFrame), laneTop), b(std::max(xOf(overlay.endFrame()), a.x + 4), laneTop + laneHeight - 2.0f);
+        const bool selected = overlay.id == selectedOverlay_;
+        draw->AddRectFilled(a, b, selected ? accent : IM_COL32(90, 110, 160, 255), 3.0f);
+        draw->PushClipRect(a, b, true);
+        const std::string label = overlay.kind == OverlayKind::Text ? overlay.text : overlay.kind == OverlayKind::GameLogo ? "Game logo" : "Studio logo";
+        draw->AddText(ImVec2(a.x + 4, a.y + (laneHeight - 2.0f - em) * 0.5f), IM_COL32(255, 255, 255, 230), label.c_str(), label.c_str() + std::min(label.find('\n'), label.size()));
+        draw->PopClipRect();
+        if (clicked && mouse.x >= a.x && mouse.x < b.x && mouse.y >= a.y && mouse.y < b.y) clickedOverlay = overlay.id;
+    }
+    for (std::size_t i = 0; i < cut.clips.size(); ++i) {
+        const Clip& clip = cut.clips[i];
+        const ImVec2 a(xOf(clip.timelineFrame) + 1, clipTop), b(std::max(xOf(clip.endFrame()) - 1, a.x + 3), clipTop + clipHeight);
+        const bool selected = clip.id == selectedClip_;
+        draw->AddRectFilled(a, b, i % 2 == 0 ? IM_COL32(58, 62, 74, 255) : IM_COL32(68, 72, 86, 255), 3.0f);
+        if (selected) draw->AddRect(a, b, accent, 3.0f, 0, 2.0f);
+        draw->PushClipRect(a, b, true);
+        const ProjectSource* source = session_.project().findSource(clip.source);
+        const std::string name = source ? fileLabel(source->file) : clip.source;
+        draw->AddText(ImVec2(a.x + 5, a.y + 3), IM_COL32(255, 255, 255, 230), name.c_str());
+        const std::string detail = std::format("{:.2f}s{}{}", static_cast<double>(clip.durationFrames) / rate.perSecond(),
+                                               clip.speed != 1.0 ? "  speed" : "", clip.locked ? "  locked" : "");
+        draw->AddText(ImVec2(a.x + 5, a.y + 3 + em * 1.2f), IM_COL32(255, 255, 255, 130), detail.c_str());
+        draw->PopClipRect();
+        if (clicked && mouse.x >= a.x && mouse.x < b.x && mouse.y >= a.y && mouse.y < b.y) clickedClip = clip.id;
+    }
+    if (cut.endCard.enabled) {
+        const ImVec2 a(xOf(cut.bodyFrames()) + 1, clipTop), b(origin.x + width - 1, clipTop + clipHeight);
+        draw->AddRectFilled(a, b, IM_COL32(40, 40, 46, 255), 3.0f);
+        if (selectedEndCard_) draw->AddRect(a, b, accent, 3.0f, 0, 2.0f);
+        draw->PushClipRect(a, b, true);
+        draw->AddText(ImVec2(a.x + 5, a.y + 3), IM_COL32(255, 255, 255, 200), "End card");
+        draw->PopClipRect();
+        if (clicked && mouse.x >= a.x && mouse.x < b.x && mouse.y >= a.y && mouse.y < b.y) clickedEndCard = true;
+    }
+    if (clicked) {
+        selectedClip_ = clickedClip;
+        selectedOverlay_ = clickedOverlay;
+        selectedEndCard_ = clickedEndCard && clickedClip.empty() && clickedOverlay.empty();
+    }
+    // Clicking or dragging anywhere on the strip moves the playhead.
+    if (active || (hovered && clicked)) {
+        const float t = std::clamp((mouse.x - origin.x) / width, 0.0f, 1.0f);
+        seek(static_cast<std::int64_t>(t * static_cast<float>(total)));
+    }
+    const float playhead = xOf(frame_);
+    draw->AddLine(ImVec2(playhead, origin.y), ImVec2(playhead, origin.y + height), IM_COL32(255, 255, 255, 230), 2.0f);
+    draw->AddTriangleFilled(ImVec2(playhead - 5, origin.y), ImVec2(playhead + 5, origin.y), ImVec2(playhead, origin.y + 7), IM_COL32(255, 255, 255, 230));
+    ImGui::End();
+}
+
+// --- inspector -------------------------------------------------------------------
+
+void Editor::clipInspector(const Clip& clip) {
+    const Rate rate = session_.project().frameRate;
+    const double fps = rate.perSecond();
+    const ProjectSource* source = session_.project().findSource(clip.source);
+    const media::MediaInfo* info = sourceInfo(clip.source);
+    ImGui::SeparatorText("Clip");
+    if (source) ImGui::TextWrapped("%s", fileLabel(source->file).c_str());
+    if (info && info->video) {
+        ImGui::TextDisabled("%dx%d, %.2f fps%s, %.1f s", info->video->width, info->video->height,
+                            info->video->averageRate.perSecond(), info->video->variableFrameRate ? " (variable)" : "",
+                            info->video->duration.seconds());
+    }
+    const float sourceSeconds = info && info->video ? static_cast<float>(info->video->duration.seconds()) : 3600.0f;
+
+    float start = static_cast<float>(clip.sourceIn.seconds());
+    float length = static_cast<float>(static_cast<double>(clip.durationFrames) / fps);
+    const float maxLength = std::max(static_cast<float>(1.0 / fps), static_cast<float>((sourceSeconds - start) / clip.speed));
+    bool changed = ImGui::SliderFloat("Starts at", &start, 0.0f, std::max(0.0f, sourceSeconds - 0.05f), "%.2f s in the footage");
+    changed |= ImGui::SliderFloat("Length", &length, static_cast<float>(1.0 / fps), std::min(maxLength, 30.0f), "%.2f s");
+    if (changed) {
+        const auto frames = std::max<std::int64_t>(1, std::llround(static_cast<double>(length) * fps));
+        session_.trimClip(clip.id, Time::fromSecondsRounded(start), frames, true);
+    }
+    float speed = static_cast<float>(clip.speed);
+    if (ImGui::SliderFloat("Speed", &speed, 0.25f, 2.0f, "%.2fx")) session_.setClipSpeed(clip.id, speed, true);
+
+    ImGui::SeparatorText((std::string("Framing for ") + std::string(aspectLabel(preset().aspect))).c_str());
+    Framing framing = clip.framingFor(preset().aspect);
+    int mode = static_cast<int>(framing.mode);
+    bool framingChanged = ImGui::Combo("Mode", &mode, "Fill the frame (crop)\0Whole picture, blurred surround\0Whole picture, black bars\0");
+    framing.mode = static_cast<FramingMode>(mode);
+    float cx = static_cast<float>(framing.centerX), cy = static_cast<float>(framing.centerY), zoom = static_cast<float>(framing.zoom);
+    framingChanged |= ImGui::SliderFloat("Across", &cx, 0.0f, 1.0f, "%.2f");
+    framingChanged |= ImGui::SliderFloat("Up / down", &cy, 0.0f, 1.0f, "%.2f");
+    framingChanged |= ImGui::SliderFloat("Zoom", &zoom, 1.0f, 4.0f, "%.2fx");
+    if (framingChanged) {
+        framing.centerX = cx;
+        framing.centerY = cy;
+        framing.zoom = zoom;
+        session_.setClipFraming(clip.id, preset().aspect, framing, true);
+    }
+    ImGui::TextDisabled("Each output shape keeps its own framing.");
+
+    ImGui::SeparatorText("Sound of this clip");
+    bool muted = clip.gameAudioMuted;
+    float gain = static_cast<float>(clip.gameAudioGainDb);
+    bool audioChanged = ImGui::Checkbox("Mute", &muted);
+    audioChanged |= ImGui::SliderFloat("Level", &gain, -40.0f, 6.0f, "%.1f dB");
+    if (audioChanged) session_.setClipAudio(clip.id, gain, muted, true);
+
+    if (source) {
+        ImGui::SeparatorText("This footage, wherever it is used");
+        bool pixelArt = source->pixelArt;
+        float hudCrop = static_cast<float>(source->hudCrop);
+        bool sourceChanged = ImGui::Checkbox("Pixel art (keep pixels sharp)", &pixelArt);
+        sourceChanged |= ImGui::SliderFloat("Crop edges", &hudCrop, 1.0f, 1.15f, "%.2fx");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Enlarges the picture slightly to push interface or debug text at the screen edges out of frame.");
+        if (sourceChanged) session_.setSourceOptions(source->id, pixelArt, hudCrop, true);
+    }
+    bool locked = clip.locked;
+    if (ImGui::Checkbox("Lock (keep when the edit is regenerated)", &locked)) session_.setClipLocked(clip.id, locked);
+}
+
+void Editor::overlayInspector(const Overlay& original) {
+    const Rate rate = session_.project().frameRate;
+    const double fps = rate.perSecond();
+    Overlay overlay = original;
+    bool changed = false;
+    ImGui::SeparatorText(overlay.kind == OverlayKind::Text ? "Text" : "Logo");
+    if (overlay.kind == OverlayKind::Text) {
+        std::string text = overlay.text;
+        if (ImGui::InputTextMultiline("##text", &text, ImVec2(-FLT_MIN, ImGui::GetFontSize() * 4.5f)) && !text.empty()) {
+            overlay.text = text;
+            changed = true;
+        }
+        static const char* const styles[] = {"title", "callout", "small"};
+        int style = overlay.style == "title" ? 0 : overlay.style == "small" ? 2 : 1;
+        if (ImGui::Combo("Style", &style, "Title (display font, outlined)\0Callout\0Small\0")) {
+            overlay.style = styles[style];
+            changed = true;
+        }
+    }
+    int anchor = static_cast<int>(overlay.anchor);
+    if (ImGui::Combo("Position", &anchor, "Top left\0Top\0Top right\0Left\0Centre\0Right\0Bottom left\0Bottom\0Bottom right\0")) {
+        overlay.anchor = static_cast<Anchor>(anchor);
+        changed = true;
+    }
+    float scale = static_cast<float>(overlay.scale);
+    if (ImGui::SliderFloat("Size", &scale, 0.3f, 3.0f, "%.2fx")) {
+        overlay.scale = scale;
+        changed = true;
+    }
+    float start = static_cast<float>(static_cast<double>(overlay.timelineFrame) / fps);
+    float length = static_cast<float>(static_cast<double>(overlay.durationFrames) / fps);
+    const float cutSeconds = static_cast<float>(static_cast<double>(std::max<std::int64_t>(session_.cut().bodyFrames(), 1)) / fps);
+    if (ImGui::SliderFloat("Appears at", &start, 0.0f, cutSeconds, "%.2f s")) {
+        overlay.timelineFrame = std::max<std::int64_t>(0, std::llround(static_cast<double>(start) * fps));
+        changed = true;
+    }
+    if (ImGui::SliderFloat("Stays for", &length, 0.2f, 10.0f, "%.2f s")) {
+        overlay.durationFrames = std::max<std::int64_t>(1, std::llround(static_cast<double>(length) * fps));
+        changed = true;
+    }
+    if (changed) session_.updateOverlay(overlay, true);
+}
+
+void Editor::projectInspector() {
+    const Project& project = session_.project();
+    ImGui::SeparatorText("Project");
+    std::string name = project.name;
+    if (ImGui::InputText("Name", &name) && !name.empty()) session_.setName(name);
+
+    ImGui::SeparatorText("Music");
+    if (project.music.empty()) {
+        ImGui::TextDisabled("None. Drop an audio file on the window.");
+    } else {
+        ImGui::TextWrapped("%s", fileLabel(project.music).c_str());
+    }
+    if (ImGui::Button("Choose...")) showDialog(DialogKind::ChooseMusic);
+    if (!project.music.empty()) {
+        ImGui::SameLine();
+        if (ImGui::Button("Remove##music")) session_.setMusic({}, project.musicGainDb, Time{});
+        float gain = static_cast<float>(project.musicGainDb);
+        if (ImGui::SliderFloat("Level##music", &gain, -40.0f, 6.0f, "%.1f dB")) {
+            session_.setMusic(project.music, gain, project.musicIn, true);
+        }
+        float start = static_cast<float>(project.musicIn.seconds());
+        if (ImGui::SliderFloat("Starts at##music", &start, 0.0f, 600.0f, "%.1f s into the track")) {
+            session_.setMusic(project.music, project.musicGainDb, Time::fromSecondsRounded(start), true);
+        }
+    }
+
+    ImGui::SeparatorText("End card");
+    EndCard card = session_.cut().endCard;
+    bool changed = ImGui::Checkbox("Show the end card", &card.enabled);
+    const double fps = project.frameRate.perSecond();
+    float seconds = static_cast<float>(static_cast<double>(card.durationFrames) / fps);
+    if (ImGui::SliderFloat("Holds for", &seconds, 1.0f, 8.0f, "%.1f s")) {
+        card.durationFrames = std::max<std::int64_t>(1, std::llround(static_cast<double>(seconds) * fps));
+        changed = true;
+    }
+    if (const BrandConfig* b = brand()) {
+        const int current = card.callToAction >= 0 && card.callToAction < static_cast<int>(b->callsToAction.size())
+                                ? card.callToAction
+                                : static_cast<int>(b->defaultCallToAction);
+        if (!b->callsToAction.empty() && ImGui::BeginCombo("Call to action", b->callsToAction[static_cast<std::size_t>(current)].c_str())) {
+            for (int i = 0; i < static_cast<int>(b->callsToAction.size()); ++i) {
+                if (ImGui::Selectable(b->callsToAction[static_cast<std::size_t>(i)].c_str(), i == current)) {
+                    card.callToAction = i;
+                    changed = true;
+                }
+            }
+            ImGui::EndCombo();
+        }
+    }
+    if (changed) session_.setEndCard(card, true);
+
+    ImGui::SeparatorText("Brand");
+    if (const BrandConfig* b = brand()) {
+        ImGui::TextWrapped("%s / %s", b->studioName.c_str(), b->gameTitle.c_str());
+        for (const std::string& warning : brand_.warnings) {
+            ImGui::PushStyleColor(ImGuiCol_Text, kWarnColor);
+            ImGui::TextWrapped("%s", warning.c_str());
+            ImGui::PopStyleColor();
+        }
+    } else {
+        ImGui::PushStyleColor(ImGuiCol_Text, kErrorColor);
+        ImGui::TextWrapped("%s", brand_.error.c_str());
+        ImGui::PopStyleColor();
+    }
+    if (ImGui::Button("Reload brand profile")) {
+        brand_ = loadBrandConfig(options_.brandFile);
+        renderer_.reset();
+    }
+}
+
+void Editor::inspectorPanel() {
+    ImGui::Begin("Inspector");
+    ImGui::PushItemWidth(-ImGui::GetFontSize() * 6.5f);
+    const Cut& cut = session_.cut();
+    const Clip* clip = nullptr;
+    const Overlay* overlay = nullptr;
+    for (const Clip& c : cut.clips) {
+        if (c.id == selectedClip_) clip = &c;
+    }
+    for (const Overlay& o : cut.overlays) {
+        if (o.id == selectedOverlay_) overlay = &o;
+    }
+    if (clip) {
+        // The session may change under the reference during the call; copy first.
+        const Clip copy = *clip;
+        clipInspector(copy);
+    } else if (overlay) {
+        const Overlay copy = *overlay;
+        overlayInspector(copy);
+    } else {
+        projectInspector();
+    }
+    ImGui::PopItemWidth();
+    ImGui::End();
+}
+
+// --- export --------------------------------------------------------------------
+
+void Editor::exportPanel() {
+    ImGui::Begin("Export");
+    const auto presets = outputPresets();
+    if (ImGui::BeginTable("formats", 2, ImGuiTableFlags_SizingStretchSame)) {
+        for (std::size_t i = 0; i < presets.size(); ++i) {
+            ImGui::TableNextColumn();
+            bool checked = exportPresets_[i];
+            if (ImGui::Checkbox(std::string(presets[i].label).c_str(), &checked)) exportPresets_[i] = checked;
+        }
+        ImGui::EndTable();
+    }
+    ImGui::Checkbox("Draft quality (fast, for checking)", &exportDraft_);
+    const fs::path folder = exportFolder_.empty() ? defaultExportFolder() : exportFolder_;
+    ImGui::TextDisabled("To: %s", pathToUtf8(folder).c_str());
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Change...")) showDialog(DialogKind::ExportFolder);
+
+    const bool empty = session_.cut().clips.empty();
+    ImGui::BeginDisabled(empty);
+    if (ImGui::Button("Export", ImVec2(ImGui::GetFontSize() * 8, 0))) {
+        std::vector<OutputPreset> chosen;
+        for (std::size_t i = 0; i < presets.size(); ++i) {
+            if (exportPresets_[i]) chosen.push_back(presets[i]);
+        }
+        const std::string error = exports_.add(session_.project(), session_.cut().id, chosen, folder, exportDraft_);
+        if (!error.empty()) status(error, true);
+    }
+    ImGui::EndDisabled();
+    if (exports_.busy()) {
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel all")) exports_.cancelAll();
+    } else if (!exports_.jobs().empty()) {
+        ImGui::SameLine();
+        if (ImGui::Button("Clear list")) exports_.clearFinished();
+    }
+
+    for (const ExportJob& job : exports_.jobs()) {
+        ImGui::Separator();
+        ImGui::TextUnformatted(job.label.c_str());
+        ImGui::SameLine();
+        switch (job.state) {
+            case ExportJob::State::Waiting: ImGui::TextDisabled("waiting"); break;
+            case ExportJob::State::Running: ImGui::TextDisabled("%d %%", static_cast<int>(job.progress * 100.0)); break;
+            case ExportJob::State::Done: ImGui::TextColored(kOkColor, "done"); break;
+            case ExportJob::State::Failed: ImGui::TextColored(kErrorColor, "failed"); break;
+            case ExportJob::State::Cancelled: ImGui::TextColored(kWarnColor, "cancelled"); break;
+        }
+        if (job.state == ExportJob::State::Running) ImGui::ProgressBar(static_cast<float>(job.progress), ImVec2(-FLT_MIN, ImGui::GetFontSize() * 0.5f), "");
+        ImGui::TextDisabled("%s", fileLabel(job.output).c_str());
+        if (!job.message.empty() && job.state != ExportJob::State::Done) {
+            ImGui::PushStyleColor(ImGuiCol_Text, job.state == ExportJob::State::Failed ? kErrorColor : kWarnColor);
+            ImGui::TextWrapped("%s", job.message.c_str());
+            ImGui::PopStyleColor();
+        }
+    }
+    ImGui::End();
+}
+
+// --- chrome ----------------------------------------------------------------------
+
+void Editor::checksWindow() {
+    if (!showChecks_) return;
+    ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 55, ImGui::GetFontSize() * 30), ImGuiCond_FirstUseEver);
+    if (ImGui::Begin("System Check", &showChecks_)) {
+        if (ImGui::SmallButton("Run again")) checks_ = runSystemChecks({options_.root, options_.brandFile});
+        if (ImGui::BeginTable("checks", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable)) {
+            ImGui::TableSetupScrollFreeze(0, 1);
+            ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 3);
+            ImGui::TableSetupColumn("Area", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 6);
+            ImGui::TableSetupColumn("Item", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 16);
+            ImGui::TableSetupColumn("Detail");
+            ImGui::TableHeadersRow();
+            for (const Check& check : checks_) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                switch (check.status) {
+                    case CheckStatus::Ok: ImGui::TextColored(kOkColor, "ok"); break;
+                    case CheckStatus::Warning: ImGui::TextColored(kWarnColor, "warn"); break;
+                    case CheckStatus::Failed: ImGui::TextColored(kErrorColor, "FAIL"); break;
+                }
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(check.group.c_str());
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(check.name.c_str());
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(check.detail.c_str());
+            }
+            ImGui::EndTable();
+        }
+    }
+    ImGui::End();
+}
+
+void Editor::menuBar(const char* rendererName, bool& quit) {
+    (void)quit;
+    if (!ImGui::BeginMainMenuBar()) return;
+    if (ImGui::BeginMenu("File")) {
+        if (ImGui::MenuItem("New project")) {
+            pause();
+            session_.newProject();
+            selectedClip_.clear();
+            selectedOverlay_.clear();
+            frame_ = 0;
+        }
+        if (ImGui::MenuItem("Open...", "Ctrl+O")) showDialog(DialogKind::OpenProject);
+        if (ImGui::MenuItem("Save", "Ctrl+S")) saveOrAsk();
+        if (ImGui::MenuItem("Save as...")) showDialog(DialogKind::SaveProject);
+        ImGui::Separator();
+        if (ImGui::MenuItem("Quit", "Ctrl+Q")) wantQuit_ = true;
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Edit")) {
+        const std::string undo = session_.canUndo() ? "Undo " + session_.undoLabel() : "Undo";
+        const std::string redo = session_.canRedo() ? "Redo " + session_.redoLabel() : "Redo";
+        if (ImGui::MenuItem(undo.c_str(), "Ctrl+Z", false, session_.canUndo())) session_.undo();
+        if (ImGui::MenuItem(redo.c_str(), "Ctrl+Shift+Z", false, session_.canRedo())) session_.redo();
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Footage")) {
+        if (ImGui::MenuItem("Add footage...")) showDialog(DialogKind::AddFootage);
+        if (ImGui::MenuItem("Choose music...")) showDialog(DialogKind::ChooseMusic);
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("View")) {
+        if (ImGui::MenuItem("Reset layout")) layoutBuilt_ = false;
+        ImGui::MenuItem("System check", nullptr, &showChecks_);
+        ImGui::EndMenu();
+    }
+    // Right side: the latest message for a few seconds, then version and GPU.
+    std::string right = std::string("TBR Trailer Studio ") + kVersionString + "  |  " + rendererName;
+    const bool showStatus = !statusText_.empty() && SDL_GetTicks() - statusTicks_ < (statusIsError_ ? 12000u : 4000u);
+    if (showStatus) right = statusText_;
+    const float width = ImGui::CalcTextSize(right.c_str()).x;
+    ImGui::SameLine(std::max(ImGui::GetCursorPosX() + ImGui::GetFontSize(), ImGui::GetWindowWidth() - width - ImGui::GetStyle().WindowPadding.x * 2.0f));
+    if (showStatus) {
+        ImGui::TextColored(statusIsError_ ? kErrorColor : kOkColor, "%s", right.c_str());
+    } else {
+        ImGui::TextDisabled("%s", right.c_str());
+    }
+    ImGui::EndMainMenuBar();
+}
+
+void Editor::shortcuts() {
+    const ImGuiIO& io = ImGui::GetIO();
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Q)) wantQuit_ = true;
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S)) saveOrAsk();
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_O)) showDialog(DialogKind::OpenProject);
+    if (io.WantTextInput) return;  // typing in a text box: leave the rest alone
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z) || ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Y)) {
+        session_.redo();
+    } else if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Z)) {
+        session_.undo();
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_Space, false)) {
+        if (playing_) {
+            pause();
+        } else {
+            play();
+        }
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) seek(frame_ - (io.KeyShift ? 10 : 1));
+    if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) seek(frame_ + (io.KeyShift ? 10 : 1));
+    if (ImGui::IsKeyPressed(ImGuiKey_Home)) seek(0);
+    if (ImGui::IsKeyPressed(ImGuiKey_End)) seek(totalFrames_ - 1);
+    if (ImGui::IsKeyPressed(ImGuiKey_Delete) && !selectedClip_.empty()) {
+        session_.removeClip(selectedClip_);
+        selectedClip_.clear();
+    } else if (ImGui::IsKeyPressed(ImGuiKey_Delete) && !selectedOverlay_.empty()) {
+        session_.removeOverlay(selectedOverlay_);
+        selectedOverlay_.clear();
+    }
+}
+
+void Editor::popups(bool& quit) {
+    if (wantQuit_) {
+        wantQuit_ = false;
+        if (session_.modified() || exports_.busy()) {
+            confirmQuit_ = true;
+        } else {
+            quit = true;
+        }
+    }
+    if (confirmQuit_) ImGui::OpenPopup("Quit?");
+    if (ImGui::BeginPopupModal("Quit?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        if (exports_.busy()) ImGui::TextUnformatted("An export is still running and will be cancelled.");
+        if (session_.modified()) ImGui::TextUnformatted("The project has changes that are not saved.");
+        ImGui::Spacing();
+        if (session_.modified() && !session_.file().empty() && ImGui::Button("Save and quit")) {
+            if (auto error = session_.save()) {
+                status(*error, true);
+            } else {
+                quit = true;
+            }
+            confirmQuit_ = false;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Quit without saving")) {
+            quit = true;
+            confirmQuit_ = false;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel")) {
+            confirmQuit_ = false;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+
+    if (!recoverFile_.empty()) ImGui::OpenPopup("Recover unsaved work?");
+    if (ImGui::BeginPopupModal("Recover unsaved work?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextWrapped("%s", ("An automatic backup of " + fileLabel(recoverFile_) + " is newer than the file itself. "
+                                  "The program probably closed before the last changes were saved.").c_str());
+        ImGui::Spacing();
+        if (ImGui::Button("Open the backup")) {
+            const fs::path file = recoverFile_, backup = recoverAutosave_;
+            recoverFile_.clear();
+            pause();
+            if (auto error = session_.openRecovered(file, backup)) {
+                status(*error, true);
+            } else {
+                selectedClip_.clear();
+                selectedOverlay_.clear();
+                frame_ = 0;
+                status("Recovered unsaved changes to " + fileLabel(file) + ". Save to keep them.");
+            }
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Open the saved file")) {
+            const fs::path file = recoverFile_;
+            recoverFile_.clear();
+            openProject(file, false);
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+}
+
+void Editor::frame(const char* rendererName, bool& quit) {
+    handleDialogResults();
+    exports_.update();
+    if (SDL_GetTicks() - lastAutosaveTicks_ > 30000) {
+        lastAutosaveTicks_ = SDL_GetTicks();
+        if (auto error = session_.autosave()) status("Automatic backup failed: " + *error, true);
+    }
+
+    menuBar(rendererName, quit);
+    shortcuts();
+
+    const ImGuiID dockspace = ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport());
+    if (!layoutBuilt_) {
+        layoutBuilt_ = true;
+        ImGui::DockBuilderRemoveNode(dockspace);
+        ImGui::DockBuilderAddNode(dockspace, ImGuiDockNodeFlags_DockSpace);
+        ImGui::DockBuilderSetNodeSize(dockspace, ImGui::GetMainViewport()->WorkSize);
+        ImGuiID centre = dockspace;
+        const ImGuiID right = ImGui::DockBuilderSplitNode(centre, ImGuiDir_Right, 0.26f, nullptr, &centre);
+        const ImGuiID bottom = ImGui::DockBuilderSplitNode(centre, ImGuiDir_Down, 0.24f, nullptr, &centre);
+        ImGuiID rightTop = right;
+        const ImGuiID rightBottom = ImGui::DockBuilderSplitNode(rightTop, ImGuiDir_Down, 0.36f, nullptr, &rightTop);
+        ImGui::DockBuilderDockWindow("Preview", centre);
+        ImGui::DockBuilderDockWindow("Timeline", bottom);
+        ImGui::DockBuilderDockWindow("Inspector", rightTop);
+        ImGui::DockBuilderDockWindow("Export", rightBottom);
+        ImGui::DockBuilderFinish(dockspace);
+    }
+    previewPanel();
+    timelinePanel();
+    inspectorPanel();
+    exportPanel();
+    checksWindow();
+    popups(quit);
+}
+
+}  // namespace tbr
