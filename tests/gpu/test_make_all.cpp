@@ -32,6 +32,7 @@ TEST_CASE("make turns captures into rendered movies, a thumbnail and a project",
     options.profile = "loop";
     options.presetIds = {"1x1-1080p"};
     options.draft = true;
+    options.variations = 2;
     options.autoArgs = {"--length", "2", "--no-studio-card"};
     options.commonArgs = {"--root", TBR_SOURCE_DIR};
     if (const char* backend = std::getenv("TBR_TEST_BACKEND"); backend && *backend) {
@@ -44,6 +45,9 @@ TEST_CASE("make turns captures into rendered movies, a thumbnail and a project",
     REQUIRE(movie.ok());
     CHECK(movie.info->video->width == 1080);
     CHECK(movie.info->video->height == 1080);
+    // The second edit has its own project file and the next version number.
+    CHECK(fs::exists(options.folder / "Out there - edit 2.tbrproj"));
+    CHECK(media::probe(options.folder / "TBR_Out-there_main_1x1-1080p_60fps_v02.mp4").ok());
     // A report beside the movie records how it was made and what the sound measured.
     {
         std::ifstream stream(options.folder / "TBR_Out-there_main_1x1-1080p_60fps_v01.json");

@@ -18,9 +18,11 @@ struct MakeAllOptions {
     std::vector<std::string> presetIds;  ///< Empty: every shape, at 1080p (or 4K with `fourK`).
     bool fourK = false;
     bool draft = false;
+    int variations = 1;                  ///< How many different edits of the same material to make.
+    unsigned long long seed = 0;         ///< The first edit's seed; 0: the project's own.
     bool thumbnail = true;
     std::string headline;                ///< Words beside the box on the thumbnail.
-    /// Passed through unchanged to "new" and "autoedit" (e.g. --artist, --trim-top, --seed).
+    /// Passed through unchanged to "new" and "autoedit" (e.g. --artist, --trim-top, --length).
     std::vector<std::string> newArgs, autoArgs;
     /// Passed to every step: --root, --brand, --backend when given.
     std::vector<std::string> commonArgs;

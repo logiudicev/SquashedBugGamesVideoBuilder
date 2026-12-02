@@ -165,6 +165,8 @@ int main(int argc, char** argv) {
     bool makeKeepHud = false;
     makeCommand->add_flag("--keep-hud", makeKeepHud, "Leave the game's interface in the picture (by default it is found and trimmed or blurred)");
     makeCommand->add_option("--seed", makeSeed, "Which version of the edit to make");
+    makeCommand->add_option("--variations", make.variations, "Make this many different edits of the same material (1 to 20)")
+        ->check(CLI::Range(1, 20));
     makeCommand->add_option("--length", makeLength, "Length of the clips part in seconds (default: the profile's)");
     makeCommand->add_option("--bpm", makeBpm, "Use this tempo instead of detecting it");
     makeCommand->add_option("--hud", makeHud, "Screen areas to ignore when judging footage: none, bars or corners");
@@ -369,7 +371,7 @@ int main(int argc, char** argv) {
         pass(make.newArgs, "--trim-right", number(makeTrim.right));
         for (const std::string& cover : makeCovers) pass(make.newArgs, "--cover", cover);
         if (!makeKeepHud) make.newArgs.emplace_back("--detect-hud");
-        pass(make.autoArgs, "--seed", makeSeed != 0 ? std::to_string(makeSeed) : std::string());
+        make.seed = makeSeed;
         pass(make.autoArgs, "--length", number(makeLength));
         pass(make.autoArgs, "--bpm", number(makeBpm));
         pass(make.autoArgs, "--hud", makeHud);

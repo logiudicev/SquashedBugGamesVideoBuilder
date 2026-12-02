@@ -389,7 +389,8 @@ are blurred. The command prints what it did, for example `HUD: trim the top 16 %
 Use `--keep-hud` to leave the HUD in, or `--trim-top` / `--cover` to set it by hand.
 
 `--profile teaser` makes a 20-second cut and `--profile loop` a 12-second one; `--seed 2` gives a
-different edit of the same material; `--draft` encodes quickly for a first look. If one format
+different edit of the same material, and `--variations 3` makes three different edits in one go
+(`_v01`, `_v02`, `_v03`, each with its own project file); `--draft` encodes quickly for a first look. If one format
 fails the others are still rendered, and the command exits with an error code.
 
 ### The box-art thumbnail

@@ -87,7 +87,7 @@ TEST_CASE("a trimmed strip next to a patch does not bleed into it", "[coverup]")
     for (int y = 0; y < 240; ++y) {
         for (int x = 0; x < 400; ++x) {
             std::uint8_t* p = image.at(x, y);
-            p[0] = p[1] = p[2] = y < 40 ? 255 : 20;
+            p[0] = p[1] = p[2] = static_cast<std::uint8_t>(y < 40 ? 255 : 20);
             p[3] = 255;
         }
     }
