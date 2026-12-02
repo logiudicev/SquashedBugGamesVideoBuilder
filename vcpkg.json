@@ -1,0 +1,97 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "tbr-trailer-studio",
+  "version-string": "0.1.0",
+  "description": "Automated promo and trailer studio for Titans: Blood Rage (Squashed Bug Games).",
+  "builtin-baseline": "d7174ea7ca8398c3aa270ce7d8e48470913fd71b",
+  "dependencies": [
+    "bgfx",
+    {
+      "name": "bgfx",
+      "host": true,
+      "features": [
+        "tools"
+      ]
+    },
+    "catch2",
+    "cli11",
+    {
+      "name": "ffmpeg",
+      "default-features": false,
+      "features": [
+        {
+          "name": "amf",
+          "platform": "windows & x64"
+        },
+        "avcodec",
+        "avformat",
+        {
+          "name": "nvcodec",
+          "platform": "(windows | linux) & x64"
+        },
+        "swresample",
+        "swscale",
+        "zlib"
+      ]
+    },
+    "freetype",
+    "harfbuzz",
+    {
+      "name": "imgui",
+      "features": [
+        "docking-experimental",
+        "freetype"
+      ]
+    },
+    "implot",
+    "kissfft",
+    "libebur128",
+    "miniaudio",
+    "nlohmann-json",
+    {
+      "name": "sdl3",
+      "default-features": false,
+      "features": [
+        {
+          "name": "wayland",
+          "platform": "linux"
+        },
+        {
+          "name": "x11",
+          "platform": "linux"
+        }
+      ]
+    },
+    "spdlog"
+  ],
+  "default-features": [
+    "x264"
+  ],
+  "features": {
+    "vaapi": {
+      "description": "VAAPI hardware decode and encode on Linux (Intel and AMD GPUs).",
+      "supports": "linux",
+      "dependencies": [
+        {
+          "name": "ffmpeg",
+          "default-features": false,
+          "features": [
+            "vaapi"
+          ]
+        }
+      ]
+    },
+    "x264": {
+      "description": "Software H.264 encoding through libx264 (best quality per bitrate). Makes the built tool GPL; this affects redistribution of the tool only, never the videos it renders.",
+      "dependencies": [
+        {
+          "name": "ffmpeg",
+          "default-features": false,
+          "features": [
+            "x264"
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,186 @@
+cmake_minimum_required(VERSION 3.25)
+
+# ---------------------------------------------------------------------------
+# vcpkg. The presets pass the toolchain file. This block covers the case of
+# configuring without a preset: it uses VCPKG_ROOT if set, and otherwise stops
+# with instructions instead of a page of "package not found" errors.
+# ---------------------------------------------------------------------------
+if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
+  if(DEFINED ENV{VCPKG_ROOT} AND EXISTS "$ENV{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake")
+    file(TO_CMAKE_PATH "$ENV{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake" _tbr_vcpkg_toolchain)
+    set(CMAKE_TOOLCHAIN_FILE "${_tbr_vcpkg_toolchain}" CACHE FILEPATH "vcpkg toolchain file")
+  else()
+    message(FATAL_ERROR
+      "vcpkg was not found.\n"
+      "Set the VCPKG_ROOT environment variable to your vcpkg folder and restart the IDE, or pass\n"
+      "  -DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake\n"
+      "See README.md, section \"Install vcpkg\".")
+  endif()
+elseif(NOT EXISTS "${CMAKE_TOOLCHAIN_FILE}")
+  message(FATAL_ERROR
+    "The toolchain file does not exist:\n  ${CMAKE_TOOLCHAIN_FILE}\n"
+    "This usually means VCPKG_ROOT is not set in the environment CMake was started from.\n"
+    "See README.md, section \"Install vcpkg\".")
+endif()
+
+# All presets share one copy of the third-party libraries.
+if(NOT DEFINED VCPKG_INSTALLED_DIR)
+  set(VCPKG_INSTALLED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/build/vcpkg_installed" CACHE PATH "")
+endif()
+
+project(TBRTrailerStudio
+  VERSION 0.1.0
+  DESCRIPTION "Automated promo and trailer studio for Titans: Blood Rage"
+  LANGUAGES C CXX)
+
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
+  message(FATAL_ERROR "Build in a separate folder, for example with: cmake --preset debug")
+endif()
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set_property(GLOBAL PROPERTY USE_FOLDERS ON)
+
+option(TBR_BUILD_TESTS "Build the unit tests" ON)
+option(TBR_WARNINGS_AS_ERRORS "Treat compiler warnings in the studio's own code as errors" OFF)
+
+# The program and its tests land in one folder per configuration.
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+# ---------------------------------------------------------------------------
+# Third-party libraries (all from vcpkg; see vcpkg.json)
+# ---------------------------------------------------------------------------
+find_package(FFMPEG REQUIRED)
+find_package(bgfx CONFIG REQUIRED)
+find_package(SDL3 CONFIG REQUIRED)
+find_package(imgui CONFIG REQUIRED)
+find_package(implot CONFIG REQUIRED)
+find_package(Freetype REQUIRED)
+find_package(harfbuzz CONFIG REQUIRED)
+find_package(kissfft CONFIG REQUIRED)
+find_package(ebur128 CONFIG REQUIRED)
+find_package(nlohmann_json CONFIG REQUIRED)
+find_package(CLI11 CONFIG REQUIRED)
+find_package(spdlog CONFIG REQUIRED)
+find_path(MINIAUDIO_INCLUDE_DIR "miniaudio.h" REQUIRED)
+
+add_library(tbr_ffmpeg INTERFACE)
+target_include_directories(tbr_ffmpeg SYSTEM INTERFACE ${FFMPEG_INCLUDE_DIRS})
+target_link_directories(tbr_ffmpeg INTERFACE ${FFMPEG_LIBRARY_DIRS})
+target_link_libraries(tbr_ffmpeg INTERFACE ${FFMPEG_LIBRARIES})
+
+# Warning flags for the studio's own code only; third-party headers are SYSTEM.
+add_library(tbr_warnings INTERFACE)
+if(MSVC)
+  target_compile_options(tbr_warnings INTERFACE /W4 /permissive- /utf-8
+    $<$<BOOL:${TBR_WARNINGS_AS_ERRORS}>:/WX>)
+  target_compile_definitions(tbr_warnings INTERFACE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
+else()
+  target_compile_options(tbr_warnings INTERFACE -Wall -Wextra -Wpedantic -Wshadow -Wconversion
+    -Wno-sign-conversion $<$<BOOL:${TBR_WARNINGS_AS_ERRORS}>:-Werror>)
+endif()
+
+configure_file(src/version.hpp.in "${CMAKE_BINARY_DIR}/generated/version.hpp" @ONLY)
+
+include(cmake/TbrShaders.cmake)
+
+# ---------------------------------------------------------------------------
+# tbr_core: timeline maths and project data. No GPU, window or codec code,
+# so it is fast to build and easy to test.
+# ---------------------------------------------------------------------------
+add_library(tbr_core STATIC
+  src/core/BrandConfig.cpp
+  src/core/BrandConfig.hpp
+  src/core/OutputPreset.cpp
+  src/core/OutputPreset.hpp
+  src/core/PathText.hpp
+  src/core/Time.hpp)
+target_include_directories(tbr_core PUBLIC src "${CMAKE_BINARY_DIR}/generated")
+target_link_libraries(tbr_core PUBLIC nlohmann_json::nlohmann_json PRIVATE tbr_warnings)
+
+# ---------------------------------------------------------------------------
+# Third-party sources compiled as part of this project
+# ---------------------------------------------------------------------------
+# Dear ImGui's SDL3 platform layer. vcpkg's "sdl3-binding" feature would pull
+# in SDL3 with every Linux audio system enabled (about 35 extra packages), so
+# the two files are kept here instead. They must match vcpkg's ImGui version;
+# imgui_impl_sdl3.cpp fails to compile if they drift apart.
+add_library(tbr_imgui_sdl3 STATIC
+  third_party/imgui_backends/imgui_impl_sdl3.cpp
+  third_party/imgui_backends/imgui_impl_sdl3.h)
+target_include_directories(tbr_imgui_sdl3 SYSTEM PUBLIC third_party/imgui_backends)
+target_link_libraries(tbr_imgui_sdl3 PUBLIC imgui::imgui SDL3::SDL3)
+set_target_properties(tbr_imgui_sdl3 PROPERTIES FOLDER "third_party")
+
+add_library(tbr_miniaudio STATIC src/thirdparty/miniaudio_impl.cpp)
+target_include_directories(tbr_miniaudio SYSTEM PUBLIC "${MINIAUDIO_INCLUDE_DIR}")
+if(APPLE)
+  target_link_libraries(tbr_miniaudio PUBLIC
+    "-framework CoreFoundation" "-framework CoreAudio" "-framework AudioToolbox")
+elseif(UNIX)
+  find_package(Threads REQUIRED)
+  target_link_libraries(tbr_miniaudio PUBLIC Threads::Threads ${CMAKE_DL_LIBS} m)
+endif()
+set_target_properties(tbr_miniaudio PROPERTIES FOLDER "third_party")
+
+# ---------------------------------------------------------------------------
+# tbr_studio: the application (interface and command line in one program)
+# ---------------------------------------------------------------------------
+add_executable(tbr_studio
+  src/app/Doctor.cpp
+  src/app/Doctor.hpp
+  src/app/StudioApp.cpp
+  src/app/StudioApp.hpp
+  src/app/main.cpp
+  src/platform/Resources.cpp
+  src/platform/Resources.hpp
+  src/render/GpuDevice.cpp
+  src/render/GpuDevice.hpp
+  src/ui/ImGuiBgfx.cpp
+  src/ui/ImGuiBgfx.hpp)
+target_link_libraries(tbr_studio PRIVATE
+  tbr_core
+  tbr_warnings
+  tbr_ffmpeg
+  tbr_imgui_sdl3
+  tbr_miniaudio
+  bgfx::bgfx
+  bgfx::bx
+  SDL3::SDL3
+  imgui::imgui
+  implot::implot
+  Freetype::Freetype
+  harfbuzz::harfbuzz
+  kissfft::kissfft
+  ebur128::ebur128
+  CLI11::CLI11
+  spdlog::spdlog)
+
+tbr_embed_shaders(tbr_studio
+  NAME imgui_shaders
+  VARYING shaders/imgui/varying.def.sc
+  VERTEX shaders/imgui/vs_imgui.sc
+  FRAGMENT shaders/imgui/fs_imgui.sc)
+
+set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT tbr_studio)
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+if(TBR_BUILD_TESTS)
+  enable_testing()
+  find_package(Catch2 3 CONFIG REQUIRED)
+  add_executable(tbr_tests
+    tests/test_brand_config.cpp
+    tests/test_output_preset.cpp
+    tests/test_time.cpp)
+  target_link_libraries(tbr_tests PRIVATE tbr_core tbr_warnings Catch2::Catch2WithMain)
+  target_compile_definitions(tbr_tests PRIVATE TBR_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  include(Catch)
+  catch_discover_tests(tbr_tests)
+
+  # Proves that every third-party library links and runs and that the bundled
+  # assets load. Needs no display or GPU.
+  add_test(NAME doctor COMMAND tbr_studio --doctor --root "${CMAKE_CURRENT_SOURCE_DIR}")
+endif()

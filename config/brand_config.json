@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "studio": {
+    "name": "Squashed Bug Games",
+    "logo": "../assets/brand/studio_logo.png"
+  },
+  "game": {
+    "title": "Titans: Blood Rage",
+    "tagline": "",
+    "logo": "../assets/brand/game_logo.png"
+  },
+  "calls_to_action": [
+    "WISHLIST NOW ON STEAM",
+    "COMING SOON",
+    "PLAY THE DEMO"
+  ],
+  "default_call_to_action": 0,
+  "feature_callouts": [
+    "BRUTAL 2.5D COMBAT",
+    "GORE & SLICING SYSTEM",
+    "ORIGINAL HEAVY METAL SOUNDTRACK"
+  ],
+  "platform_badges": [
+    { "id": "steam", "label": "Steam", "image": "" },
+    { "id": "windows", "label": "Windows", "image": "" },
+    { "id": "linux", "label": "Linux", "image": "" },
+    { "id": "macos", "label": "macOS", "image": "" }
+  ],
+  "colors": {
+    "primary": "#C8102E",
+    "secondary": "#F2A900",
+    "text": "#FFFFFF",
+    "shadow": "#000000"
+  },
+  "fonts": {
+    "display": "../assets/fonts/Anton/Anton-Regular.ttf",
+    "body": "../assets/fonts/Montserrat/Montserrat-Black.ttf"
+  },
+  "default_lut": "",
+  "end_card": {
+    "hold_seconds": 3.5,
+    "legal_line": ""
+  }
+}

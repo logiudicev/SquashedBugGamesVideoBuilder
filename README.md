@@ -1,1 +1,370 @@
-# SquashedBugGamesVideoBuilder
+# TBR Trailer Studio
+
+Automated promo and trailer builder for **Titans: Blood Rage** by Squashed Bug Games.
+Feed it gameplay captures and a music track; it cuts a beat-synced edit, lets you
+adjust it, and exports mastered videos for every common aspect ratio at up to 4K.
+
+Standalone C++20 program for Windows, macOS and Linux, built with CMake and vcpkg.
+
+**Status: milestone 0, foundation.** The build system, every third-party library, the
+exact timebase, output formats, brand profile and application shell are in place and
+tested. Importing, editing and exporting video are the following milestones. The full
+plan, the technology choices and the open questions are in
+[docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
+
+What you can run today:
+
+| Command | What it does |
+| --- | --- |
+| `tbr_studio` | Opens the application shell: end-card preview in every output format, brand profile, system check |
+| `tbr_studio --doctor` | Checks every library, encoder, decoder, bundled font and the brand profile |
+| `tbr_studio --doctor --gpu` | Also starts the GPU backend and renders a 3840x2160 16-bit frame offscreen, the path 4K export will use |
+| `tbr_studio --list-presets` | Prints the output formats |
+| `tbr_tests` | Unit tests |
+
+**Tested so far:** Ubuntu 24.04, GCC 13, x64. The Windows and macOS instructions below
+use the same manifest and presets but have not been run yet; expect to report a rough
+edge or two on the first build there.
+
+---
+
+## Contents
+
+1. [Install the build tools](#1-install-the-build-tools)
+2. [Install vcpkg](#2-install-vcpkg)
+3. [Get the source](#3-get-the-source)
+4. [Open and build in CLion](#4-open-and-build-in-clion)
+5. [Run it](#5-run-it)
+6. [Build from a terminal](#6-build-from-a-terminal)
+7. [Add your logos and brand settings](#7-add-your-logos-and-brand-settings)
+8. [Troubleshooting](#8-troubleshooting)
+9. [Third-party libraries](#9-third-party-libraries)
+10. [Repository layout](#10-repository-layout)
+
+---
+
+## 1. Install the build tools
+
+You need a C++20 compiler, CMake 3.25 or newer, Ninja, and Git. CLion bundles CMake
+and Ninja, so only the compiler and a few helper tools must be installed by hand.
+
+### Windows 10 / 11
+
+1. Install **Visual Studio 2022** (the free Community edition or the Build Tools) with
+   the **Desktop development with C++** workload. CLion uses its compiler; you do not
+   need to open Visual Studio itself.
+2. Install **Git for Windows**.
+
+MinGW is not supported: vcpkg's Windows packages are built for the Microsoft compiler.
+
+### macOS 13 or newer (Apple silicon)
+
+```bash
+xcode-select --install
+```
+
+```bash
+brew install cmake ninja pkg-config nasm autoconf automake libtool
+```
+
+### Ubuntu 24.04 or newer
+
+```bash
+sudo apt install build-essential git cmake ninja-build pkg-config curl zip unzip tar nasm autoconf automake autoconf-archive libtool libltdl-dev bison gperf python3 python3-jinja2
+```
+
+vcpkg does not build the windowing system libraries on Linux; it uses the system's.
+Install their development packages:
+
+```bash
+sudo apt install libx11-dev libxext-dev libxrandr-dev libxi-dev libxfixes-dev libxcursor-dev libxss-dev libxtst-dev libxrender-dev libxinerama-dev libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev libgl1-mesa-dev libegl1-mesa-dev libvulkan-dev
+```
+
+### Arch Linux
+
+```bash
+sudo pacman -S --needed base-devel git cmake ninja pkgconf curl zip unzip tar nasm autoconf automake autoconf-archive libtool bison gperf python python-jinja libx11 libxext libxrandr libxi libxfixes libxcursor libxss libxtst libxrender libxinerama libxkbcommon wayland wayland-protocols libdecor mesa vulkan-headers vulkan-icd-loader
+```
+
+## 2. Install vcpkg
+
+vcpkg downloads and builds the third-party libraries listed in `vcpkg.json`. If you
+already have a vcpkg checkout from another project, reuse it and skip to step 2.2:
+this project pins its own library versions, so sharing one vcpkg is safe.
+
+### 2.1 Clone and bootstrap
+
+Windows (PowerShell):
+
+```bash
+git clone https://github.com/microsoft/vcpkg.git C:\dev\vcpkg
+```
+
+```bash
+C:\dev\vcpkg\bootstrap-vcpkg.bat -disableMetrics
+```
+
+macOS and Linux:
+
+```bash
+git clone https://github.com/microsoft/vcpkg.git ~/vcpkg
+```
+
+```bash
+~/vcpkg/bootstrap-vcpkg.sh -disableMetrics
+```
+
+An existing checkout must be recent enough to know the pinned versions. If the first
+configure reports an unknown baseline, update it:
+
+```bash
+git -C ~/vcpkg pull
+```
+
+### 2.2 Set `VCPKG_ROOT`
+
+The CMake presets find vcpkg through the `VCPKG_ROOT` environment variable.
+
+Windows (PowerShell), then **sign out and back in, or at least restart CLion**:
+
+```bash
+setx VCPKG_ROOT C:\dev\vcpkg
+```
+
+macOS (zsh):
+
+```bash
+echo 'export VCPKG_ROOT="$HOME/vcpkg"' >> ~/.zprofile
+```
+
+Linux (bash; use your shell's profile file if different):
+
+```bash
+echo 'export VCPKG_ROOT="$HOME/vcpkg"' >> ~/.profile
+```
+
+On macOS and Linux, log out and in again (or start CLion from a new terminal with
+`clion .`) so that CLion sees the variable.
+
+If you would rather not set a global variable, see
+[Using CLion's vcpkg panel instead](#using-clions-vcpkg-panel-instead-of-vcpkg_root).
+
+## 3. Get the source
+
+```bash
+git clone https://github.com/logiudicev/SquashedBugGamesVideoBuilder.git
+```
+
+Or in CLion: **File > New > Project from Version Control**, paste the URL.
+
+Fonts are stored in the repository as ordinary files; there are no submodules and
+Git LFS is not used.
+
+## 4. Open and build in CLion
+
+1. **File > Open**, choose the cloned folder.
+2. CLion finds `CMakePresets.json` and shows the **Open Project Wizard** (later:
+   **Settings > Build, Execution, Deployment > CMake**). You will see two profiles
+   created from the presets, **debug** and **release**.
+   - Tick **Enable profile** for `debug` (and `release` if you want it).
+   - Delete or leave disabled the plain `Debug` profile CLion may add by itself; it
+     does not know about vcpkg.
+3. **Windows only:** in **Settings > Build, Execution, Deployment > Toolchains**, make
+   sure **Visual Studio** is the first (default) toolchain and its architecture is
+   **amd64**. Presets use the default toolchain.
+4. Press **OK**. CLion runs CMake.
+
+**The first configure takes a long time: roughly 20 to 60 minutes**, because vcpkg
+compiles FFmpeg, x264, bgfx and its shader compiler, SDL3 and the rest from source.
+The CMake tool window shows each package as it builds. This happens once: results
+are cached per machine (see [Troubleshooting](#8-troubleshooting)), so later
+configures, other build folders and even fresh clones take seconds.
+
+5. When CMake finishes, choose the **tbr_studio** target in the toolbar and press
+   **Build** (hammer) or **Run**.
+
+### Useful run configurations
+
+CLion creates a run configuration per target. Duplicate `tbr_studio` and set
+**Program arguments** to make these:
+
+| Name | Program arguments |
+| --- | --- |
+| Studio | (none) |
+| Doctor | `--doctor --gpu` |
+| Tests | use the `tbr_tests` target, or **Run > All CTest** |
+
+The program finds `assets/` and `config/` by walking up from its own location, so the
+working directory does not matter.
+
+### Using CLion's vcpkg panel instead of `VCPKG_ROOT`
+
+CLion has its own vcpkg integration: **View > Tool Windows > Vcpkg**, press **+**, point
+it at your vcpkg folder (or let it clone one), and tick **Add vcpkg integration to
+existing CMake profiles**. Then use an ordinary CLion profile instead of the presets.
+The result is the same: CLion passes `-DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake`.
+If neither that option nor `VCPKG_ROOT` is present, CMake stops with a message
+that says so.
+
+## 5. Run it
+
+First, the system check. It should end with `0 failed`:
+
+```bash
+./build/debug/bin/tbr_studio --doctor --gpu
+```
+
+On Windows the program is `build\debug\bin\tbr_studio.exe`.
+
+You will see warnings for the two logo files until you add them
+([section 7](#7-add-your-logos-and-brand-settings)); those are expected.
+
+Then the application itself:
+
+```bash
+./build/debug/bin/tbr_studio
+```
+
+Command-line options:
+
+| Option | Meaning |
+| --- | --- |
+| `--doctor` | Run the system check and exit. Exit code 1 if anything failed |
+| `--gpu` | With `--doctor`: also test the GPU backend with a 4K offscreen render |
+| `--backend <name>` | Force a GPU backend: `auto`, `vulkan`, `metal`, `d3d11`, `d3d12`, `opengl` |
+| `--root <folder>` | Folder containing `assets/` and `config/`, if it cannot be found automatically. The `TBR_STUDIO_ROOT` environment variable does the same |
+| `--brand <file>` | Use a different brand profile |
+| `--list-presets` | Print the output formats |
+| `--version`, `--help` | |
+
+## 6. Build from a terminal
+
+With `VCPKG_ROOT` set:
+
+```bash
+cmake --preset debug
+```
+
+```bash
+cmake --build --preset debug
+```
+
+```bash
+ctest --preset debug
+```
+
+Use `release` in place of `debug` for an optimised build. On Windows run these from
+the **x64 Native Tools Command Prompt for VS 2022** so that the compiler is on the path.
+
+Build options, passed as `-D<name>=<value>` when configuring:
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `TBR_BUILD_TESTS` | `ON` | Build the unit tests |
+| `TBR_WARNINGS_AS_ERRORS` | `OFF` | Fail the build on any warning in the studio's own code |
+| `VCPKG_MANIFEST_NO_DEFAULT_FEATURES` | `OFF` | Set `ON` to build without x264 (see below) |
+| `VCPKG_MANIFEST_FEATURES` | | Set to `vaapi` on Linux to add VAAPI hardware encoding (also needs `libva-dev`) |
+
+## 7. Add your logos and brand settings
+
+The global brand profile is [`config/brand_config.json`](config/brand_config.json).
+It holds the studio and game names, logo paths, calls to action, feature callouts,
+platform badges, colours, fonts and end-card settings. Paths in it are relative to
+the file. The program validates it on load and names the exact key when something
+is wrong.
+
+To finish setting it up:
+
+1. Put `studio_logo.png` and `game_logo.png` in `assets/brand/`
+   (requirements are in [`assets/brand/README.md`](assets/brand/README.md)).
+2. Replace the placeholder colours under `"colors"` with the real brand colours.
+3. Edit `"calls_to_action"` and `"feature_callouts"` to taste.
+4. Run `tbr_studio --doctor` to confirm, or press **Reload from disk** in the
+   Brand Profile panel.
+
+The bundled fonts and their licences are described in
+[`assets/fonts/README.md`](assets/fonts/README.md). All are under the SIL Open Font
+License, which permits commercial use in trailers and advertising.
+
+## 8. Troubleshooting
+
+**"vcpkg was not found" or "The toolchain file does not exist".**
+`VCPKG_ROOT` is not visible to CMake. Check it in a new terminal (`echo $VCPKG_ROOT`,
+or `echo %VCPKG_ROOT%` on Windows) and restart CLion completely; an IDE that was
+already open keeps its old environment. Then **Tools > CMake > Reset Cache and
+Reload Project**.
+
+**A package fails to build during configure.** vcpkg prints the path of a log file.
+The cause is nearly always a missing system tool or development package; compare
+with the lists in [section 1](#1-install-the-build-tools). On Linux, SDL3 failing
+means an X11 or Wayland development package is missing.
+
+**"no version database entry" or an unknown baseline.** Your vcpkg checkout is older
+than the versions this project pins. Run `git pull` in the vcpkg folder.
+
+**Where do the built libraries go, and how do I reclaim the space?**
+Installed copies are in `build/vcpkg_installed/` (shared by all presets; safe to
+delete, restored from cache in seconds). The cache itself is per user:
+`%LOCALAPPDATA%\vcpkg\archives` on Windows, `~/.cache/vcpkg/archives` elsewhere.
+Build scratch space is `buildtrees/` inside the vcpkg folder and can be deleted
+at any time.
+
+**Building without x264.** x264 is GPL. That affects only redistribution of the built
+program, never the videos it makes (details in
+[docs/REQUIREMENTS.md](docs/REQUIREMENTS.md#3-technology-stack)). To leave it out,
+configure with `-DVCPKG_MANIFEST_NO_DEFAULT_FEATURES=ON`. The system check then
+reports a warning and exports will use the GPU vendor's encoder.
+
+**The window opens but is blank, or the program exits at start.** Run
+`tbr_studio --doctor --gpu` and read the GPU section. Try another backend, for
+example `--backend opengl` or `--backend vulkan`. On Linux, the Vulkan backend
+needs a working Vulkan driver (`vulkaninfo` from `vulkan-tools` should list your GPU).
+
+**Changing library versions.** Versions are pinned by `"builtin-baseline"` in
+`vcpkg.json`, a vcpkg commit. To move every library forward together, run
+`vcpkg x-update-baseline` in the project folder and rebuild. The two Dear ImGui
+platform files in `third_party/imgui_backends/` must then be replaced with the ones
+from the matching ImGui release (`backends/imgui_impl_sdl3.h` and `.cpp`, docking
+branch); they refuse to compile against a different version.
+
+## 9. Third-party libraries
+
+| Library | Used for | Licence |
+| --- | --- | --- |
+| FFmpeg | Reading and writing video and audio | LGPL 2.1+ |
+| x264 | H.264 software encoding (optional, on by default) | GPL 2+ |
+| bgfx, bx, bimg | GPU rendering on Metal, Direct3D, Vulkan, OpenGL | BSD 2-clause |
+| SDL3 | Window and input | zlib |
+| Dear ImGui, ImPlot | Interface | MIT |
+| FreeType, HarfBuzz | Text rendering and shaping | FreeType Licence, MIT |
+| KissFFT | Spectral analysis | BSD 3-clause |
+| libebur128 | Loudness measurement | MIT |
+| miniaudio | Audio preview output | MIT-0 |
+| nlohmann-json | Project and settings files | MIT |
+| CLI11, spdlog | Command line, logging | BSD 3-clause, MIT |
+| Catch2 | Tests | BSL 1.0 |
+
+`third_party/imgui_backends/` holds Dear ImGui's SDL3 platform files (MIT), kept in
+the repository because vcpkg's packaging of them would add about 35 unneeded Linux
+audio packages to the build.
+
+## 10. Repository layout
+
+```
+CMakeLists.txt, CMakePresets.json   build description and the presets CLion reads
+vcpkg.json                          third-party libraries, pinned
+cmake/TbrShaders.cmake              compiles and embeds shaders at build time
+docs/REQUIREMENTS.md                requirements, design decisions, milestones, open questions
+config/brand_config.json            global brand profile
+assets/fonts/                       bundled fonts (SIL Open Font License)
+assets/brand/                       your logos go here
+assets/luts/, assets/sfx/           colour grades and sound bank (empty for now)
+shaders/                            bgfx shader sources
+src/core/                           exact time, output formats, brand profile
+src/render/                         GPU device
+src/ui/                             Dear ImGui renderer for bgfx
+src/app/                            entry point, system check, application shell
+src/platform/                       locating resources at run time
+third_party/imgui_backends/         Dear ImGui SDL3 platform files
+tests/                              unit tests
+```

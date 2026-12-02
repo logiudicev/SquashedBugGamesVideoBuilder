@@ -1,0 +1,304 @@
+#include "core/BrandConfig.hpp"
+
+#include "core/PathText.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <cstdio>
+#include <fstream>
+#include <sstream>
+#include <stdexcept>
+#include <system_error>
+
+namespace tbr {
+namespace {
+
+using Json = nlohmann::json;
+namespace fs = std::filesystem;
+
+/// Thrown for a value that is present but unusable; carries the key path.
+struct FieldError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+std::string keyName(const char* sectionName, const char* key) {
+    std::string name = "\"";
+    if (sectionName && *sectionName) name.append(sectionName).append(".");
+    return name.append(key).append("\"");
+}
+
+int hexDigit(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+const Json* find(const Json& object, const char* key) {
+    if (!object.is_object()) return nullptr;
+    const auto it = object.find(key);
+    return (it == object.end() || it->is_null()) ? nullptr : &*it;
+}
+
+const Json* section(const Json& root, const char* key) {
+    const Json* value = find(root, key);
+    if (value && !value->is_object()) throw FieldError(std::string("\"") + key + "\" must be an object");
+    return value;
+}
+
+void readString(const Json* object, const char* sectionName, const char* key, std::string& out) {
+    const Json* value = object ? find(*object, key) : nullptr;
+    if (!value) return;
+    if (!value->is_string()) {
+        throw FieldError(keyName(sectionName, key) + " must be a string");
+    }
+    out = value->get<std::string>();
+}
+
+fs::path resolvePath(const std::string& text, const fs::path& baseDir) {
+    if (text.empty()) return {};
+    fs::path path = pathFromUtf8(text);
+    if (path.is_relative()) path = baseDir / path;
+    return path.lexically_normal();
+}
+
+void readPath(const Json* object, const char* sectionName, const char* key, const fs::path& baseDir,
+              fs::path& out) {
+    std::string text;
+    readString(object, sectionName, key, text);
+    if (!text.empty()) out = resolvePath(text, baseDir);
+}
+
+void readColor(const Json* object, const char* key, Color& out) {
+    std::string text;
+    readString(object, "colors", key, text);
+    if (text.empty()) return;
+    const auto color = parseHexColor(text);
+    if (!color) {
+        throw FieldError(std::string("\"colors.") + key + "\" is \"" + text +
+                         "\"; expected \"#RRGGBB\" or \"#RRGGBBAA\"");
+    }
+    out = *color;
+}
+
+std::vector<std::string> readStringList(const Json& root, const char* key) {
+    std::vector<std::string> out;
+    const Json* value = find(root, key);
+    if (!value) return out;
+    if (!value->is_array()) throw FieldError(std::string("\"") + key + "\" must be a list of strings");
+    for (const Json& item : *value) {
+        if (!item.is_string()) throw FieldError(std::string("\"") + key + "\" must be a list of strings");
+        out.push_back(item.get<std::string>());
+    }
+    return out;
+}
+
+void warnIfMissing(const fs::path& path, const char* what, std::vector<std::string>& warnings) {
+    if (path.empty()) {
+        warnings.push_back(std::string(what) + " is not set");
+        return;
+    }
+    std::error_code ec;
+    if (!fs::is_regular_file(path, ec)) {
+        warnings.push_back(std::string(what) + " not found: " + pathToUtf8(path));
+    }
+}
+
+std::string relativeTo(const fs::path& path, const fs::path& baseDir) {
+    if (path.empty()) return {};
+    std::error_code ec;
+    const fs::path relative = fs::relative(path, baseDir, ec);
+    return pathToUtf8(ec || relative.empty() ? path : relative);
+}
+
+BrandConfig fromJson(const Json& root, const fs::path& baseDir, std::vector<std::string>& warnings) {
+    if (!root.is_object()) throw FieldError("the top level must be a JSON object");
+
+    if (const Json* version = find(root, "schema_version")) {
+        if (!version->is_number_integer()) throw FieldError("\"schema_version\" must be a whole number");
+        const int found = version->get<int>();
+        if (found > BrandConfig::kSchemaVersion) {
+            throw FieldError("\"schema_version\" is " + std::to_string(found) +
+                             ", newer than this build understands (" +
+                             std::to_string(BrandConfig::kSchemaVersion) + "); update the studio");
+        }
+    } else {
+        warnings.emplace_back("\"schema_version\" is missing; assuming 1");
+    }
+
+    BrandConfig config;
+
+    const Json* studio = section(root, "studio");
+    readString(studio, "studio", "name", config.studioName);
+    readPath(studio, "studio", "logo", baseDir, config.studioLogo);
+
+    const Json* game = section(root, "game");
+    readString(game, "game", "title", config.gameTitle);
+    readString(game, "game", "tagline", config.tagline);
+    readPath(game, "game", "logo", baseDir, config.gameLogo);
+
+    if (find(root, "calls_to_action")) {
+        config.callsToAction = readStringList(root, "calls_to_action");
+        if (config.callsToAction.empty()) throw FieldError("\"calls_to_action\" must not be empty");
+    }
+    if (const Json* index = find(root, "default_call_to_action")) {
+        if (!index->is_number_unsigned() || index->get<std::size_t>() >= config.callsToAction.size()) {
+            throw FieldError("\"default_call_to_action\" must be an index into \"calls_to_action\" (0 to " +
+                             std::to_string(config.callsToAction.size() - 1) + ")");
+        }
+        config.defaultCallToAction = index->get<std::size_t>();
+    }
+    config.featureCallouts = readStringList(root, "feature_callouts");
+
+    if (const Json* badges = find(root, "platform_badges")) {
+        if (!badges->is_array()) throw FieldError("\"platform_badges\" must be a list");
+        for (const Json& item : *badges) {
+            if (!item.is_object()) throw FieldError("each entry of \"platform_badges\" must be an object");
+            PlatformBadge badge;
+            readString(&item, "platform_badges[]", "id", badge.id);
+            readString(&item, "platform_badges[]", "label", badge.label);
+            readPath(&item, "platform_badges[]", "image", baseDir, badge.image);
+            if (badge.id.empty()) throw FieldError("each entry of \"platform_badges\" needs an \"id\"");
+            if (badge.label.empty()) badge.label = badge.id;
+            config.platformBadges.push_back(std::move(badge));
+        }
+    }
+
+    const Json* colors = section(root, "colors");
+    readColor(colors, "primary", config.primary);
+    readColor(colors, "secondary", config.secondary);
+    readColor(colors, "text", config.text);
+    readColor(colors, "shadow", config.shadow);
+
+    const Json* fonts = section(root, "fonts");
+    readPath(fonts, "fonts", "display", baseDir, config.displayFont);
+    readPath(fonts, "fonts", "body", baseDir, config.bodyFont);
+
+    std::string lut;
+    readString(&root, "", "default_lut", lut);
+    config.defaultLut = resolvePath(lut, baseDir);
+
+    if (const Json* endCard = section(root, "end_card")) {
+        if (const Json* hold = find(*endCard, "hold_seconds")) {
+            if (!hold->is_number() || hold->get<double>() < 0.5 || hold->get<double>() > 30.0) {
+                throw FieldError("\"end_card.hold_seconds\" must be a number from 0.5 to 30");
+            }
+            config.endCardHoldSeconds = hold->get<double>();
+        }
+        readString(endCard, "end_card", "legal_line", config.legalLine);
+    }
+
+    warnIfMissing(config.studioLogo, "Studio logo", warnings);
+    warnIfMissing(config.gameLogo, "Game logo", warnings);
+    warnIfMissing(config.displayFont, "Display font", warnings);
+    warnIfMissing(config.bodyFont, "Body font", warnings);
+    if (!config.defaultLut.empty()) warnIfMissing(config.defaultLut, "Default LUT", warnings);
+    for (const PlatformBadge& badge : config.platformBadges) {
+        if (!badge.image.empty()) {
+            warnIfMissing(badge.image, ("Platform badge \"" + badge.id + "\"").c_str(), warnings);
+        }
+    }
+    return config;
+}
+
+}  // namespace
+
+std::optional<Color> parseHexColor(std::string_view text) {
+    if ((text.size() != 7 && text.size() != 9) || text.front() != '#') return std::nullopt;
+    std::uint8_t channels[4] = {0, 0, 0, 255};
+    for (std::size_t i = 0; i < (text.size() - 1) / 2; ++i) {
+        const int hi = hexDigit(text[1 + i * 2]);
+        const int lo = hexDigit(text[2 + i * 2]);
+        if (hi < 0 || lo < 0) return std::nullopt;
+        channels[i] = static_cast<std::uint8_t>(hi * 16 + lo);
+    }
+    return Color{channels[0], channels[1], channels[2], channels[3]};
+}
+
+std::string toHexColor(Color color) {
+    char buffer[10];
+    if (color.a == 255) {
+        std::snprintf(buffer, sizeof buffer, "#%02X%02X%02X", color.r, color.g, color.b);
+    } else {
+        std::snprintf(buffer, sizeof buffer, "#%02X%02X%02X%02X", color.r, color.g, color.b, color.a);
+    }
+    return buffer;
+}
+
+BrandLoadResult parseBrandConfig(std::string_view json, const fs::path& baseDir) {
+    BrandLoadResult result;
+    try {
+        const Json root = Json::parse(json, nullptr, true, /*ignore_comments=*/true);
+        result.config = fromJson(root, baseDir, result.warnings);
+    } catch (const Json::parse_error& e) {
+        result.error = std::string("not valid JSON: ") + e.what();
+    } catch (const std::exception& e) {
+        result.error = e.what();
+    }
+    if (!result.config) result.warnings.clear();
+    return result;
+}
+
+BrandLoadResult loadBrandConfig(const fs::path& file) {
+    std::ifstream stream(file, std::ios::binary);
+    if (!stream) {
+        BrandLoadResult result;
+        result.error = "cannot open " + pathToUtf8(file);
+        return result;
+    }
+    std::ostringstream text;
+    text << stream.rdbuf();
+    std::error_code ec;
+    fs::path baseDir = fs::absolute(file, ec).parent_path();
+    if (ec) baseDir = file.parent_path();
+    BrandLoadResult result = parseBrandConfig(text.str(), baseDir);
+    if (!result.ok()) result.error = pathToUtf8(file) + ": " + result.error;
+    return result;
+}
+
+std::optional<std::string> saveBrandConfig(const BrandConfig& config, const fs::path& file) {
+    std::error_code ec;
+    fs::path baseDir = fs::absolute(file, ec).parent_path();
+    if (ec) baseDir = file.parent_path();
+
+    nlohmann::ordered_json root;
+    root["schema_version"] = BrandConfig::kSchemaVersion;
+    root["studio"] = {{"name", config.studioName}, {"logo", relativeTo(config.studioLogo, baseDir)}};
+    root["game"] = {{"title", config.gameTitle},
+                    {"tagline", config.tagline},
+                    {"logo", relativeTo(config.gameLogo, baseDir)}};
+    root["calls_to_action"] = config.callsToAction;
+    root["default_call_to_action"] = config.defaultCallToAction;
+    root["feature_callouts"] = config.featureCallouts;
+    root["platform_badges"] = nlohmann::ordered_json::array();
+    for (const PlatformBadge& badge : config.platformBadges) {
+        root["platform_badges"].push_back(
+            {{"id", badge.id}, {"label", badge.label}, {"image", relativeTo(badge.image, baseDir)}});
+    }
+    root["colors"] = {{"primary", toHexColor(config.primary)},
+                      {"secondary", toHexColor(config.secondary)},
+                      {"text", toHexColor(config.text)},
+                      {"shadow", toHexColor(config.shadow)}};
+    root["fonts"] = {{"display", relativeTo(config.displayFont, baseDir)},
+                     {"body", relativeTo(config.bodyFont, baseDir)}};
+    root["default_lut"] = relativeTo(config.defaultLut, baseDir);
+    root["end_card"] = {{"hold_seconds", config.endCardHoldSeconds}, {"legal_line", config.legalLine}};
+
+    // Write beside the target and rename, so a crash never leaves half a file.
+    fs::path temp = file;
+    temp += ".tmp";
+    {
+        std::ofstream stream(temp, std::ios::binary | std::ios::trunc);
+        if (!stream) return "cannot write " + pathToUtf8(temp);
+        stream << root.dump(2) << '\n';
+        if (!stream.flush()) return "cannot write " + pathToUtf8(temp);
+    }
+    fs::rename(temp, file, ec);
+    if (ec) {
+        fs::remove(temp);
+        return "cannot replace " + pathToUtf8(file) + ": " + ec.message();
+    }
+    return std::nullopt;
+}
+
+}  // namespace tbr
