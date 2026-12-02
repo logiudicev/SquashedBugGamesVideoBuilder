@@ -929,6 +929,13 @@ void Editor::exportPanel() {
         if (error.empty() && exportThumbnail_) error = exports_.addThumbnail(session_.project(), folder);
         if (!error.empty()) status(error, true);
     }
+    ImGui::SameLine();
+    if (ImGui::Button("Save this frame")) {
+        // The frame under the playhead, at full size, in the format shown in the preview.
+        const std::string error = exports_.addStill(session_.project(), session_.cut().id, preset(), frame_, folder);
+        if (!error.empty()) status(error, true);
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Writes the frame under the playhead as a full-size PNG,\nin the format chosen above the preview. Good for posters and store pages.");
     ImGui::EndDisabled();
     if (exports_.busy()) {
         ImGui::SameLine();

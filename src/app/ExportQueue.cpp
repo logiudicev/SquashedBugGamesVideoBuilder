@@ -73,6 +73,30 @@ std::string ExportQueue::addThumbnail(const Project& project, const fs::path& fo
     return {};
 }
 
+std::string ExportQueue::addStill(const Project& project, const std::string& cutId, const OutputPreset& preset,
+                                  long long frame, const fs::path& folder) {
+    std::error_code ec;
+    fs::create_directories(folder, ec);
+    if (ec) return "cannot create the folder " + pathToUtf8(folder) + ": " + ec.message();
+    const fs::path snapshot = folder / pathFromUtf8(".tbr_export_" + std::to_string(++snapshotCounter_) + "_" +
+                                                    std::to_string(SDL_GetTicks()) + ".tbrproj");
+    if (auto error = saveProject(project, snapshot)) return *error;
+    ExportJob job;
+    job.label = "Frame " + std::to_string(frame) + ", " + std::string(preset.label);
+    job.presetId = std::string(preset.id);
+    job.snapshot = snapshot;
+    job.stillFrame = frame;
+    const std::string stem = "TBR_" + safeName(project.name) + "_" + safeName(cutId) + "_" + std::string(preset.id) + "_frame" +
+                             std::format("{:05}", frame);
+    job.output = folder / pathFromUtf8(stem + ".png");
+    for (int version = 2; fs::exists(job.output, ec); ++version) {
+        job.output = folder / pathFromUtf8(stem + "_v" + std::format("{:02}", version) + ".png");
+    }
+    job.message = cutId;  // carried to startNext through the message until the job starts
+    jobs_.push_back(std::move(job));
+    return {};
+}
+
 ExportQueue::~ExportQueue() { cancelAll(); }
 
 void ExportQueue::configure(fs::path root, fs::path brandFile, std::string backend) {
@@ -131,6 +155,9 @@ void ExportQueue::startNext() {
                                          "--brand",           pathToUtf8(brandFile_), "--backend", backend_,
                                          "--progress-lines"};
         if (job.draft) args.emplace_back("--draft");
+        if (job.stillFrame >= 0) {
+            args.insert(args.end(), {"--still", std::to_string(job.stillFrame)});
+        }
         if (job.thumbnail) {
             args = {pathToUtf8(program), "thumbnail", pathToUtf8(job.output), "--root", pathToUtf8(root_),
                     "--brand",           pathToUtf8(brandFile_)};

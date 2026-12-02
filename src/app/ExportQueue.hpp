@@ -22,6 +22,7 @@ struct ExportJob {
     std::filesystem::path snapshot;    ///< Copy of the project as it was when export was pressed.
     bool draft = false;
     bool thumbnail = false;            ///< The box-art thumbnail (a PNG) rather than a movie.
+    long long stillFrame = -1;         ///< 0 or more: one frame of the cut as a PNG rather than a movie.
     State state = State::Waiting;
     double progress = 0.0;
     std::string message;               ///< Last warning or the error.
@@ -46,6 +47,11 @@ public:
     /// Queues the box-art thumbnail for the project: a PNG made from the brand
     /// profile, to go with the movies. Returns an error message or empty.
     [[nodiscard]] std::string addThumbnail(const Project& project, const std::filesystem::path& folder);
+
+    /// Queues one frame of a cut as a full-size PNG ("poster frame") in the
+    /// given format. Returns an error message or empty.
+    [[nodiscard]] std::string addStill(const Project& project, const std::string& cutId, const OutputPreset& preset,
+                                       long long frame, const std::filesystem::path& folder);
 
     /// Call every frame: starts the next job and reads progress.
     void update();

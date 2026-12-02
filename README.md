@@ -395,7 +395,8 @@ fails the others are still rendered, and the command exits with an error code.
 ### The box-art thumbnail
 
 Every export from the editor also writes `TBR_<project>_thumbnail_v01.png` next to the movies
-(uncheck **Box-art thumbnail** in the Export panel to skip it). It shows the game as a classic
+(uncheck **Box-art thumbnail** in the Export panel to skip it). **Save this frame** next to the
+Export button writes the frame under the playhead as a full-size PNG, for posters and store pages. It shows the game as a classic
 big-box PC release, built from the brand profile: the game's key art on the cover, the title on
 the spine, the studio logo and name, and the brand colors behind it.
 

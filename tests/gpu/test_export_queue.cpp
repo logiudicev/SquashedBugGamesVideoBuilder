@@ -85,6 +85,22 @@ TEST_CASE("exports run in the background, report progress and can be canceled", 
         CHECK(thumbnail.height == 720);
     }
 
+    // One frame at full size, as a picture.
+    REQUIRE(queue.addStill(project, "main", presets[1], 12, dir / "out").empty());
+    CHECK(queue.jobs().back().output.filename() == "TBR_Queue-test-demo_main_9x16-1080p_frame00012.png");
+    for (int i = 0; i < 6000 && queue.busy(); ++i) {
+        queue.update();
+        SDL_Delay(20);
+    }
+    INFO(queue.jobs().back().message);
+    REQUIRE(queue.jobs().back().state == ExportJob::State::Done);
+    {
+        std::string imageError;
+        const media::Image still = media::loadImage(queue.jobs().back().output, imageError);
+        CHECK(still.width == 1080);
+        CHECK(still.height == 1920);
+    }
+
     // A second export of the same thing gets the next version number.
     REQUIRE(queue.add(project, "main", {presets[0]}, dir / "out", true).empty());
     CHECK(queue.jobs().back().output.filename() == "TBR_Queue-test-demo_main_16x9-1080p_60fps_v02.mp4");
