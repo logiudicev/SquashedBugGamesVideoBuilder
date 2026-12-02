@@ -1,26 +1,46 @@
 cmake_minimum_required(VERSION 3.25)
 
 # ---------------------------------------------------------------------------
-# vcpkg. The presets pass the toolchain file. This block covers the case of
-# configuring without a preset: it uses VCPKG_ROOT if set, and otherwise stops
-# with instructions instead of a page of "package not found" errors.
+# vcpkg. Finds the toolchain file unless one was passed explicitly.
+#
+# Order: TBR_VCPKG_ROOT, then VCPKG_ROOT (environment variables). The first
+# exists because Visual Studio's developer environment, which CLion loads on
+# Windows, replaces VCPKG_ROOT with the copy of vcpkg bundled inside Visual
+# Studio. That copy has no version history and cannot build this project.
 # ---------------------------------------------------------------------------
 if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
-  if(DEFINED ENV{VCPKG_ROOT} AND EXISTS "$ENV{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake")
-    file(TO_CMAKE_PATH "$ENV{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake" _tbr_vcpkg_toolchain)
-    set(CMAKE_TOOLCHAIN_FILE "${_tbr_vcpkg_toolchain}" CACHE FILEPATH "vcpkg toolchain file")
-  else()
+  set(_tbr_vcpkg_root "")
+  foreach(_tbr_var TBR_VCPKG_ROOT VCPKG_ROOT)
+    if(NOT _tbr_vcpkg_root AND DEFINED ENV{${_tbr_var}} AND NOT "$ENV{${_tbr_var}}" STREQUAL "")
+      file(TO_CMAKE_PATH "$ENV{${_tbr_var}}" _tbr_candidate)
+      if(EXISTS "${_tbr_candidate}/scripts/buildsystems/vcpkg.cmake")
+        set(_tbr_vcpkg_root "${_tbr_candidate}")
+        set(_tbr_vcpkg_from "${_tbr_var}")
+      else()
+        message(WARNING "${_tbr_var} is set to \"${_tbr_candidate}\", which is not a vcpkg folder; ignoring it.")
+      endif()
+    endif()
+  endforeach()
+  if(NOT _tbr_vcpkg_root)
     message(FATAL_ERROR
       "vcpkg was not found.\n"
       "Set the VCPKG_ROOT environment variable to your vcpkg folder and restart the IDE, or pass\n"
       "  -DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake\n"
       "See README.md, section \"Install vcpkg\".")
   endif()
+  if(NOT EXISTS "${_tbr_vcpkg_root}/.git")
+    message(FATAL_ERROR
+      "${_tbr_vcpkg_from} points at\n  ${_tbr_vcpkg_root}\n"
+      "which is not a git checkout of vcpkg. This is usually the copy bundled with Visual Studio,\n"
+      "which Visual Studio's developer environment puts in VCPKG_ROOT. It cannot resolve the pinned\n"
+      "library versions.\n"
+      "Set the TBR_VCPKG_ROOT environment variable to your own vcpkg checkout and restart the IDE.\n"
+      "See README.md, section \"Install vcpkg\".")
+  endif()
+  message(STATUS "Using vcpkg from ${_tbr_vcpkg_from}: ${_tbr_vcpkg_root}")
+  set(CMAKE_TOOLCHAIN_FILE "${_tbr_vcpkg_root}/scripts/buildsystems/vcpkg.cmake" CACHE FILEPATH "vcpkg toolchain file")
 elseif(NOT EXISTS "${CMAKE_TOOLCHAIN_FILE}")
-  message(FATAL_ERROR
-    "The toolchain file does not exist:\n  ${CMAKE_TOOLCHAIN_FILE}\n"
-    "This usually means VCPKG_ROOT is not set in the environment CMake was started from.\n"
-    "See README.md, section \"Install vcpkg\".")
+  message(FATAL_ERROR "The toolchain file does not exist:\n  ${CMAKE_TOOLCHAIN_FILE}")
 endif()
 
 # All presets share one copy of the third-party libraries.
@@ -118,6 +138,8 @@ add_library(tbr_media STATIC
   src/media/FFmpeg.hpp
   src/media/Image.cpp
   src/media/Image.hpp
+  src/media/ImageFile.cpp
+  src/media/ImageFile.hpp
   src/media/MediaInfo.cpp
   src/media/MediaInfo.hpp
   src/media/MovieWriter.cpp
@@ -129,6 +151,16 @@ add_library(tbr_media STATIC
   src/media/VideoReader.cpp
   src/media/VideoReader.hpp)
 target_link_libraries(tbr_media PUBLIC tbr_core tbr_ffmpeg PRIVATE tbr_warnings)
+
+# ---------------------------------------------------------------------------
+# tbr_graphics: CPU-side drawing that feeds the compositor (text for now).
+# ---------------------------------------------------------------------------
+add_library(tbr_graphics STATIC
+  src/graphics/TextRaster.cpp
+  src/graphics/TextRaster.hpp)
+target_link_libraries(tbr_graphics
+  PUBLIC tbr_core
+  PRIVATE tbr_warnings Freetype::Freetype harfbuzz::harfbuzz)
 
 # ---------------------------------------------------------------------------
 # Third-party sources compiled as part of this project
@@ -173,6 +205,7 @@ add_executable(tbr_studio
 target_link_libraries(tbr_studio PRIVATE
   tbr_core
   tbr_media
+  tbr_graphics
   tbr_warnings
   tbr_imgui_sdl3
   tbr_miniaudio
@@ -206,8 +239,9 @@ if(TBR_BUILD_TESTS)
     tests/test_frame_conform.cpp
     tests/test_media.cpp
     tests/test_output_preset.cpp
+    tests/test_text.cpp
     tests/test_time.cpp)
-  target_link_libraries(tbr_tests PRIVATE tbr_core tbr_media tbr_warnings Catch2::Catch2WithMain)
+  target_link_libraries(tbr_tests PRIVATE tbr_core tbr_media tbr_graphics tbr_warnings Catch2::Catch2WithMain)
   target_compile_definitions(tbr_tests PRIVATE TBR_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   include(Catch)
   catch_discover_tests(tbr_tests)

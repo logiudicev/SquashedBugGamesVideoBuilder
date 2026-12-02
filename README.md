@@ -128,33 +128,39 @@ configure reports an unknown baseline, update it:
 git -C ~/vcpkg pull
 ```
 
-### 2.2 Set `VCPKG_ROOT`
+### 2.2 Tell the project where vcpkg is
 
-The CMake presets find vcpkg through the `VCPKG_ROOT` environment variable.
+The build looks for vcpkg in the environment variable `TBR_VCPKG_ROOT`, and if that
+is not set, in `VCPKG_ROOT`.
 
-Windows (PowerShell), then **sign out and back in, or at least restart CLion**:
+**Windows: use `TBR_VCPKG_ROOT`.** Visual Studio's developer environment, which CLion
+loads for the Visual Studio toolchain, overwrites `VCPKG_ROOT` with a copy of vcpkg
+bundled inside Visual Studio. That copy cannot build this project. In PowerShell:
 
 ```bash
-setx VCPKG_ROOT C:\dev\vcpkg
+setx TBR_VCPKG_ROOT C:\dev\vcpkg
 ```
 
-macOS (zsh):
+Then restart CLion (an application that is already open keeps its old environment).
+
+**macOS** (zsh):
 
 ```bash
 echo 'export VCPKG_ROOT="$HOME/vcpkg"' >> ~/.zprofile
 ```
 
-Linux (bash; use your shell's profile file if different):
+**Linux** (bash; use your shell's profile file if different):
 
 ```bash
 echo 'export VCPKG_ROOT="$HOME/vcpkg"' >> ~/.profile
 ```
 
 On macOS and Linux, log out and in again (or start CLion from a new terminal with
-`clion .`) so that CLion sees the variable.
+`clion .`) so that CLion sees the variable. If `VCPKG_ROOT` is already set for your
+other projects, there is nothing to do.
 
 If you would rather not set a global variable, see
-[Using CLion's vcpkg panel instead](#using-clions-vcpkg-panel-instead-of-vcpkg_root).
+[Using CLion's vcpkg panel instead](#using-clions-vcpkg-panel-instead).
 
 ## 3. Get the source
 
@@ -204,14 +210,14 @@ CLion creates a run configuration per target. Duplicate `tbr_studio` and set
 The program finds `assets/` and `config/` by walking up from its own location, so the
 working directory does not matter.
 
-### Using CLion's vcpkg panel instead of `VCPKG_ROOT`
+### Using CLion's vcpkg panel instead
 
 CLion has its own vcpkg integration: **View > Tool Windows > Vcpkg**, press **+**, point
 it at your vcpkg folder (or let it clone one), and tick **Add vcpkg integration to
 existing CMake profiles**. Then use an ordinary CLion profile instead of the presets.
 The result is the same: CLion passes `-DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake`.
-If neither that option nor `VCPKG_ROOT` is present, CMake stops with a message
-that says so.
+If neither that option nor one of the environment variables is present, CMake stops
+with a message that says so.
 
 ## 5. Run it
 
@@ -247,7 +253,7 @@ Command-line options:
 
 ## 6. Build from a terminal
 
-With `VCPKG_ROOT` set:
+With the environment variable from section 2.2 set:
 
 ```bash
 cmake --preset debug
@@ -296,11 +302,15 @@ License, which permits commercial use in trailers and advertising.
 
 ## 8. Troubleshooting
 
-**"vcpkg was not found" or "The toolchain file does not exist".**
-`VCPKG_ROOT` is not visible to CMake. Check it in a new terminal (`echo $VCPKG_ROOT`,
-or `echo %VCPKG_ROOT%` on Windows) and restart CLion completely; an IDE that was
+**"vcpkg was not found".**
+The environment variable is not visible to CMake. Check it in a new terminal
+(`echo $VCPKG_ROOT`, or `echo %TBR_VCPKG_ROOT%` on Windows) and restart CLion completely; an IDE that was
 already open keeps its old environment. Then **Tools > CMake > Reset Cache and
 Reload Project**.
+
+**"...is not a git checkout of vcpkg".** On Windows, `VCPKG_ROOT` has been replaced by
+Visual Studio's bundled vcpkg. Set `TBR_VCPKG_ROOT` to your own checkout as described
+in [section 2.2](#22-tell-the-project-where-vcpkg-is).
 
 **A package fails to build during configure.** vcpkg prints the path of a log file.
 The cause is nearly always a missing system tool or development package; compare
