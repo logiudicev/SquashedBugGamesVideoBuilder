@@ -170,10 +170,12 @@ target_link_libraries(tbr_media PUBLIC tbr_core tbr_ffmpeg PRIVATE tbr_warnings)
 # tbr_graphics: CPU-side drawing that feeds the compositor (text for now).
 # ---------------------------------------------------------------------------
 add_library(tbr_graphics STATIC
+  src/graphics/BoxArt.cpp
+  src/graphics/BoxArt.hpp
   src/graphics/TextRaster.cpp
   src/graphics/TextRaster.hpp)
 target_link_libraries(tbr_graphics
-  PUBLIC tbr_core
+  PUBLIC tbr_core tbr_media
   PRIVATE tbr_warnings Freetype::Freetype harfbuzz::harfbuzz)
 
 # ---------------------------------------------------------------------------
@@ -314,6 +316,7 @@ if(TBR_BUILD_TESTS)
     tests/test_audio_output.cpp
     tests/test_auto_editor.cpp
     tests/test_beat_tracker.cpp
+    tests/test_box_art.cpp
     tests/test_brand_config.cpp
     tests/test_cube_lut.cpp
     tests/test_edit_session.cpp

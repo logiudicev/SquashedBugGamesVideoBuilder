@@ -45,6 +45,34 @@ fs::path exportFileName(const fs::path& folder, const Project& project, const st
     }
 }
 
+fs::path thumbnailFileName(const fs::path& folder, const Project& project) {
+    const std::string stem = "TBR_" + safeName(project.name) + "_thumbnail_v";
+    std::error_code ec;
+    for (int version = 1;; ++version) {
+        fs::path candidate = folder / pathFromUtf8(stem + std::format("{:02}", version) + ".png");
+        if (!fs::exists(candidate, ec)) return candidate;
+    }
+}
+
+std::string ExportQueue::addThumbnail(const Project& project, const fs::path& folder) {
+    std::error_code ec;
+    fs::create_directories(folder, ec);
+    if (ec) return "cannot create the folder " + pathToUtf8(folder) + ": " + ec.message();
+    ExportJob job;
+    job.label = "Box-art thumbnail";
+    job.thumbnail = true;
+    job.output = thumbnailFileName(folder, project);
+    // Two thumbnails queued together must not pick the same name.
+    for (const ExportJob& other : jobs_) {
+        if (other.thumbnail && other.output == job.output &&
+            (other.state == ExportJob::State::Waiting || other.state == ExportJob::State::Running)) {
+            return {};  // one is already on its way
+        }
+    }
+    jobs_.push_back(std::move(job));
+    return {};
+}
+
 ExportQueue::~ExportQueue() { cancelAll(); }
 
 void ExportQueue::configure(fs::path root, fs::path brandFile, std::string backend) {
@@ -103,6 +131,10 @@ void ExportQueue::startNext() {
                                          "--brand",           pathToUtf8(brandFile_), "--backend", backend_,
                                          "--progress-lines"};
         if (job.draft) args.emplace_back("--draft");
+        if (job.thumbnail) {
+            args = {pathToUtf8(program), "thumbnail", pathToUtf8(job.output), "--root", pathToUtf8(root_),
+                    "--brand",           pathToUtf8(brandFile_)};
+        }
         std::vector<const char*> argv;
         for (const std::string& arg : args) argv.push_back(arg.c_str());
         argv.push_back(nullptr);

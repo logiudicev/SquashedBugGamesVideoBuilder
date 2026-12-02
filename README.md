@@ -57,6 +57,7 @@ What you can run today:
 | `tbr_studio probe <file>` | Describes a capture: codec, size, frame rate (and whether it is variable), color, sound |
 | `tbr_studio transcode <in> <out.mp4> --preset 9x16-1080p` | Converts one capture to one output format: constant 60 fps, picture fitted, sound in sync. Add `--prores` (with a `.mov` name), `--draft`, `--pixel-sharp`, `--fps` |
 | `tbr_studio render <project.tbrproj> <out.mp4> --preset 9x16-2160p` | Renders a cut of a project. `--still 120` with a `.png` name renders one frame instead. See [docs/PROJECT_FORMAT.md](docs/PROJECT_FORMAT.md) |
+| `tbr_studio thumbnail <out.png>` | Writes a 1280 x 720 box-art thumbnail (the game as a big-box release) from the brand profile. `--headline "OUT\|NOW"` adds words beside the box, `--size 1920x1080` changes the size, `--turn -32` shows the other side |
 | `tbr_studio testpattern <out.mp4> --preset 16x9-2160p` | Writes a reference movie (bars, ramp, moving marker, beep and flash each second) for checking color and sync through a player or an upload |
 | `tbr_tests` | Unit tests |
 | `tbr_gpu_tests` | Compositor and renderer tests (need a display; set `TBR_TEST_BACKEND` to choose the backend) |
@@ -342,6 +343,25 @@ Command-line options:
 | `--list-presets` | Print the output formats |
 | `--screenshot <file.png>` | Open the interface, save a picture of it and exit (used by the automated build) |
 | `--version`, `--help` | |
+
+### The box-art thumbnail
+
+Every export from the editor also writes `TBR_<project>_thumbnail_v01.png` next to the movies
+(uncheck **Box-art thumbnail** in the Export panel to skip it). It shows the game as a classic
+big-box PC release, built from the brand profile: the game's key art on the cover, the title on
+the spine, the studio logo and name, and the brand colors behind it.
+
+![The box-art thumbnail](docs/images/thumbnail.jpg)
+
+From a terminal:
+
+```bash
+tbr_studio thumbnail thumbnail.png --headline "WISHLIST|NOW"
+```
+
+Text and logos in the videos stay clear of the buttons and captions that TikTok, Reels and Shorts
+draw over a video. Those margins are in `config/safe_zones.json`; edit that file if a platform
+changes its layout.
 
 ## 6. Build from a terminal
 

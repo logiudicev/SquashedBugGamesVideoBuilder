@@ -21,6 +21,7 @@ struct ExportJob {
     std::filesystem::path output;
     std::filesystem::path snapshot;    ///< Copy of the project as it was when export was pressed.
     bool draft = false;
+    bool thumbnail = false;            ///< The box-art thumbnail (a PNG) rather than a movie.
     State state = State::Waiting;
     double progress = 0.0;
     std::string message;               ///< Last warning or the error.
@@ -41,6 +42,10 @@ public:
     [[nodiscard]] std::string add(const Project& project, const std::string& cutId,
                                   const std::vector<OutputPreset>& presets, const std::filesystem::path& folder,
                                   bool draft);
+
+    /// Queues the box-art thumbnail for the project: a PNG made from the brand
+    /// profile, to go with the movies. Returns an error message or empty.
+    [[nodiscard]] std::string addThumbnail(const Project& project, const std::filesystem::path& folder);
 
     /// Call every frame: starts the next job and reads progress.
     void update();
@@ -67,5 +72,8 @@ private:
 /// not already used in `folder`.
 [[nodiscard]] std::filesystem::path exportFileName(const std::filesystem::path& folder, const Project& project,
                                                    const std::string& cutId, const OutputPreset& preset);
+
+/// "TBR_<project>_thumbnail_v01.png": the first version number not already used in `folder`.
+[[nodiscard]] std::filesystem::path thumbnailFileName(const std::filesystem::path& folder, const Project& project);
 
 }  // namespace tbr

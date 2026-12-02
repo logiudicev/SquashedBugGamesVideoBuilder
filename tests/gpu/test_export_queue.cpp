@@ -1,6 +1,7 @@
 // The export queue starts real tbr_studio processes; this test waits for them.
 
 #include "app/ExportQueue.hpp"
+#include "media/ImageFile.hpp"
 #include "media/MediaInfo.hpp"
 #include "media/TestPattern.hpp"
 
@@ -67,6 +68,22 @@ TEST_CASE("exports run in the background, report progress and can be canceled", 
     int leftovers = 0;
     for (const auto& entry : fs::directory_iterator(dir / "out")) leftovers += entry.path().extension() == ".tbrproj";
     CHECK(leftovers == 0);
+
+    // The box-art thumbnail is written next to the movies.
+    REQUIRE(queue.addThumbnail(project, dir / "out").empty());
+    CHECK(queue.jobs().back().output.filename() == "TBR_Queue-test-demo_thumbnail_v01.png");
+    for (int i = 0; i < 6000 && queue.busy(); ++i) {
+        queue.update();
+        SDL_Delay(20);
+    }
+    INFO(queue.jobs().back().message);
+    REQUIRE(queue.jobs().back().state == ExportJob::State::Done);
+    {
+        std::string imageError;
+        const media::Image thumbnail = media::loadImage(queue.jobs().back().output, imageError);
+        CHECK(thumbnail.width == 1280);
+        CHECK(thumbnail.height == 720);
+    }
 
     // A second export of the same thing gets the next version number.
     REQUIRE(queue.add(project, "main", {presets[0]}, dir / "out", true).empty());

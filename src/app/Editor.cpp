@@ -863,6 +863,8 @@ void Editor::exportPanel() {
         ImGui::EndTable();
     }
     ImGui::Checkbox("Draft quality (fast, for checking)", &exportDraft_);
+    ImGui::Checkbox("Box-art thumbnail (PNG)", &exportThumbnail_);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("A 1280 x 720 picture of the game as a big-box release,\nmade from the brand profile, for video thumbnails and posts.");
     const fs::path folder = exportFolder_.empty() ? defaultExportFolder() : exportFolder_;
     ImGui::TextDisabled("To: %s", pathToUtf8(folder).c_str());
     ImGui::SameLine();
@@ -875,7 +877,8 @@ void Editor::exportPanel() {
         for (std::size_t i = 0; i < presets.size(); ++i) {
             if (exportPresets_[i]) chosen.push_back(presets[i]);
         }
-        const std::string error = exports_.add(session_.project(), session_.cut().id, chosen, folder, exportDraft_);
+        std::string error = exports_.add(session_.project(), session_.cut().id, chosen, folder, exportDraft_);
+        if (error.empty() && exportThumbnail_) error = exports_.addThumbnail(session_.project(), folder);
         if (!error.empty()) status(error, true);
     }
     ImGui::EndDisabled();

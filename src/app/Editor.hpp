@@ -123,6 +123,7 @@ private:
     ExportQueue exports_;
     std::vector<bool> exportPresets_;
     bool exportDraft_ = false;
+    bool exportThumbnail_ = true;
     std::filesystem::path exportFolder_;
 
     // Automatic edit: runs on a worker thread; the result is applied on this one.

@@ -14,6 +14,8 @@
 #include "core/BrandConfig.hpp"
 #include "core/Project.hpp"
 #include "core/SafeZones.hpp"
+#include "graphics/BoxArt.hpp"
+#include "media/ImageFile.hpp"
 #include "media/ImageFile.hpp"
 #include "render/GpuDevice.hpp"
 #include "render/ProjectRenderer.hpp"
@@ -22,6 +24,7 @@
 #include <CLI/CLI.hpp>
 #include <SDL3/SDL_main.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <string>
 
@@ -124,6 +127,18 @@ int main(int argc, char** argv) {
     long long renderStill = -1, renderFirst = 0, renderCount = 0;
     int renderQuality = 0;
     bool renderDraft = false, renderProRes = false;
+    // tbr_studio thumbnail <output.png> ...
+    std::string thumbOutput, thumbHeadline, thumbSize = "1280x720";
+    double thumbTurn = 32.0;
+    CLI::App* thumbCommand = cli.add_subcommand(
+        "thumbnail", "Write a promotional thumbnail: the game as a big-box release, from the brand profile");
+    thumbCommand->add_option("output", thumbOutput, "PNG file to write")->required();
+    thumbCommand->add_option("--size", thumbSize, "Width x height in pixels")->capture_default_str();
+    thumbCommand->add_option("--headline", thumbHeadline, "Words beside the box, e.g. \"OUT NOW\"; use | for a new line");
+    thumbCommand->add_option("--turn", thumbTurn, "How far the box is turned, in degrees; negative shows the other side")
+        ->check(CLI::Range(-60.0, 60.0))
+        ->capture_default_str();
+
     CLI::App* renderCommand = cli.add_subcommand("render", "Render a cut of a project to a movie, or one frame to a PNG");
     renderCommand->add_option("project", renderProject, "The .tbrproj file")->required();
     renderCommand->add_option("output", renderOutput, "File to write: .mp4, .mov with --prores, or .png with --still")
@@ -257,6 +272,40 @@ int main(int argc, char** argv) {
                     static_cast<double>(result.cut.bodyFrames()) / session.project().frameRate.perSecond());
         if (result.bpm > 0.0) std::printf(", music at %.1f BPM", result.bpm);
         std::printf("\nSaved %s\n", autoOutput.empty() ? autoProject.c_str() : autoOutput.c_str());
+        return 0;
+    }
+
+    if (*thumbCommand) {
+        const auto resourceRoot = tbr::findResourceRoot(tbr::pathFromUtf8(rootText));
+        const std::filesystem::path brandPath =
+            !brandText.empty() ? tbr::pathFromUtf8(brandText)
+                               : resourceRoot.value_or(std::filesystem::path{}) / "config" / "brand_config.json";
+        const tbr::BrandLoadResult brand = tbr::loadBrandConfig(brandPath);
+        if (!brand.ok()) {
+            std::fprintf(stderr, "%s\n", brand.error.c_str());
+            return 1;
+        }
+        tbr::graphics::BoxArtOptions options;
+        options.turnDegrees = thumbTurn;
+        char separator = 0;
+        if (std::sscanf(thumbSize.c_str(), "%d%c%d", &options.width, &separator, &options.height) != 3 ||
+            (separator != 'x' && separator != 'X')) {
+            std::fprintf(stderr, "--size must look like 1280x720\n");
+            return 1;
+        }
+        options.headline = thumbHeadline;
+        std::replace(options.headline.begin(), options.headline.end(), '|', '\n');
+        std::string error;
+        const tbr::media::Image image = tbr::graphics::renderBoxArt(*brand.config, options, error);
+        if (image.empty()) {
+            std::fprintf(stderr, "%s\n", error.c_str());
+            return 1;
+        }
+        if (error = tbr::media::savePng(image, tbr::pathFromUtf8(thumbOutput)); !error.empty()) {
+            std::fprintf(stderr, "%s\n", error.c_str());
+            return 1;
+        }
+        std::printf("Wrote %s (%d x %d)\n", thumbOutput.c_str(), image.width, image.height);
         return 0;
     }
 
