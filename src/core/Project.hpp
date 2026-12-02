@@ -71,6 +71,17 @@ struct Transition {
 [[nodiscard]] double defaultTransitionSeconds(TransitionType type);
 [[nodiscard]] const char* transitionLabel(TransitionType type);
 
+/// A change of speed inside a clip: fast up to the key moment, slow motion
+/// through it, then normal. See core/SpeedRamp.hpp.
+struct SpeedRamp {
+    bool enabled = false;
+    std::int64_t slowAtFrame = 0;  ///< Middle of the slow section, in frames from the clip's start.
+    std::int64_t slowFrames = 0;   ///< Length of the slow section on the timeline.
+    double slowSpeed = 0.4;        ///< 0.1 to 1.
+    double leadSpeed = 1.5;        ///< Speed before the slow section, 1 to 4.
+    bool operator==(const SpeedRamp&) const = default;
+};
+
 struct Clip {
     std::string id;
     std::string source;              ///< A ProjectSource id.
@@ -82,6 +93,7 @@ struct Clip {
     bool gameAudioMuted = false;
     bool locked = false;             ///< Kept as is when the automatic editor re-rolls.
     Transition transition;           ///< How this clip arrives from the one before.
+    SpeedRamp ramp;                  ///< Optional slow motion inside the clip.
     /// Framing per output shape, keyed "16:9", "9:16", "1:1", "4:5". A shape
     /// without an entry uses the default: Fill, centered.
     std::map<std::string, Framing> framing;

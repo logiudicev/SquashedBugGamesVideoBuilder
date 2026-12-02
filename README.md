@@ -29,7 +29,10 @@ Text is animated (titles slam in, callouts rise over an accent bar), the end car
 is built on a blurred frame of the footage, and a music credit (song, artist, album)
 slides into the corner at the start, music-video style.
 
-Still to come: speed ramps, crops that follow the action within a shot, platform
+A few of the longer, more intense shots get a speed ramp: fast into the moment,
+slow motion through it, back to normal.
+
+Still to come: crops that follow the action within a shot, platform
 safe-zone guides, a HUD mask editor, your own sound files in place of the
 synthesized ones, and installers. The plan, the technology choices and the open
 questions are in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
@@ -286,8 +289,8 @@ Adjusting by hand:
 
 - **Choose a format** above the preview: every output shape keeps its own framing.
 - **Click a shot** to change it in the Inspector: where it starts in the footage, its
-  length, speed, the transition it arrives with, framing, sound, and whether the
-  footage is pixel art. On the timeline a diamond marks a transition and a colored
+  length, speed, slow motion on its key moment, the transition it arrives with,
+  framing, sound, and whether the footage is pixel art. On the timeline a diamond marks a transition and a colored
   tick marks a sound effect (blue whoosh, red impact, green riser).
 - **Add text** puts a callout at the playhead; click it to edit the words, style,
   position and timing. With nothing selected the Inspector shows the project: name,

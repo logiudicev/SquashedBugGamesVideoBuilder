@@ -5,6 +5,7 @@
 #include "core/CubeLut.hpp"
 #include "core/FramingMath.hpp"
 #include "core/PathText.hpp"
+#include "core/SpeedRamp.hpp"
 #include "graphics/TextRaster.hpp"
 #include "media/AudioReader.hpp"
 #include "media/ImageFile.hpp"
@@ -306,7 +307,7 @@ private:
             const double ratio = sourceRate.perSecond() / project_.frameRate.perSecond();
             if (std::fabs(ratio - 1.0) < 0.002 && sourceRate.exact()) step = sourceRate.period();
         }
-        const double offset = static_cast<double>(frame - clip.timelineFrame) * static_cast<double>(step.ticks()) * clip.speed;
+        const double offset = clipSourceFrames(clip, frame - clip.timelineFrame) * static_cast<double>(step.ticks());
         return clip.sourceIn + Time{static_cast<Ticks>(std::llround(offset))};
     }
 

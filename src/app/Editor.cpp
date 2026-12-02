@@ -2,6 +2,7 @@
 
 #include "core/Log.hpp"
 #include "core/PathText.hpp"
+#include "core/SpeedRamp.hpp"
 #include "media/AudioReader.hpp"
 #include "ui/ImGuiBgfx.hpp"
 #include "version.hpp"
@@ -549,7 +550,7 @@ void Editor::timelinePanel() {
         const std::string name = source ? fileLabel(source->file) : clip.source;
         draw->AddText(ImVec2(a.x + 5, a.y + 3), IM_COL32(255, 255, 255, 230), name.c_str());
         const std::string detail = std::format("{:.2f}s{}{}", static_cast<double>(clip.durationFrames) / rate.perSecond(),
-                                               clip.speed != 1.0 ? "  speed" : "", clip.locked ? "  locked" : "");
+                                               clip.ramp.enabled ? "  slow-mo" : clip.speed != 1.0 ? "  speed" : "", clip.locked ? "  locked" : "");
         draw->AddText(ImVec2(a.x + 5, a.y + 3 + em * 1.2f), IM_COL32(255, 255, 255, 130), detail.c_str());
         draw->PopClipRect();
         if (clicked && mouse.x >= a.x && mouse.x < b.x && mouse.y >= a.y && mouse.y < b.y) clickedClip = clip.id;
@@ -619,6 +620,27 @@ void Editor::clipInspector(const Clip& clip) {
     float speed = static_cast<float>(clip.speed);
     if (ImGui::SliderFloat("Speed", &speed, 0.25f, 2.0f, "%.2fx")) session_.setClipSpeed(clip.id, speed, true);
 
+    bool ramped = clip.ramp.enabled;
+    if (ImGui::Checkbox("Slow motion on the key moment", &ramped)) {
+        SpeedRamp ramp = ramped ? defaultRamp(clip.durationFrames) : SpeedRamp{};
+        session_.setClipRamp(clip.id, ramp);
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Runs fast into the moment, slows through it, then returns to normal.\nThe clip's own sound is muted while this is on.");
+    if (clip.ramp.enabled) {
+        SpeedRamp ramp = clip.ramp;
+        float where = static_cast<float>(ramp.slowAtFrame) / static_cast<float>(std::max<std::int64_t>(clip.durationFrames, 1));
+        float share = static_cast<float>(ramp.slowFrames) / static_cast<float>(std::max<std::int64_t>(clip.durationFrames, 1));
+        float slow = static_cast<float>(ramp.slowSpeed);
+        bool rampChanged = ImGui::SliderFloat("Slow at", &where, 0.1f, 0.9f, "%.2f of the shot");
+        rampChanged |= ImGui::SliderFloat("Slow for", &share, 0.1f, 0.8f, "%.2f of the shot");
+        rampChanged |= ImGui::SliderFloat("Slow speed", &slow, 0.2f, 0.8f, "%.2fx");
+        if (rampChanged) {
+            ramp.slowAtFrame = static_cast<std::int64_t>(std::lround(where * static_cast<float>(clip.durationFrames)));
+            ramp.slowFrames = std::max<std::int64_t>(1, static_cast<std::int64_t>(std::lround(share * static_cast<float>(clip.durationFrames))));
+            ramp.slowSpeed = slow;
+            session_.setClipRamp(clip.id, ramp, true);
+        }
+    }
     int transition = static_cast<int>(clip.transition.type);
     if (ImGui::Combo("Arrives with", &transition,
                      "Cut\0Whip pan left\0Whip pan right\0Whip pan up\0Whip pan down\0Zoom punch\0Flash\0Glitch\0Dip to black\0")) {
@@ -908,7 +930,7 @@ void Editor::startAutoEdit(bool newSeed) {
     autoEdit_.seed = newSeed ? (SDL_GetPerformanceCounter() ^ (session_.project().seed * 0x9E3779B97F4A7C15ull)) % 1000000u + 1u
                              : session_.project().seed;
     options.seed = autoEdit_.seed;
-    // Analyzes are kept beside the project, or in the temporary folder for an unsaved one.
+    // Analyses are kept beside the project, or in the temporary folder for an unsaved one.
     options.cacheDir = session_.file().empty() ? fs::temp_directory_path() / "tbr_trailer_studio_cache"
                                                : session_.file().parent_path() / ".tbr_cache";
     options.progress = [this](double progress, const std::string& stage) {

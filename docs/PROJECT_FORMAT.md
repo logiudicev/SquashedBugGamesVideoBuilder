@@ -102,6 +102,7 @@ Clips must be in timeline order and must not overlap. Gaps are black.
 | `game_audio_muted` | | `false` |
 | `locked` | Kept when the automatic editor re-rolls | `false` |
 | `transition` | `{"type": ..., "frames": ...}`: how the clip arrives. Types: `cut`, `whip_left`, `whip_right`, `whip_up`, `whip_down`, `zoom_punch`, `flash`, `glitch`, `dip_to_black`. `frames` is the whole length across the cut and must be 0 for `cut` | cut |
+| `ramp` | `{"enabled", "slow_at_frame", "slow_frames", "slow_speed", "lead_speed"}`: runs at `lead_speed` (default 1.5) up to a slow section of `slow_frames` centered on `slow_at_frame` (frames from the clip's start) at `slow_speed` (default 0.4), then at normal speed. Speeds blend over six frames | off |
 | `framing` | Per output shape: keys `"16:9"`, `"9:16"`, `"1:1"`, `"4:5"` | fill, centered |
 
 Framing:

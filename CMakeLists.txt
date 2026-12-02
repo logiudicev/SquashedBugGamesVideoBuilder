@@ -132,6 +132,8 @@ add_library(tbr_core STATIC
   src/core/OutputPreset.hpp
   src/core/PathText.hpp
   src/core/Random.hpp
+  src/core/SpeedRamp.cpp
+  src/core/SpeedRamp.hpp
   src/core/Project.cpp
   src/core/Project.hpp
   src/core/Time.hpp)
@@ -320,6 +322,7 @@ if(TBR_BUILD_TESTS)
     tests/test_output_preset.cpp
     tests/test_project.cpp
     tests/test_sound_design.cpp
+    tests/test_speed_ramp.cpp
     tests/test_text.cpp
     tests/test_time.cpp)
   target_link_libraries(tbr_tests PRIVATE tbr_core tbr_media tbr_graphics tbr_audio tbr_analysis tbr_autoedit tbr_warnings Catch2::Catch2WithMain)

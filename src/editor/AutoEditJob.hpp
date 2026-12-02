@@ -18,7 +18,7 @@ struct AutoEditJobOptions {
     Project project;                      ///< A copy: the caller may keep editing.
     std::size_t cutIndex = 0;             ///< Which cut locked items are kept from.
     bool keepLocked = true;
-    std::filesystem::path cacheDir;       ///< Where footage analyzes are stored.
+    std::filesystem::path cacheDir;       ///< Where footage analyses are stored.
     PacingProfile profile = PacingProfile::Trailer;
     std::uint64_t seed = 1;
     double bodySeconds = 0.0;

@@ -1,4 +1,5 @@
 #include "core/Random.hpp"
+#include "core/SpeedRamp.hpp"
 #include "editor/AutoEditor.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -47,12 +48,12 @@ BeatGrid music(double seconds, double bpm = 120.0) {
 }
 
 struct Setup {
-    std::vector<FootageAnalysis> analyzes;
+    std::vector<FootageAnalysis> analyses;
     std::vector<AutoEditSource> sources;
     AutoEditOptions options;
     Setup(int count = 5, double seconds = 90.0) {
-        for (int i = 0; i < count; ++i) analyzes.push_back(footage(seconds, static_cast<std::uint64_t>(i + 1)));
-        for (int i = 0; i < count; ++i) sources.push_back({"s" + std::to_string(i + 1), &analyzes[static_cast<std::size_t>(i)]});
+        for (int i = 0; i < count; ++i) analyses.push_back(footage(seconds, static_cast<std::uint64_t>(i + 1)));
+        for (int i = 0; i < count; ++i) sources.push_back({"s" + std::to_string(i + 1), &analyses[static_cast<std::size_t>(i)]});
         options.beats = music(120.0);
         options.callouts = {"BRUTAL COMBAT", "GORE SYSTEM", "METAL SOUNDTRACK"};
     }
@@ -132,9 +133,9 @@ TEST_CASE("footage is never repeated, never unusable, and the best is kept for t
     double earlyIntensity = 0, lateIntensity = 0;
     int earlyCount = 0, lateCount = 0;
     for (const Clip& clip : result.cut.clips) {
-        const Time length = frame * clip.durationFrames;
+        const Time length = Time{static_cast<Ticks>(std::llround(clipSourceFrames(clip, clip.durationFrames) * static_cast<double>(frame.ticks())))};
         const std::size_t index = static_cast<std::size_t>(std::stoi(clip.source.substr(1)) - 1);
-        const FootageAnalysis& a = s.analyzes[index];
+        const FootageAnalysis& a = s.analyses[index];
         INFO(clip.id << " from " << clip.source << " at " << clip.sourceIn.seconds());
         REQUIRE(a.usableOver(clip.sourceIn, length));
         for (const Range& other : ranges) {
@@ -280,6 +281,37 @@ TEST_CASE("a trailer can open with the studio card, which ends on a beat", "[aut
                        [](const Overlay& o) { return o.kind == OverlayKind::StudioCard; }));
 }
 
+TEST_CASE("a few long, intense shots get a speed ramp aimed at their moment", "[autoedit]") {
+    Setup s;
+    const AutoEditResult result = autoEdit(s.sources, s.options);
+    REQUIRE(result.error.empty());
+    REQUIRE(validateProject(s.asProject(result.cut)).empty());
+    const Time frame = rates::fps60.period();
+    int ramped = 0;
+    std::int64_t previous = -100000;
+    for (const Clip& clip : result.cut.clips) {
+        if (!clip.ramp.enabled) continue;
+        ++ramped;
+        CHECK(clip.durationFrames >= 72);                 // 1.2 s or longer
+        CHECK(clip.timelineFrame - previous >= 480);      // eight seconds apart
+        previous = clip.timelineFrame;
+        CHECK(clip.gameAudioMuted);
+        // The most intense quarter second of the shot's footage lies in or
+        // right beside the slow section.
+        const std::size_t index = static_cast<std::size_t>(std::stoi(clip.source.substr(1)) - 1);
+        const FootageAnalysis& a = s.analyses[index];
+        const auto at = [&](std::int64_t offset) {
+            return clip.sourceIn + Time{static_cast<Ticks>(std::llround(clipSourceFrames(clip, offset) * static_cast<double>(frame.ticks())))};
+        };
+        const Time slowStart = at(clip.ramp.slowAtFrame - clip.ramp.slowFrames / 2), slowEnd = at(clip.ramp.slowAtFrame + clip.ramp.slowFrames / 2);
+        const Time whole = at(clip.durationFrames) - clip.sourceIn;
+        const double inSlow = a.intensityOver(slowStart - a.windowLength, slowEnd - slowStart + a.windowLength * 2);
+        CHECK(inSlow >= a.intensityOver(clip.sourceIn, whole) - 0.05);
+    }
+    CHECK(ramped >= 1);
+    CHECK(ramped <= 8);
+}
+
 TEST_CASE("re-rolling keeps locked clips exactly where they are", "[autoedit]") {
     Setup s;
     AutoEditResult first = autoEdit(s.sources, s.options);
@@ -357,7 +389,7 @@ TEST_CASE("it copes with no music, little footage and no footage", "[autoedit]")
     CHECK(validateProject(little.asProject(stretched.cut)).empty());
 
     Setup still(1, 10.0);
-    for (FootageWindow& w : still.analyzes[0].windows) w.usable = false;
+    for (FootageWindow& w : still.analyses[0].windows) w.usable = false;
     CHECK_THAT(autoEdit(still.sources, still.options).error, Catch::Matchers::ContainsSubstring("no usable footage"));
     CHECK_THAT(autoEdit({}, s.options).error, Catch::Matchers::ContainsSubstring("add some footage"));
 }

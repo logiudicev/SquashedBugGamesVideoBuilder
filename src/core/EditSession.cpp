@@ -283,6 +283,15 @@ bool EditSession::setClipSpeed(const std::string& clipId, double speed, bool coa
     return commit();
 }
 
+bool EditSession::setClipRamp(const std::string& clipId, const SpeedRamp& ramp, bool coalesce) {
+    if (!findClip(clipId)) return false;
+    begin("Change speed ramp", coalesce);
+    Clip* clip = findClip(clipId);
+    clip->ramp = ramp;
+    if (ramp.enabled) clip->gameAudioMuted = true;
+    return commit();
+}
+
 bool EditSession::setClipLocked(const std::string& clipId, bool locked) {
     if (!findClip(clipId)) return false;
     begin(locked ? "Lock clip" : "Unlock clip", false);

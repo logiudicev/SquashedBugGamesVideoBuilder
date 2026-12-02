@@ -29,7 +29,7 @@ AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
     }
 
     // Footage takes nearly all the time, so it gets 85 % of the progress bar.
-    std::vector<std::unique_ptr<analysis::FootageAnalysis>> analyzes;
+    std::vector<std::unique_ptr<analysis::FootageAnalysis>> analyses;
     std::vector<AutoEditSource> sources;
     const auto count = static_cast<double>(project.sources.size());
     for (std::size_t i = 0; i < project.sources.size(); ++i) {
@@ -53,8 +53,8 @@ AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
             result.error = analyzed.error;
             return result;
         }
-        analyzes.push_back(std::make_unique<analysis::FootageAnalysis>(std::move(*analyzed.analysis)));
-        sources.push_back({source.id, analyzes.back().get()});
+        analyses.push_back(std::make_unique<analysis::FootageAnalysis>(std::move(*analyzed.analysis)));
+        sources.push_back({source.id, analyses.back().get()});
     }
 
     AutoEditOptions edit;

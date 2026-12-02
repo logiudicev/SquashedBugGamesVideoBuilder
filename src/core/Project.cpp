@@ -119,6 +119,15 @@ Clip readClip(const Node& node) {
         clip.transition.type = readEnum(transition, "type", kTransitions, TransitionType::Cut);
         clip.transition.frames = transition.integer("frames", 0, 240, 0);
     }
+    if (node.has("ramp")) {
+        const Node ramp = node.at("ramp");
+        ramp.requireObject();
+        clip.ramp.enabled = ramp.boolean("enabled", false);
+        clip.ramp.slowAtFrame = ramp.integer("slow_at_frame", 0, kMaxFrames, 0);
+        clip.ramp.slowFrames = ramp.integer("slow_frames", 0, kMaxFrames, 0);
+        clip.ramp.slowSpeed = ramp.number("slow_speed", 0.1, 1.0, 0.4);
+        clip.ramp.leadSpeed = ramp.number("lead_speed", 1.0, 4.0, 1.5);
+    }
     node.members("framing", [&](const std::string& key, const Node& value) {
         if (std::find(std::begin(kAspectKeys), std::end(kAspectKeys), key) == std::end(kAspectKeys)) {
             value.fail("is not an output shape; expected one of: 16:9, 9:16, 1:1, 4:5");
@@ -368,6 +377,16 @@ std::string validateProject(const Project& project) {
             if (clip.transition.type == TransitionType::Cut && clip.transition.frames != 0) {
                 return where + ".transition is a cut, so its frames must be 0";
             }
+            if (clip.ramp.enabled) {
+                if (clip.ramp.slowFrames < 1 || clip.ramp.slowFrames > clip.durationFrames) {
+                    return where + ".ramp.slow_frames must be between 1 and the clip's length";
+                }
+                if (clip.ramp.slowAtFrame < 0 || clip.ramp.slowAtFrame > clip.durationFrames) {
+                    return where + ".ramp.slow_at_frame must lie inside the clip";
+                }
+                if (!(clip.ramp.slowSpeed >= 0.1 && clip.ramp.slowSpeed <= 1.0)) return where + ".ramp.slow_speed must be between 0.1 and 1";
+                if (!(clip.ramp.leadSpeed >= 1.0 && clip.ramp.leadSpeed <= 4.0)) return where + ".ramp.lead_speed must be between 1 and 4";
+            }
             previousEnd = clip.endFrame();
             for (const auto& [key, framing] : clip.framing) {
                 if (std::find(std::begin(kAspectKeys), std::end(kAspectKeys), key) == std::end(kAspectKeys)) {
@@ -480,7 +499,13 @@ std::string projectToJson(const Project& project, const fs::path& baseDir) {
                                 {"game_audio_gain_db", clip.gameAudioGainDb},
                                 {"game_audio_muted", clip.gameAudioMuted},
                                 {"locked", clip.locked},
-                                {"transition", {{"type", toText(kTransitions, clip.transition.type)}, {"frames", clip.transition.frames}}}};
+                                {"transition", {{"type", toText(kTransitions, clip.transition.type)}, {"frames", clip.transition.frames}}},
+                                {"ramp",
+                                 {{"enabled", clip.ramp.enabled},
+                                  {"slow_at_frame", clip.ramp.slowAtFrame},
+                                  {"slow_frames", clip.ramp.slowFrames},
+                                  {"slow_speed", clip.ramp.slowSpeed},
+                                  {"lead_speed", clip.ramp.leadSpeed}}}};
             OrderedJson framing = OrderedJson::object();
             for (const auto& [key, value] : clip.framing) framing[key] = framingToJson(value);
             item["framing"] = std::move(framing);

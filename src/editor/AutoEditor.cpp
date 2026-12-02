@@ -1,6 +1,7 @@
 #include "editor/AutoEditor.hpp"
 
 #include "core/Random.hpp"
+#include "core/SpeedRamp.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -85,14 +86,15 @@ bool overlaps(const std::vector<UsedRange>& used, std::size_t source, Time start
     return false;
 }
 
-/// Finds an in-point for a shot of `length` that shows `peak`, lies wholly in
-/// usable footage and overlaps nothing already used. The peak is aimed a third
-/// of the way into the shot, so the action lands just after the cut; if that
-/// does not fit, nearby positions are tried.
+/// Finds an in-point for a shot that uses `length` of footage and shows
+/// `peak`, lies wholly in usable footage and overlaps nothing already used.
+/// `lead` is how far into the shot the peak should fall (a third of the way
+/// for an ordinary shot, so the action lands just after the cut; the slow
+/// section for a speed ramp). If that does not fit, nearby positions are tried.
 bool placeAround(const FootageAnalysis& footage, const std::vector<UsedRange>& used, std::size_t source, Time peak,
-                 Time length, Time& in) {
+                 Time length, Time lead, Time& in) {
     const Time step = footage.windowLength;
-    const Time ideal = peak - Time{length.ticks() / 3};
+    const Time ideal = peak - lead;
     for (int attempt = 0; attempt < 13; ++attempt) {
         // 0, +1, -1, +2, -2, ... quarter seconds from the ideal position.
         const std::int64_t offset = attempt == 0 ? 0 : (attempt % 2 == 1 ? (attempt + 1) / 2 : -(attempt / 2));
@@ -108,6 +110,14 @@ bool placeAround(const FootageAnalysis& footage, const std::vector<UsedRange>& u
         return true;
     }
     return false;
+}
+
+/// The footage a clip of `frames` consumes, as a time, given its ramp.
+Time sourceSpan(Rate rate, std::int64_t frames, const SpeedRamp& ramp, std::int64_t upTo) {
+    Clip probe;
+    probe.durationFrames = frames;
+    probe.ramp = ramp;
+    return Time{static_cast<Ticks>(std::llround(clipSourceFrames(probe, upTo) * static_cast<double>(rate.period().ticks())))};
 }
 
 }  // namespace
@@ -310,7 +320,7 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
             if (!clip.locked) continue;
             for (std::size_t s = 0; s < sources.size(); ++s) {
                 if (sources[s].id != clip.source) continue;
-                const Time length = Time{static_cast<Ticks>(std::llround(static_cast<double>((rate.period() * clip.durationFrames).ticks()) * clip.speed))};
+                const Time length = Time{static_cast<Ticks>(std::llround(clipSourceFrames(clip, clip.durationFrames) * static_cast<double>(rate.period().ticks())))};
                 used.push_back({s, clip.sourceIn, clip.sourceIn + length});
             }
         }
@@ -338,13 +348,31 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
     }
     std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return want[a] > want[b]; });
 
+    // Speed ramps: a few of the longer, more intense shots run fast into
+    // their moment, slow through it and recover. Far enough apart to stay special.
+    std::vector<SpeedRamp> ramps(slots.size());
+    {
+        const auto minimum = static_cast<std::int64_t>(rate.perSecond() * 1.2), apart = static_cast<std::int64_t>(rate.perSecond() * 8.0);
+        std::int64_t lastRamp = -apart;
+        for (std::size_t i = 0; i < slots.size(); ++i) {
+            const std::int64_t frames = slots[i].end - slots[i].start;
+            if (slots[i].locked >= 0 || frames < minimum || want[i] < 0.6 || slots[i].start - lastRamp < apart) continue;
+            ramps[i] = defaultRamp(frames);
+            lastRamp = slots[i].start;
+        }
+    }
+
     std::vector<Clip> filled(slots.size());
     std::vector<int> slotSource(slots.size(), -1);
     bool reusedFootage = false;
     int unfilled = 0;
     for (const std::size_t index : order) {
         const Slot& slot = slots[index];
-        const Time length = rate.period() * (slot.end - slot.start);
+        const std::int64_t frames = slot.end - slot.start;
+        const SpeedRamp& ramp = ramps[index];
+        // How much footage the shot consumes, and where in it the peak belongs.
+        const Time length = sourceSpan(rate, frames, ramp, frames);
+        const Time lead = ramp.enabled ? sourceSpan(rate, frames, ramp, ramp.slowAtFrame) : Time{length.ticks() / 3};
         double bestCost = 1e9;
         std::size_t best = candidates.size();
         Time bestIn{};
@@ -356,7 +384,7 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
                 if (candidate.used && pass == 0) continue;
                 const FootageAnalysis& footage = *sources[candidate.source].analysis;
                 Time in;
-                if (!placeAround(footage, used, candidate.source, candidate.peak, length, in)) continue;
+                if (!placeAround(footage, used, candidate.source, candidate.peak, length, lead, in)) continue;
                 double cost = std::fabs(candidate.score - want[index]);
                 // Avoid the same capture twice in a row: neighbors on the timeline.
                 if (index > 0 && slotSource[index - 1] == static_cast<int>(candidate.source)) cost += 0.2;
@@ -383,6 +411,9 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
         clip.source = sources[chosen.source].id;
         clip.sourceIn = bestIn;
         clip.durationFrames = slot.end - slot.start;
+        clip.ramp = ramp;
+        // The clip's own sound cannot follow a change of speed; the music carries it.
+        if (ramp.enabled) clip.gameAudioMuted = true;
         // Aim every non-landscape crop at the action, away from the very edge.
         double x = 0.5, y = 0.5;
         sources[chosen.source].analysis->centerOver(bestIn, length, x, y);

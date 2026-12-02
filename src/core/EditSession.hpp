@@ -81,6 +81,8 @@ public:
     bool setClipAudio(const std::string& clipId, double gainDb, bool muted, bool coalesce = false);
     bool setClipSpeed(const std::string& clipId, double speed, bool coalesce = false);
     bool setClipLocked(const std::string& clipId, bool locked);
+    /// Sets the clip's speed ramp. A ramped clip's own sound is muted, since it cannot follow the picture.
+    bool setClipRamp(const std::string& clipId, const SpeedRamp& ramp, bool coalesce = false);
     /// Sets how the clip arrives. The length is shortened to fit both shots.
     bool setClipTransition(const std::string& clipId, TransitionType type);
 

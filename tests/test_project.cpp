@@ -46,6 +46,7 @@ Project sample(const fs::path& dir) {
     b.gameAudioMuted = true;
     b.framing["9:16"] = Framing{FramingMode::Fill, 0.62, 0.5, 1.25};
     b.transition = Transition{TransitionType::WhipLeft, 12};
+    b.ramp = SpeedRamp{true, 20, 18, 0.35, 1.8};
     cut.clips = {a, b};
     Overlay text;
     text.id = "t1";
@@ -167,6 +168,8 @@ TEST_CASE("mistakes are reported with the exact location", "[project]") {
                ContainsSubstring("is a cut, so its frames must be 0"));
     CHECK_THAT(errorOf(R"({"schema_version":1,"cuts":[{"id":"m","sound_effects":[{"id":"f","kind":"boom","timeline_frame":0}]}]})"),
                ContainsSubstring("expected one of: whoosh, impact, riser"));
+    CHECK_THAT(errorOf(head + R"({"id":"c","source":"a","timeline_frame":0,"duration_frames":10,"ramp":{"enabled":true,"slow_at_frame":5,"slow_frames":40}})" + tail),
+               ContainsSubstring("ramp.slow_frames must be between 1 and the clip's length"));
     CHECK_THAT(loadProject("/no/such/file.tbrproj").error, ContainsSubstring("cannot open"));
 
     // An invalid project built in memory is refused rather than written.
