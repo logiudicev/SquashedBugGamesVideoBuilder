@@ -2,7 +2,8 @@ name: CI
 
 # Linux runs on every push. Windows and macOS runners are billed at a
 # multiple of Linux minutes on private repositories, so they run for pull
-# requests, for main, and on demand.
+# requests, for main, on demand, and for any push whose commit message
+# contains [all-platforms].
 on:
   push:
   pull_request:
@@ -27,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON((github.event_name != 'push' || github.ref == 'refs/heads/main') && '[{"name":"Linux x64","os":"ubuntu-24.04"},{"name":"Windows x64","os":"windows-2022"},{"name":"macOS arm64","os":"macos-14"}]' || '[{"name":"Linux x64","os":"ubuntu-24.04"}]') }}
+        include: ${{ fromJSON((github.event_name != 'push' || github.ref == 'refs/heads/main' || contains(github.event.head_commit.message, '[all-platforms]')) && '[{"name":"Linux x64","os":"ubuntu-24.04"},{"name":"Windows x64","os":"windows-2022"},{"name":"macOS arm64","os":"macos-14"}]' || '[{"name":"Linux x64","os":"ubuntu-24.04"}]') }}
     defaults:
       run:
         shell: bash

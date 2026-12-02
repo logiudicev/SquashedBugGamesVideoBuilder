@@ -4,6 +4,10 @@
 #include "app/StudioApp.hpp"
 #include "core/OutputPreset.hpp"
 #include "core/PathText.hpp"
+#include "media/FFmpeg.hpp"
+#include "media/MediaInfo.hpp"
+#include "media/TestPattern.hpp"
+#include "media/Transcode.hpp"
 #include "platform/Resources.hpp"
 #include "render/GpuDevice.hpp"
 #include "version.hpp"
@@ -29,7 +33,122 @@ int main(int argc, char** argv) {
     cli.add_option("--backend", backend, std::string("GPU backend: ") + tbr::GpuDevice::backendNames());
     cli.add_option("--screenshot", screenshotText, "Open the interface, save a PNG of it to this file and exit")
         ->group("Diagnostics");
+
+    // tbr_studio probe <file>
+    std::string probeFile;
+    CLI::App* probeCommand = cli.add_subcommand("probe", "Describe a video or audio file");
+    probeCommand->add_option("file", probeFile, "The file to describe")->required();
+
+    // tbr_studio transcode <input> <output> ...
+    std::string transcodeInput, transcodeOutput, transcodePreset = "16x9-1080p", transcodeEncoder;
+    int transcodeFps = 60, transcodeQuality = 0;
+    bool transcodeProRes = false, transcodeDraft = false, transcodePixelSharp = false;
+    CLI::App* transcodeCommand = cli.add_subcommand(
+        "transcode", "Convert one capture to an output format: conform the frame rate, fit the picture, keep sync");
+    transcodeCommand->add_option("input", transcodeInput, "Source file")->required();
+    transcodeCommand->add_option("output", transcodeOutput, "File to write (.mp4, or .mov with --prores)")->required();
+    transcodeCommand->add_option("--preset", transcodePreset, "Output format id; see --list-presets")
+        ->capture_default_str();
+    transcodeCommand->add_option("--fps", transcodeFps, "Output frame rate: 24, 25, 30, 50 or 60")
+        ->capture_default_str();
+    transcodeCommand->add_flag("--prores", transcodeProRes, "Write ProRes 422 HQ with PCM sound instead of H.264");
+    transcodeCommand->add_flag("--draft", transcodeDraft, "Encode fast instead of at master quality");
+    transcodeCommand->add_flag("--pixel-sharp", transcodePixelSharp, "Scale with nearest neighbour, for pixel art");
+    transcodeCommand->add_option("--quality", transcodeQuality, "H.264 quality level, lower is better (default 15)");
+    transcodeCommand->add_option("--encoder", transcodeEncoder, "Force an H.264 encoder, e.g. h264_nvenc");
+
+    // tbr_studio testpattern <output> ...
+    std::string patternOutput, patternPreset = "16x9-1080p";
+    int patternSeconds = 10, patternFps = 60;
+    bool patternDraft = false;
+    CLI::App* patternCommand = cli.add_subcommand(
+        "testpattern", "Write a reference movie (colour bars, grey ramp, moving marker, beep and flash each second)");
+    patternCommand->add_option("output", patternOutput, "File to write (.mp4)")->required();
+    patternCommand->add_option("--preset", patternPreset, "Output format id; see --list-presets")->capture_default_str();
+    patternCommand->add_option("--seconds", patternSeconds, "Length")->capture_default_str();
+    patternCommand->add_option("--fps", patternFps, "Frame rate: 24, 25, 30, 50 or 60")->capture_default_str();
+    patternCommand->add_flag("--draft", patternDraft, "Encode fast instead of at master quality");
+
     CLI11_PARSE(cli, argc, argv);
+    tbr::media::routeLogging();
+
+    if (*patternCommand) {
+        const auto preset = tbr::findOutputPreset(patternPreset);
+        if (!preset || (patternFps != 24 && patternFps != 25 && patternFps != 30 && patternFps != 50 && patternFps != 60)) {
+            std::fprintf(stderr, "Unknown preset or frame rate. Run tbr_studio --list-presets.\n");
+            return 2;
+        }
+        tbr::media::MovieSettings settings;
+        settings.width = preset->width;
+        settings.height = preset->height;
+        settings.frameRate = tbr::Rate{patternFps, 1};
+        settings.speed = patternDraft ? tbr::media::EncodeSpeed::Draft : tbr::media::EncodeSpeed::Master;
+        const std::string error = tbr::media::writeTestPattern(tbr::pathFromUtf8(patternOutput), settings, patternSeconds);
+        if (!error.empty()) {
+            std::fprintf(stderr, "%s\n", error.c_str());
+            return 1;
+        }
+        std::printf("Wrote %s\n", patternOutput.c_str());
+        return 0;
+    }
+
+    if (*probeCommand) {
+        const tbr::media::ProbeResult probed = tbr::media::probe(tbr::pathFromUtf8(probeFile));
+        if (!probed.ok()) {
+            std::fprintf(stderr, "%s\n", probed.error.c_str());
+            return 1;
+        }
+        std::fputs(probed.info->describe().c_str(), stdout);
+        return 0;
+    }
+
+    if (*transcodeCommand) {
+        const auto preset = tbr::findOutputPreset(transcodePreset);
+        if (!preset) {
+            std::fprintf(stderr, "Unknown preset \"%s\". Run tbr_studio --list-presets.\n", transcodePreset.c_str());
+            return 2;
+        }
+        tbr::Rate rate{transcodeFps, 1};
+        if (transcodeFps != 24 && transcodeFps != 25 && transcodeFps != 30 && transcodeFps != 50 &&
+            transcodeFps != 60) {
+            std::fprintf(stderr, "--fps must be 24, 25, 30, 50 or 60\n");
+            return 2;
+        }
+        tbr::media::TranscodeOptions options;
+        options.input = tbr::pathFromUtf8(transcodeInput);
+        options.output = tbr::pathFromUtf8(transcodeOutput);
+        options.movie.format = transcodeProRes ? tbr::media::MovieFormat::ProResMov : tbr::media::MovieFormat::H264Mp4;
+        options.movie.speed = transcodeDraft ? tbr::media::EncodeSpeed::Draft : tbr::media::EncodeSpeed::Master;
+        options.movie.width = preset->width;
+        options.movie.height = preset->height;
+        options.movie.frameRate = rate;
+        options.movie.quality = transcodeQuality;
+        options.movie.encoderName = transcodeEncoder;
+        options.filter = transcodePixelSharp ? tbr::media::ScaleFilter::PixelSharp : tbr::media::ScaleFilter::Smooth;
+        int lastPercent = -1;
+        options.progress = [&](double progress) {
+            const int percent = static_cast<int>(progress * 100.0);
+            if (percent != lastPercent) {
+                std::fprintf(stderr, "\r%3d %%", percent);
+                std::fflush(stderr);
+                lastPercent = percent;
+            }
+            return true;
+        };
+        tbr::media::TranscodeReport report;
+        const std::string error = tbr::media::transcode(options, report);
+        std::fputc('\n', stderr);
+        if (!error.empty()) {
+            std::fprintf(stderr, "%s\n", error.c_str());
+            return 1;
+        }
+        std::printf("Wrote %s\n  %lld frames (%lld distinct source frames), %lld audio samples%s, encoder %s\n",
+                    transcodeOutput.c_str(), static_cast<long long>(report.framesWritten),
+                    static_cast<long long>(report.sourceFramesUsed),
+                    static_cast<long long>(report.audioFramesWritten),
+                    report.sourceHadAudio ? "" : " (silent: the source has no sound)", report.videoEncoder.c_str());
+        return 0;
+    }
 
     if (gpu && !doctor) {
         std::fprintf(stderr, "--gpu only has an effect together with --doctor\n");

@@ -6,11 +6,13 @@ adjust it, and exports mastered videos for every common aspect ratio at up to 4K
 
 Standalone C++20 program for Windows, macOS and Linux, built with CMake and vcpkg.
 
-**Status: milestone 0, foundation.** The build system, every third-party library, the
-exact timebase, output formats, brand profile and application shell are in place and
-tested. Importing, editing and exporting video are the following milestones. The full
-plan, the technology choices and the open questions are in
-[docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
+**Status: milestones 0 and 1 of 7.** In place and tested: the build system and every
+third-party library, the exact timebase, output formats, the brand profile, the
+application shell, and the media layer (reading any capture with frame-rate conform
+and correct colour, sample-exact sound, writing H.264/AAC MP4 and ProRes/PCM MOV).
+The GPU compositor, timeline editor, analysis, automatic editing and sound design
+are the following milestones. The full plan, the technology choices and the open
+questions are in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
 
 ![The application shell: end-card preview, brand profile and system check](docs/images/studio-shell.png)
 
@@ -22,6 +24,9 @@ What you can run today:
 | `tbr_studio --doctor` | Checks every library, encoder, decoder, bundled font and the brand profile |
 | `tbr_studio --doctor --gpu` | Also starts the GPU backend and renders a 3840x2160 16-bit frame offscreen, the path 4K export will use |
 | `tbr_studio --list-presets` | Prints the output formats |
+| `tbr_studio probe <file>` | Describes a capture: codec, size, frame rate (and whether it is variable), colour, sound |
+| `tbr_studio transcode <in> <out.mp4> --preset 9x16-1080p` | Converts one capture to one output format: constant 60 fps, picture fitted, sound in sync. Add `--prores` (with a `.mov` name), `--draft`, `--pixel-sharp`, `--fps` |
+| `tbr_studio testpattern <out.mp4> --preset 16x9-2160p` | Writes a reference movie (bars, ramp, moving marker, beep and flash each second) for checking colour and sync through a player or an upload |
 | `tbr_tests` | Unit tests |
 
 **Tested so far:** Ubuntu 24.04, GCC 13, x64, by hand. Every push is also built and
@@ -366,6 +371,7 @@ assets/luts/, assets/sfx/           colour grades and sound bank (empty for now)
 shaders/                            bgfx shader sources
 src/core/                           exact time, output formats, brand profile, logging
 .github/workflows/ci.yml            builds and tests on Linux, Windows and macOS
+src/media/                          FFmpeg: probe, decode, conform, encode, transcode
 src/render/                         GPU device
 src/ui/                             Dear ImGui renderer for bgfx
 src/app/                            entry point, system check, application shell

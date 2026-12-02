@@ -131,6 +131,12 @@ Each of these is a deliberate departure from the first draft of the specificatio
    are conformed by picking the nearest source frame; frames are never blended,
    because blending smears pixel art.
 
+   A consequence to be aware of: a 59.94 fps capture on a 60 fps timeline repeats
+   one frame every 16.7 seconds. Milestone 2 removes this for clips by treating
+   sources within 0.2 % of the project rate as being at the project rate (one
+   source frame per output frame, sound resampled to match), which is invisible
+   in clips a few seconds long.
+
 9. **"Headless" means no visible window, not no graphics session.** Batch export
    uses a hidden window. Rendering on a server with no display or GPU at all is
    possible later (OpenGL through EGL) but is not a version 1 goal. See question 12.
@@ -281,19 +287,19 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 | FR-6.3 | Four buses: music, game audio, trailer effects, voice-over; each with level, mute and solo. | M6 |
 | FR-6.4 | Automatic ducking of music under impacts and voice-over, with adjustable depth, attack and release. | M6 |
 | FR-6.5 | Mastering: integrated loudness normalised to a target (default -14 LUFS), then a look-ahead limiter holding true peak under -1 dBTP. The written file is measured again and the result recorded in the export report. | M6 |
-| FR-6.6 | Internal audio format: 48 kHz, 32-bit float, stereo. All inputs are resampled to it. | M1 |
+| FR-6.6 | Internal audio format: 48 kHz, 32-bit float, stereo. All inputs are resampled to it. | Done |
 
 ### FR-7 Rendering and export
 
 | Id | Requirement | Status |
 | --- | --- | --- |
 | FR-7.1 | Rendering is offscreen at the exact output size, in 16-bit float, whatever the monitor. | Capability verified by `--doctor --gpu`; pipeline M2 |
-| FR-7.2 | Colour: sources are converted from their tagged matrix and range (BT.709 or BT.601, limited or full) with untagged files guessed by a stated rule and overridable per source. Output is BT.709, limited range, correctly tagged. | M1 |
-| FR-7.3 | Master format: MP4, H.264 High profile, 4:2:0 8-bit, constant frame rate, AAC 48 kHz at 320 kb/s, index at the front of the file. Quality-targeted encoding with a bit-rate ceiling suited to the platform. | M1 |
-| FR-7.4 | Optional archive format: MOV, ProRes 422 HQ, PCM audio, for handing to an editor or re-encoding later. | M1 |
+| FR-7.2 | Colour: sources are converted from their tagged matrix and range (BT.709 or BT.601, limited or full) with untagged files guessed by a stated rule and overridable per source. Output is BT.709, limited range, correctly tagged. | Done (per-source override: M3) |
+| FR-7.3 | Master format: MP4, H.264 High profile, 4:2:0 8-bit, constant frame rate, AAC 48 kHz at 320 kb/s, index at the front of the file. Quality-targeted encoding with a bit-rate ceiling suited to the platform. | Done |
+| FR-7.4 | Optional archive format: MOV, ProRes 422 HQ, PCM audio, for handing to an editor or re-encoding later. | Done |
 | FR-7.5 | Batch export: any set of cuts and formats queued in one go, with progress, time remaining and cancel. A failed item does not stop the queue. | M7 |
 | FR-7.6 | Command line: `--project`, `--export-all`, `--export <format>`, `--seed`, `--output-dir`. Exit code is non-zero on any failure. | M7 |
-| FR-7.7 | Output is written to a temporary name and renamed when complete and verified, so a partial file is never mistaken for a finished one. Free disk space is checked first. | M1 |
+| FR-7.7 | Output is written to a temporary name and renamed when complete and verified, so a partial file is never mistaken for a finished one. Free disk space is checked first. | Atomic write done; disk-space check M7 |
 | FR-7.8 | File names follow a pattern, default `TBR_<cut>_<format>_<fps>fps_v<nn>.mp4`. Existing files are never overwritten without asking. | M7 |
 | FR-7.9 | An export report (JSON) beside each file: project, seed, program version, encoder settings, duration, measured loudness and peak. | M7 |
 | FR-7.10 | Poster frame export (PNG) from any frame, at any format, for thumbnails. | M7 |
@@ -304,7 +310,8 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 | --- | --- | --- |
 | FR-8.1 | `tbr_studio --doctor` reports library versions, available encoders and decoders, bundled fonts and the brand profile, and exits non-zero if anything required is missing. | Done |
 | FR-8.2 | `--doctor --gpu` starts the graphics backend, renders a 3840x2160 16-bit float frame offscreen, reads it back and checks the pixels. | Done |
-| FR-8.3 | A log file per session with enough detail to diagnose a failed export without reproducing it. | M1 |
+| FR-8.3 | A log file per session with enough detail to diagnose a failed export without reproducing it. | Logger done; session file M3 |
+| FR-8.4 | `tbr_studio probe <file>` describes a media file as the studio sees it. `tbr_studio testpattern` writes a reference movie (bars, ramp, moving marker, beep and flash) for checking colour and sync through any player or upload. `tbr_studio transcode` converts one capture to one output format. | Done |
 
 ## 7. Quality requirements
 
@@ -337,8 +344,8 @@ Each milestone ends with something you can run and judge.
 
 | Milestone | Deliverable | Proof |
 | --- | --- | --- |
-| **M0 Foundation** (this one) | Build system, pinned dependencies, system check, exact time, formats, brand profile, application shell | Builds from CLion; tests pass; `--doctor --gpu` passes |
-| **M1 Media in and out** | Probe, decode with frame-rate conform and colour handling, audio decode and resample, H.264 and ProRes export | A capture goes in and comes out in every format with correct colour and sample-exact sync |
+| **M0 Foundation** (done) | Build system, pinned dependencies, system check, exact time, formats, brand profile, application shell | Builds from CLion; tests pass; `--doctor --gpu` passes |
+| **M1 Media in and out** (done) | Probe, decode with frame-rate conform and colour handling, audio decode and resample, H.264 and ProRes export | A capture goes in and comes out in every format with correct colour and sample-exact sync |
 | **M2 Compositor** | Offscreen pipeline, scaling filters, reframing modes, LUT grade, text, logos, static end card | A hand-written project renders from the command line in all formats |
 | **M3 Editor** | Timeline, proxies, playback with sound, trimming, undo, save, autosave, relink | A trailer can be cut by hand |
 | **M4 Analysis** | Clip scoring, masks, rejection, marks, beat and section detection with manual correction | Scores and beat grid are visible and correctable in the interface |

@@ -98,6 +98,7 @@ include(cmake/TbrShaders.cmake)
 add_library(tbr_core STATIC
   src/core/BrandConfig.cpp
   src/core/BrandConfig.hpp
+  src/core/FrameConform.hpp
   src/core/Log.cpp
   src/core/Log.hpp
   src/core/OutputPreset.cpp
@@ -106,6 +107,28 @@ add_library(tbr_core STATIC
   src/core/Time.hpp)
 target_include_directories(tbr_core PUBLIC src "${CMAKE_BINARY_DIR}/generated")
 target_link_libraries(tbr_core PUBLIC nlohmann_json::nlohmann_json PRIVATE tbr_warnings)
+
+# ---------------------------------------------------------------------------
+# tbr_media: reading and writing video and audio through FFmpeg.
+# ---------------------------------------------------------------------------
+add_library(tbr_media STATIC
+  src/media/AudioReader.cpp
+  src/media/AudioReader.hpp
+  src/media/FFmpeg.cpp
+  src/media/FFmpeg.hpp
+  src/media/Image.cpp
+  src/media/Image.hpp
+  src/media/MediaInfo.cpp
+  src/media/MediaInfo.hpp
+  src/media/MovieWriter.cpp
+  src/media/MovieWriter.hpp
+  src/media/TestPattern.cpp
+  src/media/TestPattern.hpp
+  src/media/Transcode.cpp
+  src/media/Transcode.hpp
+  src/media/VideoReader.cpp
+  src/media/VideoReader.hpp)
+target_link_libraries(tbr_media PUBLIC tbr_core tbr_ffmpeg PRIVATE tbr_warnings)
 
 # ---------------------------------------------------------------------------
 # Third-party sources compiled as part of this project
@@ -149,8 +172,8 @@ add_executable(tbr_studio
   src/ui/ImGuiBgfx.hpp)
 target_link_libraries(tbr_studio PRIVATE
   tbr_core
+  tbr_media
   tbr_warnings
-  tbr_ffmpeg
   tbr_imgui_sdl3
   tbr_miniaudio
   bgfx::bgfx
@@ -180,9 +203,11 @@ if(TBR_BUILD_TESTS)
   find_package(Catch2 3 CONFIG REQUIRED)
   add_executable(tbr_tests
     tests/test_brand_config.cpp
+    tests/test_frame_conform.cpp
+    tests/test_media.cpp
     tests/test_output_preset.cpp
     tests/test_time.cpp)
-  target_link_libraries(tbr_tests PRIVATE tbr_core tbr_warnings Catch2::Catch2WithMain)
+  target_link_libraries(tbr_tests PRIVATE tbr_core tbr_media tbr_warnings Catch2::Catch2WithMain)
   target_compile_definitions(tbr_tests PRIVATE TBR_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   include(Catch)
   catch_discover_tests(tbr_tests)
