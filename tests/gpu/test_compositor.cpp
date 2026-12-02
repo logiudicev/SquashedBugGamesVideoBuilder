@@ -271,6 +271,45 @@ TEST_CASE("dither moves values by at most one step and removes banding", "[compo
     g_compositor->destroy(gpu);
 }
 
+TEST_CASE("the colour grade matches the table, and its strength blends", "[compositor]") {
+    const Image source = asymmetric(256, 144);
+    GpuImage gpu = upload(source);
+    const RectF whole{0, 0, 256, 144};
+    const auto draw = [&](Compositor& c) { c.drawImage(gpu, whole, whole, ImageFilter::PixelSharp); };
+
+    // The identity table changes nothing.
+    g_compositor->setGrade(CubeLut::identity(33));
+    CHECK(maxDifference(render(256, 144, draw), source) <= 1);
+
+    // A table that inverts every channel, checked against the CPU look-up.
+    CubeLut invert = CubeLut::identity(17);
+    for (float& value : invert.values) value = 1.0f - value;
+    g_compositor->setGrade(invert);
+    const Image inverted = render(256, 144, draw);
+    int worst = 0;
+    for (int y = 0; y < 144; y += 7) {
+        for (int x = 0; x < 256; x += 5) {
+            const std::uint8_t* in = source.at(x, y);
+            const float colour[3] = {in[0] / 255.0f, in[1] / 255.0f, in[2] / 255.0f};
+            float expected[3];
+            invert.apply(colour, expected);
+            for (int ch = 0; ch < 3; ++ch) {
+                worst = std::max(worst, std::abs(inverted.at(x, y)[ch] - static_cast<int>(std::lround(expected[ch] * 255.0f))));
+            }
+        }
+    }
+    CHECK(worst <= 1);
+
+    // Half strength lands halfway between the original and the graded colour.
+    g_compositor->setGrade(invert, 0.5f);
+    const Image half = render(256, 144, draw);
+    CHECK(std::abs(half.at(200, 20)[0] - 128) <= 2);
+
+    g_compositor->clearGrade();
+    CHECK(maxDifference(render(256, 144, draw), source) <= 1);
+    g_compositor->destroy(gpu);
+}
+
 TEST_CASE("a 4K frame renders offscreen whatever the window size", "[compositor]") {
     const Image source = asymmetric(320, 180);
     GpuImage gpu = upload(source);

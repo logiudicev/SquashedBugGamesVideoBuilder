@@ -118,6 +118,8 @@ include(cmake/TbrShaders.cmake)
 add_library(tbr_core STATIC
   src/core/BrandConfig.cpp
   src/core/BrandConfig.hpp
+  src/core/CubeLut.cpp
+  src/core/CubeLut.hpp
   src/core/FrameConform.hpp
   src/core/FramingMath.cpp
   src/core/FramingMath.hpp
@@ -265,6 +267,7 @@ if(TBR_BUILD_TESTS)
   find_package(Catch2 3 CONFIG REQUIRED)
   add_executable(tbr_tests
     tests/test_brand_config.cpp
+    tests/test_cube_lut.cpp
     tests/test_frame_conform.cpp
     tests/test_framing.cpp
     tests/test_media.cpp

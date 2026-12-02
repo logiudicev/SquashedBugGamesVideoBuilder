@@ -7,6 +7,7 @@
 // Coordinates are output pixels with the origin at the top left.
 #pragma once
 
+#include "core/CubeLut.hpp"
 #include "graphics/TextRaster.hpp"
 #include "media/Image.hpp"
 
@@ -56,6 +57,12 @@ public:
     [[nodiscard]] GpuImage createText(const graphics::TextBitmap& bitmap);
     void destroy(GpuImage& image);
 
+    // --- colour grade ---------------------------------------------------------
+    /// Applies `lut` to every following frame, blended by `strength` (0 to 1).
+    /// The grade acts on the finished picture, text and logos included.
+    void setGrade(const CubeLut& lut, float strength = 1.0f);
+    void clearGrade();
+
     // --- one output frame ---------------------------------------------------
     /// Starts a frame of the given size, cleared to opaque black.
     void begin(int width, int height);
@@ -99,8 +106,11 @@ private:
     bgfx::UniformHandle sampler_ = BGFX_INVALID_HANDLE, imageSize_ = BGFX_INVALID_HANDLE,
                         imageParams_ = BGFX_INVALID_HANDLE, blurStep_ = BGFX_INVALID_HANDLE,
                         textFill_ = BGFX_INVALID_HANDLE, textOutline_ = BGFX_INVALID_HANDLE,
-                        textShadow_ = BGFX_INVALID_HANDLE, outputParams_ = BGFX_INVALID_HANDLE;
-    bgfx::TextureHandle white_ = BGFX_INVALID_HANDLE;
+                        textShadow_ = BGFX_INVALID_HANDLE, outputParams_ = BGFX_INVALID_HANDLE,
+                        lutSampler_ = BGFX_INVALID_HANDLE, lutParams_ = BGFX_INVALID_HANDLE;
+    bgfx::TextureHandle white_ = BGFX_INVALID_HANDLE, lut_ = BGFX_INVALID_HANDLE;
+    int lutSize_ = 0;
+    float lutStrength_ = 1.0f;
 
     bgfx::TextureHandle sceneTexture_ = BGFX_INVALID_HANDLE, outputTexture_ = BGFX_INVALID_HANDLE,
                         readbackTexture_ = BGFX_INVALID_HANDLE, blurTextureA_ = BGFX_INVALID_HANDLE,

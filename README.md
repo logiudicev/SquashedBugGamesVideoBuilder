@@ -12,7 +12,8 @@ application shell, and the media layer (reading any capture with frame-rate conf
 and correct colour, sample-exact sound, writing H.264/AAC MP4 and ProRes/PCM MOV), and
 the GPU compositor (a project file rendered offscreen at any size up to 4K, with
 pixel-sharp or smooth scaling, fill or blurred-fit framing per output shape, kerned
-text with outline and shadow, logos and the end card). The timeline editor, footage
+text with outline and shadow, logos, a colour grade from a `.cube` table, and the
+end card). The timeline editor, footage
 and music analysis, automatic editing and sound design are the following milestones. The full plan, the technology choices and the open
 questions are in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
 
@@ -381,7 +382,8 @@ docs/REQUIREMENTS.md                requirements, design decisions, milestones, 
 config/brand_config.json            global brand profile
 assets/fonts/                       bundled fonts (SIL Open Font License)
 assets/brand/                       your logos go here
-assets/luts/, assets/sfx/           colour grades and sound bank (empty for now)
+assets/luts/                        colour grades (.cube): Arcade Punch, Gritty Metal; add your own
+assets/sfx/                         sound bank (empty for now)
 shaders/                            bgfx shader sources
 src/core/                           exact time, output formats, brand profile, logging
 .github/workflows/ci.yml            builds and tests on Linux, Windows and macOS

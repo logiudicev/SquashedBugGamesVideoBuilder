@@ -348,7 +348,7 @@ Each milestone ends with something you can run and judge.
 | --- | --- | --- |
 | **M0 Foundation** (done) | Build system, pinned dependencies, system check, exact time, formats, brand profile, application shell | Builds from CLion; tests pass; `--doctor --gpu` passes |
 | **M1 Media in and out** (done) | Probe, decode with frame-rate conform and colour handling, audio decode and resample, H.264 and ProRes export | A capture goes in and comes out in every format with correct colour and sample-exact sync |
-| **M2 Compositor** (done, except the LUT grade) | Offscreen pipeline, scaling filters, reframing modes, LUT grade, text, logos, static end card | A hand-written project renders from the command line in all formats |
+| **M2 Compositor** (done) | Offscreen pipeline, scaling filters, reframing modes, LUT grade, text, logos, static end card | A hand-written project renders from the command line in all formats |
 | **M3 Editor** | Timeline, proxies, playback with sound, trimming, undo, save, autosave, relink | A trailer can be cut by hand |
 | **M4 Analysis** | Clip scoring, masks, rejection, marks, beat and section detection with manual correction | Scores and beat grid are visible and correctable in the interface |
 | **M5 Auto-editor** | Pacing profiles, seeded generation, locks and re-roll, transitions, animated text, speed ramps | One click gives a watchable first cut |

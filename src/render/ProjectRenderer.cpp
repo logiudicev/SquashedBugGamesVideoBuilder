@@ -1,5 +1,6 @@
 #include "render/ProjectRenderer.hpp"
 
+#include "core/CubeLut.hpp"
 #include "core/FramingMath.hpp"
 #include "core/PathText.hpp"
 #include "graphics/TextRaster.hpp"
@@ -122,6 +123,14 @@ public:
             if (!music_) return error;
             const std::int64_t start = kAudioRate.indexAt(project_.musicIn) + audioIndexOfFrame(options_.firstFrame);
             if (start > 0 && !music_->seek(start)) return music_->error();
+        }
+        if (!brand_.defaultLut.empty()) {
+            const CubeLutResult lut = loadCubeLut(brand_.defaultLut);
+            if (lut.ok()) {
+                compositor_.setGrade(*lut.lut);
+            } else {
+                report_.warnings.push_back("Colour grade not applied: " + lut.error);
+            }
         }
         studioLogo_ = loadLogo(brand_.studioLogo, "Studio logo");
         gameLogo_ = loadLogo(brand_.gameLogo, "Game logo");

@@ -28,6 +28,24 @@ struct Vertex {
     float x, y, u, v;
 };
 
+/// IEEE 754 single to half precision (round to nearest; the table's values
+/// are small and finite, so only the ordinary cases matter).
+std::uint16_t toHalf(float value) {
+    std::uint32_t bits;
+    std::memcpy(&bits, &value, sizeof bits);
+    const std::uint32_t sign = (bits >> 16) & 0x8000u;
+    const int exponent = static_cast<int>((bits >> 23) & 0xFF) - 127 + 15;
+    std::uint32_t mantissa = bits & 0x7FFFFFu;
+    if (exponent <= 0) {
+        if (exponent < -10) return static_cast<std::uint16_t>(sign);
+        mantissa = (mantissa | 0x800000u) >> (1 - exponent);
+        return static_cast<std::uint16_t>(sign | ((mantissa + 0x1000u) >> 13));
+    }
+    if (exponent >= 31) return static_cast<std::uint16_t>(sign | 0x7C00u);
+    // Adding (not or-ing) lets a mantissa that rounds up carry into the exponent.
+    return static_cast<std::uint16_t>(sign | ((static_cast<std::uint32_t>(exponent) << 10) + ((mantissa + 0x1000u) >> 13)));
+}
+
 template <typename Handle>
 void release(Handle& handle) {
     if (bgfx::isValid(handle)) bgfx::destroy(handle);
@@ -84,6 +102,8 @@ std::string Compositor::init() {
     textOutline_ = bgfx::createUniform("u_textOutline", bgfx::UniformType::Vec4);
     textShadow_ = bgfx::createUniform("u_textShadow", bgfx::UniformType::Vec4);
     outputParams_ = bgfx::createUniform("u_outputParams", bgfx::UniformType::Vec4);
+    lutSampler_ = bgfx::createUniform("s_lut", bgfx::UniformType::Sampler);
+    lutParams_ = bgfx::createUniform("u_lutParams", bgfx::UniformType::Vec4);
 
     const std::uint8_t whitePixel[4] = {255, 255, 255, 255};
     white_ = bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::RGBA8, kClamp | BGFX_SAMPLER_POINT,
@@ -117,6 +137,10 @@ void Compositor::shutdown() {
     release(textOutline_);
     release(textShadow_);
     release(outputParams_);
+    release(lutSampler_);
+    release(lutParams_);
+    release(lut_);
+    lutSize_ = 0;
     release(white_);
     ready_ = false;
 }
@@ -143,6 +167,35 @@ void Compositor::ensureTargets(int width, int height) {
     blurTextureB_ = bgfx::createTexture2D(bw, bh, false, 1, bgfx::TextureFormat::RGBA16F, BGFX_TEXTURE_RT | kClamp);
     blurB_ = bgfx::createFrameBuffer(1, &blurTextureB_, true);
     readback_.resize(static_cast<std::size_t>(width) * height * 4);
+}
+
+void Compositor::setGrade(const CubeLut& lut, float strength) {
+    clearGrade();
+    if (!lut.valid() || !ready_) return;
+    const int n = lut.size;
+    // A strip of n slices side by side: x = blue * n + red, y = green.
+    const bgfx::Memory* memory = bgfx::alloc(static_cast<std::uint32_t>(n * n * n * 4 * sizeof(std::uint16_t)));
+    auto* out = reinterpret_cast<std::uint16_t*>(memory->data);
+    for (int g = 0; g < n; ++g) {
+        for (int b = 0; b < n; ++b) {
+            for (int r = 0; r < n; ++r) {
+                const float* colour = lut.at(r, g, b);
+                *out++ = toHalf(colour[0]);
+                *out++ = toHalf(colour[1]);
+                *out++ = toHalf(colour[2]);
+                *out++ = toHalf(1.0f);
+            }
+        }
+    }
+    lut_ = bgfx::createTexture2D(static_cast<std::uint16_t>(n * n), static_cast<std::uint16_t>(n), false, 1,
+                                 bgfx::TextureFormat::RGBA16F, kClamp, memory);
+    lutSize_ = n;
+    lutStrength_ = std::clamp(strength, 0.0f, 1.0f);
+}
+
+void Compositor::clearGrade() {
+    release(lut_);
+    lutSize_ = 0;
 }
 
 GpuImage Compositor::createImage(int width, int height) {
@@ -320,6 +373,10 @@ std::string Compositor::end(media::Image& out, bool dither, std::uint32_t frameS
     quad({0, 0, static_cast<float>(width_), static_cast<float>(height_)}, 0.0f, top, 1.0f, bottom);
     const float params[4] = {dither ? 1.0f : 0.0f, static_cast<float>(frameSeed % 1024u), 0.0f, 0.0f};
     bgfx::setUniform(outputParams_, params);
+    const float lutParams[4] = {static_cast<float>(lutSize_), lutStrength_, 0.0f, 0.0f};
+    bgfx::setUniform(lutParams_, lutParams);
+    // The sampler must always have a texture, graded or not.
+    bgfx::setTexture(1, lutSampler_, lutSize_ > 0 ? lut_ : white_, kClamp);
     bgfx::setTexture(0, sampler_, sceneTexture_, kClamp | BGFX_SAMPLER_POINT);
     bgfx::setState(kBlendReplace);
     bgfx::submit(kViewOutput, outputProgram_);
