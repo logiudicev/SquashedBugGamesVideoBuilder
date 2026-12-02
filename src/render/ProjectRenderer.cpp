@@ -283,20 +283,26 @@ private:
     /// One of the user's own recordings for this kind of effect, or an empty
     /// sound when there is none (or it cannot be read; that is reported once).
     audio::SfxSound recordedEffect(SfxKind kind, std::uint64_t variation) {
-        if (options_.soundFolder.empty()) return {};
         if (!recordedListed_) {
             recordedListed_ = true;
+            // Sounds chosen for this project come first, in the order given.
+            for (const ProjectSound& sound : project_.sounds) recordedFiles_[sound.kind].push_back(sound.file);
+            std::map<SfxKind, std::vector<std::filesystem::path>> shared;
             std::error_code ec;
-            for (std::filesystem::directory_iterator it(options_.soundFolder, ec), end; !ec && it != end; it.increment(ec)) {
+            for (std::filesystem::directory_iterator it = options_.soundFolder.empty() ? std::filesystem::directory_iterator{} : std::filesystem::directory_iterator(options_.soundFolder, ec), end; !ec && it != end; it.increment(ec)) {
                 std::string name = pathToUtf8(it->path().filename());
                 for (char& c : name) {
                     if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
                 }
                 for (const SfxKind each : {SfxKind::Whoosh, SfxKind::Impact, SfxKind::Riser}) {
-                    if (name.rfind(audio::sfxFilePrefix(each), 0) == 0 && it->is_regular_file(ec)) recordedFiles_[each].push_back(it->path());
+                    if (name.rfind(audio::sfxFilePrefix(each), 0) == 0 && it->is_regular_file(ec)) shared[each].push_back(it->path());
                 }
             }
-            for (auto& [each, files] : recordedFiles_) std::sort(files.begin(), files.end());
+            // The shared folder fills in only the kinds the project has no sound for.
+            for (auto& [each, files] : shared) {
+                std::sort(files.begin(), files.end());
+                if (recordedFiles_[each].empty()) recordedFiles_[each] = std::move(files);
+            }
         }
         const auto found = recordedFiles_.find(kind);
         if (found == recordedFiles_.end() || found->second.empty()) return {};

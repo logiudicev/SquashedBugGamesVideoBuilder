@@ -198,7 +198,7 @@ void fontChecks(std::vector<Check>& out, const fs::path& root) {
         hb_face_t* hbFace = hb_face_create(blob, 0);
         hb_font_t* hbFont = hb_font_create(hbFace);
         hb_buffer_t* buffer = hb_buffer_create();
-        hb_buffer_add_utf8(buffer, "TITANS", -1, 0, -1);
+        hb_buffer_add_utf8(buffer, "SAMPLE", -1, 0, -1);
         hb_buffer_guess_segment_properties(buffer);
         hb_shape(hbFont, buffer, nullptr, 0);
         const bool shaped = hb_buffer_get_length(buffer) == 6;

@@ -13,6 +13,7 @@
 #include "media/MediaInfo.hpp"
 #include "render/ProjectRenderer.hpp"
 
+#include <functional>
 #include <cmath>
 #include <algorithm>
 #include <imgui.h>
@@ -67,12 +68,25 @@ private:
     void showDialog(DialogKind kind);
     void handleDialogResults();
 
+    /// Asks for one file or several of a kind and hands them to `then` (on
+    /// the main thread, a moment later). Nothing happens if the user cancels.
+    enum class PickKind { Audio, Picture, Font, ColorGrade };
+    using PickHandler = std::function<void(const std::vector<std::filesystem::path>&)>;
+    void pickFiles(PickKind kind, bool many, PickHandler then);
+    static void pickCallback(void* userdata, const char* const* files, int filter);
+
     void menuBar(const char* rendererName, bool& quit);
     void previewPanel();
     void timelinePanel();
     void inspectorPanel();
     void exportPanel();
     void autoEditPanel();
+    void brandPanel();
+    void soundsSection();
+    /// One row of the brand panel for a file: its name, Choose and Clear. True if it changed.
+    /// `slot` says where in the profile the file lives.
+    using BrandFileSlot = std::function<std::filesystem::path*(BrandConfig&)>;
+    bool fileRow(const char* label, const BrandFileSlot& slot, PickKind kind);
     void startAutoEdit(bool newSeed);
     void finishAutoEdit();
     void checksWindow();
@@ -181,6 +195,11 @@ private:
     // Dialogs and messages
     std::mutex dialogMutex_;
     std::vector<DialogResult> dialogResults_;
+    int nextPickId_ = 1;
+    std::map<int, PickHandler> pickHandlers_;
+    std::vector<std::pair<int, std::vector<std::string>>> pickResults_;  // guarded by dialogMutex_
+    bool brandChanged_ = false;   // edited in the Brand panel, not yet applied and saved
+    std::string brandSaveError_;
     std::string statusText_;
     bool statusIsError_ = false;
     std::uint64_t statusTicks_ = 0;

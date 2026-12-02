@@ -1,5 +1,7 @@
 #include "app/ExportQueue.hpp"
 
+#include "core/BrandConfig.hpp"
+
 #include "core/PathText.hpp"
 
 #include <SDL3/SDL.h>
@@ -32,9 +34,9 @@ std::string safeName(const std::string& text) {
 }  // namespace
 
 fs::path exportFileName(const fs::path& folder, const Project& project, const std::string& cutId,
-                        const OutputPreset& preset) {
+                        const OutputPreset& preset, const std::string& prefix) {
     const int fps = static_cast<int>(std::lround(project.frameRate.perSecond()));
-    const std::string stem = "TBR_" + safeName(project.name) + "_" + safeName(cutId) + "_" + std::string(preset.id) +
+    const std::string stem = prefix + "_" + safeName(project.name) + "_" + safeName(cutId) + "_" + std::string(preset.id) +
                              "_" + std::to_string(fps) + "fps_v";
     std::error_code ec;
     for (int version = 1;; ++version) {
@@ -45,8 +47,8 @@ fs::path exportFileName(const fs::path& folder, const Project& project, const st
     }
 }
 
-fs::path thumbnailFileName(const fs::path& folder, const Project& project) {
-    const std::string stem = "TBR_" + safeName(project.name) + "_thumbnail_v";
+fs::path thumbnailFileName(const fs::path& folder, const Project& project, const std::string& prefix) {
+    const std::string stem = prefix + "_" + safeName(project.name) + "_thumbnail_v";
     std::error_code ec;
     for (int version = 1;; ++version) {
         fs::path candidate = folder / pathFromUtf8(stem + std::format("{:02}", version) + ".png");
@@ -61,7 +63,7 @@ std::string ExportQueue::addThumbnail(const Project& project, const fs::path& fo
     ExportJob job;
     job.label = "Box-art thumbnail";
     job.thumbnail = true;
-    job.output = thumbnailFileName(folder, project);
+    job.output = thumbnailFileName(folder, project, filePrefix());
     // Two thumbnails queued together must not pick the same name.
     for (const ExportJob& other : jobs_) {
         if (other.thumbnail && other.output == job.output &&
@@ -86,7 +88,7 @@ std::string ExportQueue::addStill(const Project& project, const std::string& cut
     job.presetId = std::string(preset.id);
     job.snapshot = snapshot;
     job.stillFrame = frame;
-    const std::string stem = "TBR_" + safeName(project.name) + "_" + safeName(cutId) + "_" + std::string(preset.id) + "_frame" +
+    const std::string stem = filePrefix() + "_" + safeName(project.name) + "_" + safeName(cutId) + "_" + std::string(preset.id) + "_frame" +
                              std::format("{:05}", frame);
     job.output = folder / pathFromUtf8(stem + ".png");
     for (int version = 2; fs::exists(job.output, ec); ++version) {
@@ -103,6 +105,12 @@ void ExportQueue::configure(fs::path root, fs::path brandFile, std::string backe
     root_ = std::move(root);
     brandFile_ = std::move(brandFile);
     backend_ = std::move(backend);
+}
+
+std::string ExportQueue::filePrefix() const {
+    // Read each time: the brand profile can be edited while the program runs.
+    const BrandLoadResult brand = loadBrandConfig(brandFile_);
+    return brand.ok() ? exportPrefix(*brand.config) : std::string("video");
 }
 
 bool ExportQueue::busy() const {
@@ -130,7 +138,7 @@ std::string ExportQueue::add(const Project& project, const std::string& cutId, c
         job.presetId = std::string(preset.id);
         job.snapshot = snapshot;
         job.draft = draft;
-        job.output = exportFileName(folder, project, cutId, preset);
+        job.output = exportFileName(folder, project, cutId, preset, filePrefix());
         job.message = cutId;  // carried to startNext through the message until the job starts
         jobs_.push_back(std::move(job));
     }

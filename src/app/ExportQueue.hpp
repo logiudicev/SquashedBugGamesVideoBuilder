@@ -66,6 +66,7 @@ private:
     void finish(ExportJob& job, ExportJob::State state, const std::string& message);
 
     std::filesystem::path root_, brandFile_;
+    [[nodiscard]] std::string filePrefix() const;
     std::string backend_ = "auto";
     std::vector<ExportJob> jobs_;
     SDL_Process* process_ = nullptr;
@@ -74,12 +75,15 @@ private:
     int snapshotCounter_ = 0;
 };
 
-/// "TBR_<project>_<cut>_<preset>_<fps>fps_v01.mp4": the first version number
-/// not already used in `folder`.
+/// "<prefix>_<project>_<cut>_<preset>_<fps>fps_v01.mp4": the first version
+/// number not already used in `folder`. The prefix comes from the brand
+/// profile (see exportPrefix).
 [[nodiscard]] std::filesystem::path exportFileName(const std::filesystem::path& folder, const Project& project,
-                                                   const std::string& cutId, const OutputPreset& preset);
+                                                   const std::string& cutId, const OutputPreset& preset,
+                                                   const std::string& prefix);
 
-/// "TBR_<project>_thumbnail_v01.png": the first version number not already used in `folder`.
-[[nodiscard]] std::filesystem::path thumbnailFileName(const std::filesystem::path& folder, const Project& project);
+/// "<prefix>_<project>_thumbnail_v01.png": the first version number not already used in `folder`.
+[[nodiscard]] std::filesystem::path thumbnailFileName(const std::filesystem::path& folder, const Project& project,
+                                                      const std::string& prefix);
 
 }  // namespace tbr

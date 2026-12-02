@@ -33,6 +33,10 @@ const SDL_DialogFileFilter kProjectFilter[] = {{"TBR Trailer Studio project", "t
 const SDL_DialogFileFilter kVideoFilter[] = {{"Video", "mp4;mov;mkv;webm;avi;m4v;ts;flv"}, {"All files", "*"}};
 const SDL_DialogFileFilter kAudioFilter[] = {{"Audio", "wav;flac;mp3;ogg;opus;m4a;aac"}, {"All files", "*"}};
 
+const SDL_DialogFileFilter kPictureFilter[] = {{"Pictures", "png;jpg;jpeg;bmp;tga;webp"}, {"All files", "*"}};
+const SDL_DialogFileFilter kFontFilter[] = {{"Fonts", "ttf;otf;ttc"}, {"All files", "*"}};
+const SDL_DialogFileFilter kGradeFilter[] = {{"Color grades (.cube)", "cube"}, {"All files", "*"}};
+
 std::string timecode(std::int64_t frame, Rate rate) {
     const double fps = rate.perSecond();
     const auto perSecond = static_cast<std::int64_t>(std::llround(fps));
@@ -189,6 +193,29 @@ void Editor::dialogCallback(void* userdata, const char* const* files, int) {
     delete request;
 }
 
+void Editor::pickCallback(void* userdata, const char* const* files, int) {
+    // May be called from another thread: only queue the result here.
+    auto* request = static_cast<std::pair<Editor*, int>*>(userdata);
+    std::vector<std::string> paths;
+    for (const char* const* file = files; file && *file; ++file) paths.emplace_back(*file);
+    {
+        const std::lock_guard lock(request->first->dialogMutex_);
+        request->first->pickResults_.emplace_back(request->second, std::move(paths));
+    }
+    delete request;
+}
+
+void Editor::pickFiles(PickKind kind, bool many, PickHandler then) {
+    const int id = nextPickId_++;
+    pickHandlers_[id] = std::move(then);
+    auto* request = new std::pair<Editor*, int>(this, id);
+    const std::string folder = session_.file().empty() ? std::string{} : pathToUtf8(session_.file().parent_path());
+    const char* start = folder.empty() ? nullptr : folder.c_str();
+    const SDL_DialogFileFilter* filter = kind == PickKind::Audio ? kAudioFilter : kind == PickKind::Picture ? kPictureFilter
+                                         : kind == PickKind::Font ? kFontFilter : kGradeFilter;
+    SDL_ShowOpenFileDialog(pickCallback, request, window_, filter, 2, start, many);
+}
+
 void Editor::showDialog(DialogKind kind) {
     auto* request = new std::pair<Editor*, DialogKind>(this, kind);
     const std::string folder = session_.file().empty() ? std::string{} : pathToUtf8(session_.file().parent_path());
@@ -208,6 +235,21 @@ void Editor::handleDialogResults() {
     {
         const std::lock_guard lock(dialogMutex_);
         results.swap(dialogResults_);
+    }
+    std::vector<std::pair<int, std::vector<std::string>>> picked;
+    {
+        const std::lock_guard lock(dialogMutex_);
+        picked.swap(pickResults_);
+    }
+    for (const auto& [id, paths] : picked) {
+        const auto handler = pickHandlers_.find(id);
+        if (handler == pickHandlers_.end()) continue;
+        if (!paths.empty()) {
+            std::vector<fs::path> files;
+            for (const std::string& path : paths) files.push_back(pathFromUtf8(path));
+            handler->second(files);
+        }
+        pickHandlers_.erase(handler);
     }
     for (const DialogResult& result : results) {
         if (result.paths.empty()) continue;  // canceled
@@ -1113,6 +1155,7 @@ void Editor::projectInspector() {
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Raises or lowers all whooshes, impacts and risers at once.\nThe finished mix is still brought to -14 LUFS on export.");
         if (changed) session_.setMix(game, effects, true);
     }
+    soundsSection();
 
     if (!project.music.empty()) {
         ImGui::SeparatorText("Music credit on screen");
@@ -1152,20 +1195,250 @@ void Editor::projectInspector() {
     ImGui::SeparatorText("Brand");
     if (const BrandConfig* b = brand()) {
         ImGui::TextWrapped("%s / %s", b->studioName.c_str(), b->gameTitle.c_str());
-        for (const std::string& warning : brand_.warnings) {
-            ImGui::PushStyleColor(ImGuiCol_Text, kWarnColor);
-            ImGui::TextWrapped("%s", warning.c_str());
-            ImGui::PopStyleColor();
+    }
+    ImGui::TextDisabled("Names, logos, colors, fonts and texts are in the Brand tab.");
+}
+
+void Editor::soundsSection() {
+    const Project& project = session_.project();
+    ImGui::SeparatorText("Sound effects");
+    ImGui::TextDisabled("Your own recordings, for this project. Any file names.");
+    for (const SfxKind kind : {SfxKind::Whoosh, SfxKind::Impact, SfxKind::Riser}) {
+        ImGui::PushID(static_cast<int>(kind));
+        int count = 0;
+        std::optional<std::size_t> remove;
+        for (std::size_t i = 0; i < project.sounds.size(); ++i) {
+            if (project.sounds[i].kind != kind) continue;
+            ++count;
+            ImGui::PushID(static_cast<int>(i));
+            if (ImGui::SmallButton("x")) remove = i;
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Stop using this sound (the file itself is not touched)");
+            ImGui::SameLine();
+            std::error_code ec;
+            const bool there = fs::is_regular_file(project.sounds[i].file, ec);
+            ImGui::TextColored(there ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : kErrorColor, "%s: %s%s", sfxKindLabel(kind),
+                               fileLabel(project.sounds[i].file).c_str(), there ? "" : " (missing)");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", pathToUtf8(project.sounds[i].file).c_str());
+            ImGui::PopID();
         }
+        if (remove) session_.removeSound(*remove);
+        const std::string add = std::format("Add a {}...", kind == SfxKind::Whoosh ? "whoosh" : kind == SfxKind::Impact ? "impact" : "riser");
+        if (ImGui::Button(add.c_str())) {
+            pickFiles(PickKind::Audio, true, [this, kind](const std::vector<fs::path>& files) {
+                int added = 0;
+                for (const fs::path& file : files) added += session_.addSound(kind, file) ? 1 : 0;
+                if (added > 0) status(std::format("Added {} {} sound{}", added, sfxKindName(kind), added == 1 ? "" : "s"));
+            });
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", kind == SfxKind::Whoosh ? "Plays across moving transitions; its loudest moment lands on the cut."
+                                    : kind == SfxKind::Impact ? "Starts on a hard hit: a title landing, a flash."
+                                                              : "Builds up and ends on a big moment.");
+        }
+        if (count == 0) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("using the built-in one");
+        }
+        ImGui::PopID();
+    }
+}
+
+bool Editor::fileRow(const char* label, const BrandFileSlot& slot, PickKind kind) {
+    fs::path* current = brand_.ok() ? slot(*brand_.config) : nullptr;
+    if (!current) return false;
+    fs::path& file = *current;
+    bool changed = false;
+    ImGui::PushID(label);
+    std::error_code ec;
+    const bool there = !file.empty() && fs::is_regular_file(file, ec);
+    if (ImGui::Button("Choose...")) {
+        // The profile may be reloaded before the answer comes, so the place
+        // to put it is looked up again then.
+        pickFiles(kind, false, [this, slot](const std::vector<fs::path>& files) {
+            if (!brand_.ok()) return;
+            if (fs::path* target = slot(*brand_.config)) {
+                *target = files.front();
+                brandChanged_ = true;
+            }
+        });
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(file.empty());
+    if (ImGui::Button("Clear")) {
+        file.clear();
+        changed = true;
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (file.empty()) {
+        ImGui::TextDisabled("%s: none", label);
     } else {
+        ImGui::TextColored(there ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : kErrorColor, "%s: %s%s", label, fileLabel(file).c_str(), there ? "" : " (missing)");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", pathToUtf8(file).c_str());
+    }
+    ImGui::PopID();
+    return changed;
+}
+
+void Editor::brandPanel() {
+    ImGui::Begin("Brand");
+    ImGui::PushItemWidth(-ImGui::GetFontSize() * 7.5f);
+    if (!brand_.ok()) {
         ImGui::PushStyleColor(ImGuiCol_Text, kErrorColor);
         ImGui::TextWrapped("%s", brand_.error.c_str());
         ImGui::PopStyleColor();
+        if (ImGui::Button("Try again")) brand_ = loadBrandConfig(options_.brandFile);
+        ImGui::SameLine();
+        if (ImGui::Button("Start a new profile")) {
+            brand_ = BrandLoadResult{};
+            brand_.config = BrandConfig{};
+            brandChanged_ = true;
+        }
+        ImGui::PopItemWidth();
+        ImGui::End();
+        return;
     }
-    if (ImGui::Button("Reload brand profile")) {
+    BrandConfig& b = *brand_.config;
+    bool changed = false;
+    ImGui::TextDisabled("Used by every project. Saved as you go.");
+
+    ImGui::SeparatorText("Studio");
+    changed |= ImGui::InputText("Studio name", &b.studioName);
+    changed |= fileRow("Logo", [](BrandConfig& c) { return &c.studioLogo; }, PickKind::Picture);
+
+    ImGui::SeparatorText("Game");
+    changed |= ImGui::InputText("Title", &b.gameTitle);
+    changed |= ImGui::InputText("Tagline", &b.tagline);
+    ImGui::PushID("game");
+    changed |= fileRow("Logo or key art", [](BrandConfig& c) { return &c.gameLogo; }, PickKind::Picture);
+    ImGui::PopID();
+
+    ImGui::SeparatorText("Colors");
+    const auto colorRow = [&](const char* label, Color& color) {
+        float value[4] = {static_cast<float>(color.r) / 255.0f, static_cast<float>(color.g) / 255.0f, static_cast<float>(color.b) / 255.0f, 1.0f};
+        if (ImGui::ColorEdit3(label, value, ImGuiColorEditFlags_DisplayHex)) {
+            const auto byte = [](float v) { return static_cast<std::uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
+            color = Color{byte(value[0]), byte(value[1]), byte(value[2]), color.a};
+            changed = true;
+        }
+    };
+    colorRow("Main color", b.primary);
+    colorRow("Second color", b.secondary);
+    colorRow("Text", b.text);
+    colorRow("Shadow", b.shadow);
+
+    ImGui::SeparatorText("Fonts and color grade");
+    changed |= fileRow("Title font", [](BrandConfig& c) { return &c.displayFont; }, PickKind::Font);
+    changed |= fileRow("Text font", [](BrandConfig& c) { return &c.bodyFont; }, PickKind::Font);
+    changed |= fileRow("Color grade", [](BrandConfig& c) { return &c.defaultLut; }, PickKind::ColorGrade);
+
+    // A list of lines with remove buttons and one to add; `keepOne` stops the last from being removed.
+    const auto lineList = [&](const char* id, std::vector<std::string>& lines, const char* addLabel, const char* fresh, bool keepOne,
+                              std::size_t* chosen) {
+        ImGui::PushID(id);
+        std::optional<std::size_t> remove;
+        for (std::size_t i = 0; i < lines.size(); ++i) {
+            ImGui::PushID(static_cast<int>(i));
+            if (chosen) {
+                if (ImGui::RadioButton("##default", *chosen == i)) *chosen = i, changed = true;
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Use this one unless a project says otherwise");
+                ImGui::SameLine();
+            }
+            ImGui::BeginDisabled(keepOne && lines.size() <= 1);
+            if (ImGui::SmallButton("x")) remove = i;
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            changed |= ImGui::InputText("##line", &lines[i]);
+            ImGui::PopID();
+        }
+        if (remove) {
+            lines.erase(lines.begin() + static_cast<std::ptrdiff_t>(*remove));
+            if (chosen && *chosen >= lines.size()) *chosen = lines.empty() ? 0 : lines.size() - 1;
+            if (chosen && *remove < *chosen) --*chosen;
+            changed = true;
+        }
+        if (ImGui::Button(addLabel)) lines.emplace_back(fresh), changed = true;
+        ImGui::PopID();
+    };
+    ImGui::SeparatorText("Calls to action (end card)");
+    lineList("cta", b.callsToAction, "Add a call to action", "WISHLIST NOW", true, &b.defaultCallToAction);
+    ImGui::SeparatorText("Feature callouts (in the edit)");
+    lineList("callouts", b.featureCallouts, "Add a callout", "YOUR FEATURE HERE", false, nullptr);
+
+    ImGui::SeparatorText("Platform badges (end card)");
+    {
+        std::optional<std::size_t> remove;
+        for (std::size_t i = 0; i < b.platformBadges.size(); ++i) {
+            PlatformBadge& badge = b.platformBadges[i];
+            ImGui::PushID(static_cast<int>(i) + 1000);
+            if (ImGui::SmallButton("x")) remove = i;
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::InputText("##label", &badge.label)) changed = true;
+            changed |= fileRow("Picture", [i](BrandConfig& c) { return i < c.platformBadges.size() ? &c.platformBadges[i].image : nullptr; }, PickKind::Picture);
+            ImGui::PopID();
+        }
+        if (remove) b.platformBadges.erase(b.platformBadges.begin() + static_cast<std::ptrdiff_t>(*remove)), changed = true;
+        if (ImGui::Button("Add a badge")) {
+            PlatformBadge badge;
+            badge.label = "Platform";
+            b.platformBadges.push_back(badge);
+            changed = true;
+        }
+    }
+
+    ImGui::SeparatorText("End card");
+    float hold = static_cast<float>(b.endCardHoldSeconds);
+    if (ImGui::SliderFloat("Usual length", &hold, 0.5f, 30.0f, "%.1f s", ImGuiSliderFlags_Logarithmic)) b.endCardHoldSeconds = std::clamp(static_cast<double>(hold), 0.5, 30.0), changed = true;
+    changed |= ImGui::InputText("Legal line", &b.legalLine);
+
+    ImGui::SeparatorText("Exported files");
+    BrandConfig titleOnly;
+    titleOnly.gameTitle = b.gameTitle;
+    const std::string automaticPrefix = exportPrefix(titleOnly);
+    changed |= ImGui::InputTextWithHint("Names start with", automaticPrefix.c_str(), &b.filePrefix);
+    ImGui::TextDisabled("For example %s_%s_main_16x9-1080p_60fps_v01.mp4", exportPrefix(b).c_str(), "My-Trailer");
+
+    for (const std::string& warning : brand_.warnings) {
+        ImGui::PushStyleColor(ImGuiCol_Text, kWarnColor);
+        ImGui::TextWrapped("%s", warning.c_str());
+        ImGui::PopStyleColor();
+    }
+    if (!brandSaveError_.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, kErrorColor);
+        ImGui::TextWrapped("%s", brandSaveError_.c_str());
+        ImGui::PopStyleColor();
+    }
+    if (ImGui::Button("Reload from disk")) {
         brand_ = loadBrandConfig(options_.brandFile);
+        brandChanged_ = false;
         renderer_.reset();
     }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", pathToUtf8(options_.brandFile).c_str());
+    brandChanged_ |= changed;
+
+    // Apply and save once the hand is off the control, not on every keystroke.
+    if (brandChanged_ && !ImGui::IsAnyItemActive() && brand_.ok()) {
+        brandChanged_ = false;
+        BrandConfig& edited = *brand_.config;
+        // Rules the file must obey: every badge has an id, the ids differ.
+        for (std::size_t i = 0; i < edited.platformBadges.size(); ++i) {
+            if (edited.platformBadges[i].id.empty()) edited.platformBadges[i].id = std::format("badge{}", i + 1);
+        }
+        if (edited.callsToAction.empty()) edited.callsToAction.emplace_back("COMING SOON");
+        edited.defaultCallToAction = std::min(edited.defaultCallToAction, edited.callsToAction.size() - 1);
+        if (const auto error = saveBrandConfig(edited, options_.brandFile)) {
+            brandSaveError_ = "Not saved: " + *error;
+        } else {
+            brandSaveError_.clear();
+            // Reading it back refreshes the warnings (a missing logo, say).
+            if (BrandLoadResult reloaded = loadBrandConfig(options_.brandFile); reloaded.ok()) brand_ = std::move(reloaded);
+        }
+        renderer_.reset();
+    }
+    ImGui::PopItemWidth();
+    ImGui::End();
 }
 
 void Editor::inspectorPanel() {
@@ -1716,6 +1989,7 @@ void Editor::frame(const char* rendererName, bool& quit) {
         ImGui::DockBuilderDockWindow("Preview", center);
         ImGui::DockBuilderDockWindow("Timeline", bottom);
         ImGui::DockBuilderDockWindow("Auto Edit", rightTop);
+        ImGui::DockBuilderDockWindow("Brand", rightTop);
         ImGui::DockBuilderDockWindow("Inspector", rightTop);
         ImGui::DockBuilderDockWindow("Export", rightBottom);
         ImGui::DockBuilderFinish(dockspace);
@@ -1724,6 +1998,7 @@ void Editor::frame(const char* rendererName, bool& quit) {
     timelinePanel();
     inspectorPanel();
     autoEditPanel();
+    brandPanel();
     exportPanel();
     checksWindow();
     shortcutsWindow();

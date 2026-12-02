@@ -342,6 +342,7 @@ if(TBR_BUILD_TESTS)
     tests/test_output_preset.cpp
     tests/test_project.cpp
     tests/test_preferences.cpp
+    tests/test_formats_and_sounds.cpp
     tests/test_relink.cpp
     tests/test_timeline_view.cpp
     tests/test_safe_zones.cpp

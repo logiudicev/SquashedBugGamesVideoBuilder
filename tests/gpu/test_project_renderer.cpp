@@ -22,6 +22,8 @@ struct Fixture {
 
     Fixture() : dir(fs::temp_directory_path() / ("tbr_render_test_" + std::to_string(std::rand()))) {
         fs::create_directories(dir);
+        brand.studioName = "Squashed Bug Games";
+        brand.gameTitle = "Titans: Blood Rage";
         media::MovieSettings source;
         source.width = 320;
         source.height = 180;

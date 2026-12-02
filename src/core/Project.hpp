@@ -10,6 +10,7 @@
 #include "core/OutputPreset.hpp"
 #include "core/Time.hpp"
 
+#include <string_view>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -157,6 +158,22 @@ struct SoundEffect {
     bool operator==(const SoundEffect&) const = default;
 };
 
+/// A recorded sound to use for one kind of effect in place of the built-in
+/// one. Several of a kind are rotated through.
+struct ProjectSound {
+    SfxKind kind = SfxKind::Impact;
+    std::filesystem::path file;  ///< Absolute after loading.
+    bool operator==(const ProjectSound&) const = default;
+};
+inline constexpr std::size_t kMaxProjectSounds = 64;
+
+/// "Whoosh", "Impact" or "Riser".
+[[nodiscard]] const char* sfxKindLabel(SfxKind kind);
+/// "whoosh", "impact" or "riser": the name used in files and on the command line.
+[[nodiscard]] const char* sfxKindName(SfxKind kind);
+/// The kind with that name (see sfxKindName), if there is one.
+[[nodiscard]] std::optional<SfxKind> sfxKindFromName(std::string_view name);
+
 struct EndCard {
     bool enabled = true;
     std::int64_t durationFrames = 210;       ///< 3.5 s at 60 fps.
@@ -207,6 +224,7 @@ struct Project {
     Time musicIn{};                  ///< Where in the track the edit starts.
     MusicCredit musicCredit;
     std::vector<ProjectSource> sources;
+    std::vector<ProjectSound> sounds;  ///< The user's own effect sounds; may be empty.
     std::vector<Cut> cuts;
 
     [[nodiscard]] const ProjectSource* findSource(const std::string& id) const;

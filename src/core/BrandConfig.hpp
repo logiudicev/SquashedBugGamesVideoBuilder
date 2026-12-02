@@ -27,14 +27,15 @@ struct PlatformBadge {
     std::string id;               ///< "steam", "windows", "linux", "macos", ...
     std::string label;            ///< Text used when the image is missing.
     std::filesystem::path image;  ///< Absolute after loading; may be empty.
+    bool operator==(const PlatformBadge&) const = default;
 };
 
 struct BrandConfig {
     static constexpr int kSchemaVersion = 1;
 
-    std::string studioName = "Squashed Bug Games";
+    std::string studioName;
     std::filesystem::path studioLogo;
-    std::string gameTitle = "Titans: Blood Rage";
+    std::string gameTitle;
     std::filesystem::path gameLogo;
     std::string tagline;
 
@@ -54,7 +55,18 @@ struct BrandConfig {
 
     double endCardHoldSeconds = 3.5;
     std::string legalLine;
+
+    /// What exported file names start with. Empty: the initials of the game's
+    /// title ("Titans: Blood Rage" gives "TBR").
+    std::string filePrefix;
+
+    bool operator==(const BrandConfig&) const = default;
 };
+
+/// The start of every exported file's name: `filePrefix` if set, otherwise
+/// the initials of the game's title, otherwise "video". Only letters, digits,
+/// '-' and '_' are kept.
+[[nodiscard]] std::string exportPrefix(const BrandConfig& config);
 
 struct BrandLoadResult {
     std::optional<BrandConfig> config;  ///< Empty when the file could not be used at all.

@@ -229,7 +229,7 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 | Id | Requirement | Status |
 | --- | --- | --- |
 | FR-1.1 | Built-in formats: 16:9 (3840x2160, 1920x1080), 9:16 (2160x3840, 1080x1920), 1:1 (2160x2160, 1080x1080), 4:5 (2160x2700, 1080x1350). All dimensions even. | Done |
-| FR-1.2 | Custom formats can be added in a data file (for example a Steam capsule animation or a 21:9 banner). | M7 |
+| FR-1.2 | Custom formats can be added in a data file (for example a Steam capsule animation or a 21:9 banner). | Done: `config/formats.json` |
 | FR-1.3 | Reframing per clip and per format, one of: **Fill** (crop to fill, position adjustable), **Fit with blurred background** (whole frame centered over a blurred, darkened, enlarged copy of itself), **Tracked** (crop follows the action). | Fill and Fit done; Tracked in M7 |
 | FR-1.4 | Tracked framing follows the center of on-screen activity, smoothed by a critically damped spring with a speed limit, so the crop never jitters and never whips. The path is stored in the project and can be overridden with keyframes. | M7 |
 | FR-1.5 | Scaling filter per source: **Smooth** (Lanczos-quality) or **Pixel-sharp** (nearest-neighbor to the nearest whole multiple, then a small smooth step to the final size, which avoids uneven pixel widths). | Done (Catmull-Rom; anti-aliased nearest neighbor) |
@@ -242,7 +242,7 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 | --- | --- | --- |
 | FR-2.1 | A global brand profile, `config/brand_config.json`: studio and game names and logos, calls to action, feature callouts, platform badges, colors, fonts, default LUT, end-card settings. Paths are relative to the file. | Done |
 | FR-2.2 | The profile is validated on load. Errors name the offending key. Missing logos are warnings, not failures. | Done |
-| FR-2.3 | The profile is editable in the interface and saved atomically. | Save and reload done; editing in the interface M7 (edit the JSON until then) |
+| FR-2.3 | The profile is editable in the interface and saved atomically. | Done: the Brand tab edits everything in the profile, imports its files and saves as you go |
 | FR-2.4 | A project may override any brand value without changing the global profile. | M3 |
 | FR-2.5 | Bundled fonts, all SIL Open Font License: Anton, Bebas Neue, Cinzel, Oswald (display); Montserrat (callouts); Inter (interface). Any other TTF or OTF can be added. | Done |
 | FR-2.6 | Logos: PNG with alpha. Animated logos: video with alpha (WebM VP9, ProRes 4444). | PNG done; animated M5 |
@@ -292,7 +292,7 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 
 | Id | Requirement | Status |
 | --- | --- | --- |
-| FR-6.1 | A sound bank in folders by kind: risers, whooshes, impacts, stingers. Your own sounds can be added by dropping files into the folders. | Whooshes, impacts and risers are synthesized by the program, so nothing has to be licensed or supplied. Done: files in `assets/sfx/` named `whoosh*`, `impact*` or `riser*` replace them, trimmed, leveled and aligned automatically |
+| FR-6.1 | A sound bank in folders by kind: risers, whooshes, impacts, stingers. Your own sounds can be added by dropping files into the folders. | Whooshes, impacts and risers are synthesized by the program, so nothing has to be licensed or supplied. Done: sounds are imported per project in the editor (or `--sound`), and files in `assets/sfx/` named `whoosh*`, `impact*` or `riser*` replace them, trimmed, leveled and aligned automatically |
 | FR-6.2 | Automatic placement: risers ending on section changes, whooshes centered on whip pans and zoom punches, impacts on title slams and the strongest cuts. Placement is seeded, lockable and editable like everything else. | Automatic placement and locking done; editing placements in the interface M7 |
 | FR-6.3 | Four buses: music, game audio, trailer effects, voice-over; each with level, mute and solo. | Levels for music, game sound (overall and per clip) and effects done; voice-over, mute and solo not yet |
 | FR-6.4 | Automatic ducking of music under impacts and voice-over, with adjustable depth, attack and release. | Done with fixed settings (6 dB, 5 ms down, 300 ms back) |

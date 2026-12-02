@@ -124,7 +124,7 @@ int makeAll(const MakeAllOptions& options) {
         for (const OutputPreset& preset : presets) {
             announce("Rendering " + std::string(preset.label) + label);
             // The file name's version number tells the edits apart: v01, v02, ...
-            const fs::path output = exportFileName(folder, project, cutId, preset);
+            const fs::path output = exportFileName(folder, project, cutId, preset, options.filePrefix);
             arguments = {"render", pathToUtf8(editFile), pathToUtf8(output), "--preset", std::string(preset.id), "--cut", cutId};
             if (options.draft) arguments.emplace_back("--draft");
             append(arguments, options.commonArgs);
@@ -140,7 +140,7 @@ int makeAll(const MakeAllOptions& options) {
     const Project& project = *lastProject;
     if (options.thumbnail) {
         announce("Drawing the box-art thumbnail");
-        const fs::path output = thumbnailFileName(folder, project);
+        const fs::path output = thumbnailFileName(folder, project, options.filePrefix);
         arguments = {"thumbnail", pathToUtf8(output)};
         if (!options.headline.empty()) arguments.insert(arguments.end(), {"--headline", options.headline});
         append(arguments, options.commonArgs);

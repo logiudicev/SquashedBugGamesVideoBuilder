@@ -258,6 +258,15 @@ Project readProject(const Node& root, const fs::path& baseDir) {
         });
         project.sources.push_back(std::move(source));
     });
+    root.each("sounds", [&](const Node& item) {
+        item.requireObject();
+        ProjectSound sound;
+        sound.kind = readEnum(item, "kind", kSfxKinds, SfxKind::Impact);
+        const std::string file = item.string("file");
+        if (file.empty()) item.at("file").fail("must not be empty");
+        sound.file = resolvePath(file, baseDir);
+        project.sounds.push_back(std::move(sound));
+    });
     root.each("cuts", [&](const Node& item) { project.cuts.push_back(readCut(item)); });
     return project;
 }
@@ -284,6 +293,29 @@ double defaultTransitionSeconds(TransitionType type) {
         case TransitionType::DipToBlack: return 0.40;
     }
     return 0.0;
+}
+
+const char* sfxKindLabel(SfxKind kind) {
+    switch (kind) {
+        case SfxKind::Whoosh: return "Whoosh";
+        case SfxKind::Impact: return "Impact";
+        case SfxKind::Riser: return "Riser";
+    }
+    return "";
+}
+
+const char* sfxKindName(SfxKind kind) {
+    for (const auto& each : kSfxKinds) {
+        if (each.value == kind) return each.text;
+    }
+    return "";
+}
+
+std::optional<SfxKind> sfxKindFromName(std::string_view name) {
+    for (const auto& each : kSfxKinds) {
+        if (name == each.text) return each.value;
+    }
+    return std::nullopt;
 }
 
 const char* transitionLabel(TransitionType type) {
@@ -349,6 +381,10 @@ std::string validateProject(const Project& project) {
     if (!project.frameRate.exact()) return "frame_rate is not a supported frame rate";
     for (const double level : {project.gameSoundGainDb, project.effectsGainDb}) {
         if (!(level >= -96.0 && level <= 24.0)) return "mix levels must be between -96 and 24 dB";
+    }
+    if (project.sounds.size() > kMaxProjectSounds) return "there may be at most " + std::to_string(kMaxProjectSounds) + " sounds";
+    for (const ProjectSound& sound : project.sounds) {
+        if (sound.file.empty()) return "a sound has no file";
     }
     std::set<std::string> sourceIds;
     for (std::size_t i = 0; i < project.sources.size(); ++i) {
@@ -509,6 +545,10 @@ std::string projectToJson(const Project& project, const fs::path& baseDir) {
                                      {"left", source.trim.left},
                                      {"right", source.trim.right}}},
                                    {"covers", std::move(covers)}});
+    }
+    root["sounds"] = OrderedJson::array();
+    for (const ProjectSound& sound : project.sounds) {
+        root["sounds"].push_back({{"kind", toText(kSfxKinds, sound.kind)}, {"file", relativeTo(sound.file, baseDir)}});
     }
     root["cuts"] = OrderedJson::array();
     for (const Cut& cut : project.cuts) {

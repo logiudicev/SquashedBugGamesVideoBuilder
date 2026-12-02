@@ -1,6 +1,13 @@
 #include "core/OutputPreset.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include <array>
+#include <cmath>
+#include <deque>
+#include <fstream>
+#include <set>
+#include <vector>
 
 namespace tbr {
 namespace {
@@ -18,12 +25,78 @@ constexpr std::array<OutputPreset, 8> kPresets{{
     {"4x5-1080p", "4:5 Portrait 1080p", Portrait4x5, 1080, 1350, "Instagram and Facebook mobile feeds"},
 }};
 
+// Formats loaded from a file. The strings live in `loadedText`, which never
+// moves its elements, so the views in `loaded` stay valid.
+std::vector<OutputPreset> loaded;
+std::deque<std::string> loadedText;
+
 }  // namespace
 
-std::span<const OutputPreset> outputPresets() { return kPresets; }
+std::span<const OutputPreset> outputPresets() {
+    if (!loaded.empty()) return loaded;
+    return kPresets;
+}
+
+AspectClass nearestAspect(int width, int height) {
+    const double ratio = static_cast<double>(width) / static_cast<double>(std::max(height, 1));
+    AspectClass best = Landscape16x9;
+    double bestDistance = 1e9;
+    for (const auto& [aspect, value] : {std::pair{Landscape16x9, 16.0 / 9.0}, std::pair{Vertical9x16, 9.0 / 16.0},
+                                        std::pair{Square1x1, 1.0}, std::pair{Portrait4x5, 4.0 / 5.0}}) {
+        // Compared as ratios of ratios, so that 21:9 is "near 16:9", not "far from everything".
+        const double distance = std::fabs(std::log(ratio / value));
+        if (distance < bestDistance) best = aspect, bestDistance = distance;
+    }
+    return best;
+}
+
+void resetOutputFormats() {
+    loaded.clear();
+    loadedText.clear();
+}
+
+std::optional<std::string> loadOutputFormats(const std::filesystem::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    if (!in) return std::nullopt;
+    const nlohmann::json root = nlohmann::json::parse(in, nullptr, false, true);
+    if (!root.is_object() || !root.contains("formats") || !root["formats"].is_array()) {
+        return "the formats file must be a JSON object with a \"formats\" list";
+    }
+    std::vector<OutputPreset> formats;
+    std::deque<std::string> text;
+    std::set<std::string> ids;
+    for (const nlohmann::json& item : root["formats"]) {
+        const std::string where = "format " + std::to_string(formats.size() + 1);
+        if (!item.is_object()) return where + " must be an object";
+        const auto textOf = [&](const char* key) { return item.contains(key) && item[key].is_string() ? item[key].get<std::string>() : std::string(); };
+        const auto sizeOf = [&](const char* key) { return item.contains(key) && item[key].is_number_integer() ? item[key].get<int>() : 0; };
+        const std::string id = textOf("id");
+        if (id.empty()) return where + " needs an \"id\"";
+        for (const char ch : id) {
+            if (!((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_')) {
+                return where + ": the id \"" + id + "\" may only use lower-case letters, digits, '-' and '_'";
+            }
+        }
+        if (!ids.insert(id).second) return "two formats share the id \"" + id + "\"";
+        const int width = sizeOf("width"), height = sizeOf("height");
+        for (const int size : {width, height}) {
+            if (size < 16 || size > 8192 || size % 2 != 0) return where + " (\"" + id + "\"): width and height must be even numbers from 16 to 8192";
+        }
+        std::string label = textOf("label");
+        if (label.empty()) label = id;
+        const std::string_view idView = text.emplace_back(id);
+        const std::string_view labelView = text.emplace_back(std::move(label));
+        const std::string_view platformsView = text.emplace_back(textOf("platforms"));
+        formats.push_back({idView, labelView, nearestAspect(width, height), width, height, platformsView});
+    }
+    if (formats.empty()) return "the formats file lists no formats";
+    loaded = std::move(formats);
+    loadedText = std::move(text);
+    return std::nullopt;
+}
 
 std::optional<OutputPreset> findOutputPreset(std::string_view id) {
-    for (const OutputPreset& preset : kPresets) {
+    for (const OutputPreset& preset : outputPresets()) {
         if (preset.id == id) return preset;
     }
     return std::nullopt;

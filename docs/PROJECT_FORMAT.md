@@ -73,6 +73,7 @@ tbr_studio render trailer.tbrproj frame.png --preset 16x9-2160p --still 45
 | `seed` | Seed for the automatic editor | `1` |
 | `mix` | `game_sound_gain_db` and `effects_gain_db` (-96 to 24): overall levels for the captures' own sound and for the trailer effects, on top of each clip's and each effect's own level | `0` each |
 | `music` | `file`, `gain_db`, `in_ticks` (where in the track the edit starts), and `credit`: `{"show", "title", "artist", "album"}`, shown in the bottom-left corner for five seconds near the start | none |
+| `sounds` | Your own effect sounds: a list of `{"kind": "whoosh" / "impact" / "riser", "file"}`. Several of a kind are rotated through; a kind with none uses the shared folder or the built-in sound | none |
 | `sources` | The capture files | |
 | `cuts` | The edits. A project can hold several, for example a trailer and a short loop | |
 

@@ -187,6 +187,7 @@ BrandConfig fromJson(const Json& root, const fs::path& baseDir, std::vector<std:
         }
         readString(endCard, "end_card", "legal_line", config.legalLine);
     }
+    if (const Json* exported = section(root, "export")) readString(exported, "export", "file_prefix", config.filePrefix);
 
     warnIfMissing(config.studioLogo, "Studio logo", warnings);
     warnIfMissing(config.gameLogo, "Game logo", warnings);
@@ -202,6 +203,25 @@ BrandConfig fromJson(const Json& root, const fs::path& baseDir, std::vector<std:
 }
 
 }  // namespace
+
+std::string exportPrefix(const BrandConfig& config) {
+    const auto letter = [](char ch) { return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9'); };
+    std::string out;
+    for (const char ch : config.filePrefix) {
+        if (letter(ch) || ch == '-' || ch == '_') out += ch;
+    }
+    if (!out.empty()) return out;
+    bool atStart = true;
+    for (const char ch : config.gameTitle) {
+        if (!letter(ch)) {
+            atStart = true;
+        } else if (atStart) {
+            out += ch >= 'a' && ch <= 'z' ? static_cast<char>(ch - 'a' + 'A') : ch;
+            atStart = false;
+        }
+    }
+    return out.empty() ? "video" : out;
+}
 
 std::optional<Color> parseHexColor(std::string_view text) {
     if ((text.size() != 7 && text.size() != 9) || text.front() != '#') return std::nullopt;
@@ -283,6 +303,7 @@ std::optional<std::string> saveBrandConfig(const BrandConfig& config, const fs::
                      {"body", relativeTo(config.bodyFont, baseDir)}};
     root["default_lut"] = relativeTo(config.defaultLut, baseDir);
     root["end_card"] = {{"hold_seconds", config.endCardHoldSeconds}, {"legal_line", config.legalLine}};
+    root["export"] = {{"file_prefix", config.filePrefix}};
 
     // Write beside the target and rename, so a crash never leaves half a file.
     fs::path temp = file;

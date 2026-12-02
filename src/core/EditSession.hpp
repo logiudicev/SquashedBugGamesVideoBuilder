@@ -104,6 +104,10 @@ public:
     bool setEndCard(const EndCard& endCard, bool coalesce = false);
     bool setMusic(const std::filesystem::path& file, double gainDb, Time musicIn, bool coalesce = false);
     /// Overall levels for the game's sound and the trailer effects, in dB (-96 to 24).
+    /// Adds one of the user's own recordings as an effect sound of that kind.
+    /// False if it is already there or the list is full.
+    bool addSound(SfxKind kind, const std::filesystem::path& file);
+    bool removeSound(std::size_t index);
     bool setMix(double gameSoundGainDb, double effectsGainDb, bool coalesce = false);
     bool setMusicCredit(const MusicCredit& credit, bool coalesce = false);
     bool setName(const std::string& name);

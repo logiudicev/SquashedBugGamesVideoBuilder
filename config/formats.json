@@ -1,0 +1,60 @@
+{
+  "formats": [
+    {
+      "id": "16x9-2160p",
+      "label": "16:9 Landscape 4K",
+      "width": 3840,
+      "height": 2160,
+      "platforms": "Steam store, YouTube, X"
+    },
+    {
+      "id": "9x16-2160p",
+      "label": "9:16 Vertical 4K",
+      "width": 2160,
+      "height": 3840,
+      "platforms": "TikTok, YouTube Shorts, Instagram Reels"
+    },
+    {
+      "id": "1x1-2160p",
+      "label": "1:1 Square 4K",
+      "width": 2160,
+      "height": 2160,
+      "platforms": "Instagram feed, Facebook, X"
+    },
+    {
+      "id": "4x5-2160p",
+      "label": "4:5 Portrait 4K",
+      "width": 2160,
+      "height": 2700,
+      "platforms": "Instagram and Facebook mobile feeds"
+    },
+    {
+      "id": "16x9-1080p",
+      "label": "16:9 Landscape 1080p",
+      "width": 1920,
+      "height": 1080,
+      "platforms": "Steam store, YouTube, X"
+    },
+    {
+      "id": "9x16-1080p",
+      "label": "9:16 Vertical 1080p",
+      "width": 1080,
+      "height": 1920,
+      "platforms": "TikTok, YouTube Shorts, Instagram Reels"
+    },
+    {
+      "id": "1x1-1080p",
+      "label": "1:1 Square 1080p",
+      "width": 1080,
+      "height": 1080,
+      "platforms": "Instagram feed, Facebook, X"
+    },
+    {
+      "id": "4x5-1080p",
+      "label": "4:5 Portrait 1080p",
+      "width": 1080,
+      "height": 1350,
+      "platforms": "Instagram and Facebook mobile feeds"
+    }
+  ]
+}

@@ -393,6 +393,23 @@ bool EditSession::setEndCard(const EndCard& endCard, bool coalesce) {
     return commit();
 }
 
+bool EditSession::addSound(SfxKind kind, const fs::path& file) {
+    if (file.empty() || project_.sounds.size() >= kMaxProjectSounds) return false;
+    for (const ProjectSound& sound : project_.sounds) {
+        if (sound.kind == kind && sound.file == file) return false;
+    }
+    begin("Add a sound", false);
+    project_.sounds.push_back({kind, file});
+    return commit();
+}
+
+bool EditSession::removeSound(std::size_t index) {
+    if (index >= project_.sounds.size()) return false;
+    begin("Remove a sound", false);
+    project_.sounds.erase(project_.sounds.begin() + static_cast<std::ptrdiff_t>(index));
+    return commit();
+}
+
 bool EditSession::setMix(double gameSoundGainDb, double effectsGainDb, bool coalesce) {
     begin("Change levels", coalesce);
     project_.gameSoundGainDb = gameSoundGainDb;

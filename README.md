@@ -298,7 +298,7 @@ The short way:
    and changes the shots; **Ctrl+Z** brings the previous one back. Tick **Lock** on
    the shots you like and they stay through every further version.
 4. In **Export**, tick the formats and press **Export**. Files are written in the
-   background as `TBR_<project>_<cut>_<format>_<fps>fps_v01.mp4` and never overwrite
+   background as `<prefix>_<project>_<cut>_<format>_<fps>fps_v01.mp4` and never overwrite
    each other.
 
 Seeing better:
@@ -422,7 +422,7 @@ fails the others are still rendered, and the command exits with an error code.
 
 ### The box-art thumbnail
 
-Every export from the editor also writes `TBR_<project>_thumbnail_v01.png` next to the movies
+Every export from the editor also writes `<prefix>_<project>_thumbnail_v01.png` next to the movies
 (uncheck **Box-art thumbnail** in the Export panel to skip it). **Save this frame** next to the
 Export button writes the frame under the playhead as a full-size PNG, for posters and store pages. It shows the game as a classic
 big-box PC release, built from the brand profile: the game's key art on the cover, the title on
@@ -482,27 +482,44 @@ platform badges, colors, fonts and end-card settings. Paths in it are relative t
 the file. The program validates it on load and names the exact key when something
 is wrong.
 
-To finish setting it up:
+Everything in it can be changed in the editor's **Brand** tab, with no file
+editing: names, tagline, logo and key-art pictures, the four colors, the two
+fonts, a color grade (`.cube`), calls to action, feature callouts, platform
+badges and their pictures, the legal line, and what exported file names start
+with. Press **Choose...** to import any file from anywhere on the computer.
+Changes show in the preview at once and are saved as you go.
 
-1. Put `studio_logo.png` and `game_logo.png` in `assets/brand/`
-   (requirements are in [`assets/brand/README.md`](assets/brand/README.md)).
-2. Replace the placeholder colors under `"colors"` with the real brand colors.
-3. Edit `"calls_to_action"` and `"feature_callouts"` to taste.
-4. Run `tbr_studio --doctor` to confirm, or press **Reload from disk** in the
-   Brand Profile panel.
+Nothing about one particular game is built into the program. To use it for
+another game, change the names and pictures in the Brand tab (or pass
+`--brand another_profile.json`). Exported files start with the game's initials
+("Titans: Blood Rage" gives `TBR_...`) unless you set your own prefix.
+
+Run `tbr_studio --doctor` to check a profile from a terminal.
+
+### Your own output formats
+
+The list of formats is [`config/formats.json`](config/formats.json). Add an entry
+and it appears in the editor, in `--list-presets` and in `make`:
+
+```json
+{ "id": "21x9-banner", "label": "21:9 Banner", "width": 2560, "height": 1080, "platforms": "Steam library" }
+```
+
+Widths and heights must be even numbers from 16 to 8192. Text margins and
+framing follow the nearest standard shape (16:9, 9:16, 1:1 or 4:5).
 
 ### Your own sound effects
 
 The whooshes, impacts and risers are made by the program, so nothing has to be
-supplied. To use your own instead, drop sound files (WAV, MP3, OGG, FLAC, M4A)
-into `assets/sfx/` with names that start with the kind of effect:
+supplied. To use your own recordings (WAV, MP3, OGG, FLAC, M4A, any file names):
 
-```
-assets/sfx/whoosh_fast.wav
-assets/sfx/impact_metal.wav
-assets/sfx/impact_deep.wav
-assets/sfx/riser_long.wav
-```
+- **In the editor:** with nothing selected, the Inspector has a **Sound effects**
+  section. Press **Add a whoosh...**, **Add an impact...** or **Add a riser...**
+  and choose one file or several. They are kept with the project.
+- **From a terminal:** `--sound riser=my_build_up.wav` on `new` or `make`, as often
+  as needed.
+- **For every project:** put files in `assets/sfx/` with names starting with
+  `whoosh`, `impact` or `riser`. A project's own sounds win over these.
 
 Nothing else is needed. Silence at the ends is cut off, the level is matched to
 the rest of the mix, and each sound is lined up for its job: a whoosh's loudest

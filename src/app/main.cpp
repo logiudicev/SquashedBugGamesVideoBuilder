@@ -33,7 +33,7 @@
 #include <string>
 
 int main(int argc, char** argv) {
-    CLI::App cli{"TBR Trailer Studio: automated promo and trailer builder for Titans: Blood Rage."};
+    CLI::App cli{"TBR Trailer Studio: turns gameplay captures, music and a brand profile into beat-synced trailers."};
     // Options such as --backend and --brand may follow a subcommand too.
     cli.fallthrough();
     cli.set_version_flag("--version", std::string("tbr_studio ") + tbr::kVersionString);
@@ -118,6 +118,8 @@ int main(int argc, char** argv) {
     newCommand->add_option("--trim-right", newTrim.right, "The same for the right");
     std::vector<std::string> newCovers;
     newCommand->add_option("--cover", newCovers, "Blur out an area of every capture: left,top,width,height as fractions (e.g. 0.9,0.86,0.1,0.12); repeatable");
+    std::vector<std::string> newSounds, makeSounds;
+    newCommand->add_option("--sound", newSounds, "Use your own sound for an effect: whoosh=FILE, impact=FILE or riser=FILE; repeatable");
     bool newDetectHud = false;
     newCommand->add_flag("--detect-hud", newDetectHud, "Find the game's fixed interface and trim or blur it (ignored when --trim-* or --cover is given)");
     newCommand->add_flag("--force", newForce, "Replace the project file if it exists");
@@ -171,6 +173,7 @@ int main(int argc, char** argv) {
     makeCommand->add_option("--trim-left", makeTrim.left, "The same for the left");
     makeCommand->add_option("--trim-right", makeTrim.right, "The same for the right");
     std::vector<std::string> makeCovers;
+    makeCommand->add_option("--sound", makeSounds, "Use your own sound for an effect: whoosh=FILE, impact=FILE or riser=FILE; repeatable");
     makeCommand->add_option("--cover", makeCovers, "Blur out an area of every capture: left,top,width,height as fractions; repeatable");
     bool makeKeepHud = false;
     makeCommand->add_flag("--keep-hud", makeKeepHud, "Leave the game's interface in the picture (by default it is found and trimmed or blurred)");
@@ -214,6 +217,14 @@ int main(int argc, char** argv) {
 
     CLI11_PARSE(cli, argc, argv);
     tbr::media::routeLogging();
+
+    // The list of output formats is data: config/formats.json, if it is there.
+    if (const auto formatsRoot = tbr::findResourceRoot(tbr::pathFromUtf8(rootText))) {
+        const std::filesystem::path formatsFile = *formatsRoot / "config" / "formats.json";
+        if (const auto error = tbr::loadOutputFormats(formatsFile)) {
+            std::fprintf(stderr, "%s: %s\nUsing the built-in formats instead.\n", tbr::pathToUtf8(formatsFile).c_str(), error->c_str());
+        }
+    }
 
     if (*newCommand) {
         const std::filesystem::path file = tbr::pathFromUtf8(newProjectFile);
@@ -272,6 +283,21 @@ int main(int argc, char** argv) {
                 if (detected.suggestion.trim.any()) session.setSourceTrim("", detected.suggestion.trim);
                 if (!detected.suggestion.covers.empty()) session.setSourceCovers("", detected.suggestion.covers);
             }
+        }
+        for (const std::string& text : newSounds) {
+            const std::size_t equals = text.find('=');
+            const auto kind = tbr::sfxKindFromName(text.substr(0, equals));
+            if (equals == std::string::npos || !kind || equals + 1 >= text.size()) {
+                std::fprintf(stderr, "--sound must look like riser=my_riser.wav (whoosh, impact or riser)\n");
+                return 2;
+            }
+            std::error_code soundError;
+            const std::filesystem::path soundFile = std::filesystem::absolute(tbr::pathFromUtf8(text.substr(equals + 1)), soundError);
+            if (soundError || !std::filesystem::is_regular_file(soundFile, soundError)) {
+                std::fprintf(stderr, "--sound: cannot find %s\n", text.substr(equals + 1).c_str());
+                return 2;
+            }
+            session.addSound(*kind, soundFile);
         }
         if (!newCovers.empty()) {
             std::vector<tbr::CoverRect> covers;
@@ -382,6 +408,7 @@ int main(int argc, char** argv) {
         pass(make.newArgs, "--trim-left", number(makeTrim.left));
         pass(make.newArgs, "--trim-right", number(makeTrim.right));
         for (const std::string& cover : makeCovers) pass(make.newArgs, "--cover", cover);
+        for (const std::string& sound : makeSounds) pass(make.newArgs, "--sound", sound);
         if (!makeKeepHud) make.newArgs.emplace_back("--detect-hud");
         make.seed = makeSeed;
         pass(make.autoArgs, "--length", number(makeLength));
@@ -389,6 +416,12 @@ int main(int argc, char** argv) {
         if (makeBarShift > 0) pass(make.autoArgs, "--bar-shift", std::to_string(makeBarShift));
         pass(make.autoArgs, "--hud", makeHud);
         if (makeNoCard) make.autoArgs.emplace_back("--no-studio-card");
+        {
+            const auto makeRoot = tbr::findResourceRoot(tbr::pathFromUtf8(rootText));
+            const std::filesystem::path makeBrand = !brandText.empty() ? tbr::pathFromUtf8(brandText)
+                                                                       : makeRoot.value_or(std::filesystem::path{}) / "config" / "brand_config.json";
+            if (const tbr::BrandLoadResult brand = tbr::loadBrandConfig(makeBrand); brand.ok()) make.filePrefix = tbr::exportPrefix(*brand.config);
+        }
         pass(make.commonArgs, "--root", rootText);
         pass(make.commonArgs, "--brand", brandText);
         if (backend != "auto") pass(make.commonArgs, "--backend", backend);

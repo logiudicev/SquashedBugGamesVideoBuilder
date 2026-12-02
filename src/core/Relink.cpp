@@ -35,6 +35,9 @@ std::vector<std::string> missingFiles(const Project& project) {
         if (!isFile(source.file)) names.push_back(pathToUtf8(source.file.filename()));
     }
     if (!project.music.empty() && !isFile(project.music)) names.push_back(pathToUtf8(project.music.filename()));
+    for (const ProjectSound& sound : project.sounds) {
+        if (!isFile(sound.file)) names.push_back(pathToUtf8(sound.file.filename()));
+    }
     return names;
 }
 
@@ -47,6 +50,9 @@ RelinkResult relinkMissing(Project& project, const std::vector<fs::path>& folder
     }
     const bool musicMissing = !project.music.empty() && !isFile(project.music);
     if (musicMissing) wanted.emplace(lowerName(project.music), fs::path{});
+    for (const ProjectSound& sound : project.sounds) {
+        if (!isFile(sound.file)) wanted.emplace(lowerName(sound.file), fs::path{});
+    }
     if (wanted.empty()) return result;
 
     int entries = 0;
@@ -79,6 +85,9 @@ RelinkResult relinkMissing(Project& project, const std::vector<fs::path>& folder
         if (!isFile(source.file)) apply(source.file);
     }
     if (musicMissing) apply(project.music);
+    for (ProjectSound& sound : project.sounds) {
+        if (!isFile(sound.file)) apply(sound.file);
+    }
     return result;
 }
 

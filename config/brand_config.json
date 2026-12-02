@@ -56,5 +56,8 @@
   "end_card": {
     "hold_seconds": 3.5,
     "legal_line": ""
+  },
+  "export": {
+    "file_prefix": ""
   }
 }

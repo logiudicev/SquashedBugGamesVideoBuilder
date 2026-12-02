@@ -34,6 +34,7 @@ TEST_CASE("make turns captures into rendered movies, a thumbnail and a project",
     options.draft = true;
     options.variations = 2;
     options.autoArgs = {"--length", "2", "--no-studio-card"};
+    options.filePrefix = "TBR";  // as the command line takes it from the brand profile
     options.commonArgs = {"--root", TBR_SOURCE_DIR};
     if (const char* backend = std::getenv("TBR_TEST_BACKEND"); backend && *backend) {
         options.commonArgs.insert(options.commonArgs.end(), {"--backend", backend});
