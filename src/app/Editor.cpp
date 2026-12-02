@@ -662,6 +662,11 @@ void Editor::timelinePanel() {
         draw->AddText(ImVec2(labelX, a.y + 3 + em * 1.2f), IM_COL32(255, 255, 255, 130), detail.c_str());
         draw->PopClipRect();
         if (clicked && mouse.x >= a.x && mouse.x < b.x && mouse.y >= a.y && mouse.y < b.y) clickedClip = clip.id;
+        // A shot too narrow to read tells what it is when pointed at.
+        if (hovered && !active && b.x - a.x < em * 9.0f && mouse.x >= a.x && mouse.x < b.x && mouse.y >= a.y && mouse.y < b.y) {
+            ImGui::SetTooltip("Shot %d: %s\n%s, from %.1f s in the footage%s", static_cast<int>(i + 1), name.c_str(), detail.c_str(),
+                              clip.sourceIn.seconds(), clip.transition.type != TransitionType::Cut ? std::format("\nArrives with: {}", transitionLabel(clip.transition.type)).c_str() : "");
+        }
         if (clip.transition.type != TransitionType::Cut) {
             // A small diamond on the cut marks a transition.
             const float x = xOf(clip.timelineFrame), y = clipTop + clipHeight - 6.0f;
@@ -1281,6 +1286,42 @@ void Editor::autoEditPanel() {
 
 // --- chrome ----------------------------------------------------------------------
 
+void Editor::shortcutsWindow() {
+    if (!showShortcuts_) return;
+    ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 36, ImGui::GetFontSize() * 30), ImGuiCond_FirstUseEver);
+    if (ImGui::Begin("Shortcuts", &showShortcuts_)) {
+        static const char* const rows[][2] = {
+            {"Space", "Play or pause"},
+            {"Left / Right", "One frame back or forward (with Shift: ten)"},
+            {"Up / Down", "Jump to the previous or next cut"},
+            {"Home / End", "Go to the start or the end"},
+            {"Delete", "Remove the selected shot or text"},
+            {"Ctrl Z / Ctrl Shift Z", "Undo / redo"},
+            {"Ctrl S / Ctrl O", "Save / open a project"},
+            {"+ / -", "Zoom the timeline in or out at the playhead"},
+            {"\\", "Show the whole timeline"},
+            {"Alt or Ctrl + mouse wheel", "Zoom the timeline at the pointer"},
+            {"Mouse wheel on the timeline", "Scroll along it when zoomed in"},
+            {"Middle or right drag on the timeline", "Slide it sideways"},
+            {"Mouse wheel on the picture", "Zoom in on the picture; drag to move, double-click to see it all"},
+            {"Ctrl + / Ctrl - / Ctrl 0", "Larger, smaller or normal text everywhere"},
+            {"Ctrl click on a slider", "Type an exact value"},
+            {"F1", "Show or hide this list"},
+        };
+        if (ImGui::BeginTable("shortcuts", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
+            for (const auto& row : rows) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(row[0]);
+                ImGui::TableNextColumn();
+                ImGui::TextDisabled("%s", row[1]);
+            }
+            ImGui::EndTable();
+        }
+    }
+    ImGui::End();
+}
+
 void Editor::checksWindow() {
     if (!showChecks_) return;
     ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 55, ImGui::GetFontSize() * 30), ImGuiCond_FirstUseEver);
@@ -1362,6 +1403,7 @@ void Editor::menuBar(const char* rendererName, bool& quit) {
         }
         if (ImGui::MenuItem("Reset layout")) layoutBuilt_ = false;
         ImGui::MenuItem("System check", nullptr, &showChecks_);
+        ImGui::MenuItem("Keyboard and mouse shortcuts", "F1", &showShortcuts_);
         ImGui::EndMenu();
     }
     // Right side: the latest message for a few seconds, then version and GPU.
@@ -1383,6 +1425,7 @@ void Editor::shortcuts() {
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Q)) wantQuit_ = true;
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S)) saveOrAsk();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_O)) showDialog(DialogKind::OpenProject);
+    if (ImGui::IsKeyPressed(ImGuiKey_F1, false)) showShortcuts_ = !showShortcuts_;
     if (io.WantTextInput) return;  // typing in a text box: leave the rest alone
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z) || ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Y)) {
         session_.redo();
@@ -1416,6 +1459,23 @@ void Editor::shortcuts() {
     }
     if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) seek(frame_ - (io.KeyShift ? 10 : 1));
     if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) seek(frame_ + (io.KeyShift ? 10 : 1));
+    if (ImGui::IsKeyPressed(ImGuiKey_UpArrow) || ImGui::IsKeyPressed(ImGuiKey_DownArrow)) {
+        // Up and Down step from cut to cut, selecting the shot arrived at.
+        const bool forward = ImGui::IsKeyPressed(ImGuiKey_DownArrow);
+        const Clip* target = nullptr;
+        for (const Clip& clip : session_.cut().clips) {
+            if (forward ? clip.timelineFrame > frame_ : clip.timelineFrame < frame_) {
+                target = &clip;
+                if (forward) break;
+            }
+        }
+        if (target) {
+            seek(target->timelineFrame);
+            selectedClip_ = target->id;
+            selectedOverlay_.clear();
+            selectedEndCard_ = false;
+        }
+    }
     if (ImGui::IsKeyPressed(ImGuiKey_Home)) seek(0);
     if (ImGui::IsKeyPressed(ImGuiKey_End)) seek(totalFrames_ - 1);
     if (ImGui::IsKeyPressed(ImGuiKey_Delete) && !selectedClip_.empty()) {
@@ -1530,6 +1590,7 @@ void Editor::frame(const char* rendererName, bool& quit) {
     autoEditPanel();
     exportPanel();
     checksWindow();
+    shortcutsWindow();
     popups(quit);
 }
 

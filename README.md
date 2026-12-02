@@ -311,8 +311,11 @@ Seeing better:
 | Zoom in on the picture | Turn the wheel over the preview; drag to move around; double-click to see it all |
 | Make all text and buttons larger or smaller | **Ctrl +** / **Ctrl -** (**Ctrl 0** for normal), or the **View** menu |
 | Step one frame / ten frames | **Left** / **Right**, with **Shift** for ten |
+| Jump to the previous / next cut | **Up** / **Down** |
 | Play or pause | **Space** |
+| See every shortcut | **F1** |
 
+Point at a shot that is too narrow to read and a note says what it is.
 The timeline follows the playhead while it plays, and a title can arrive with a
 **Glitch** or **Wipe** as well as a slam, rise or fade (**Arrives** in the Inspector).
 

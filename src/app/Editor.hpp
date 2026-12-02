@@ -75,6 +75,7 @@ private:
     void startAutoEdit(bool newSeed);
     void finishAutoEdit();
     void checksWindow();
+    void shortcutsWindow();
     void popups(bool& quit);
     void shortcuts();
 
@@ -104,6 +105,7 @@ private:
     BrandLoadResult brand_;
     std::vector<Check> checks_;
     bool showChecks_ = false;
+    bool showShortcuts_ = false;
 
     // Preview
     std::unique_ptr<CutRenderer> renderer_;
