@@ -41,6 +41,12 @@ AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
         }
         analysis::AnalyzeOptions analyze;
         analyze.masks = options.masks;
+        // Whatever is trimmed away will never be seen, so it must not count as action either.
+        const EdgeTrim& trim = source.trim;
+        if (trim.top > 0) analyze.masks.push_back({0.0, 0.0, 1.0, trim.top});
+        if (trim.bottom > 0) analyze.masks.push_back({0.0, 1.0 - trim.bottom, 1.0, trim.bottom});
+        if (trim.left > 0) analyze.masks.push_back({0.0, 0.0, trim.left, 1.0});
+        if (trim.right > 0) analyze.masks.push_back({1.0 - trim.right, 0.0, trim.right, 1.0});
         analyze.progress = [&](double p) { return report(0.85 * (static_cast<double>(i) + p) / count, stage); };
         analysis::AnalyzeResult analyzed = analysis::analyzeFootageCached(source.file, options.cacheDir, analyze);
         if (!analyzed.ok()) {

@@ -97,3 +97,32 @@ TEST_CASE("fit with zoom enlarges the picture and crops what leaves the frame", 
     CHECK(r.target.width / r.source.width == Approx(r.target.height / r.source.height));
     CHECK(r.background);
 }
+
+TEST_CASE("trimming an edge hides a HUD by enlarging what is left", "[framing]") {
+    EdgeTrim trim;
+    trim.top = 0.15;
+    // 16:9 into 16:9: the top 15 % goes, and so does 7.5 % from each side to keep the shape.
+    FramingResult r = computeFraming(1920, 1080, 1.0, Framing{}, 1920, 1080, trim);
+    CHECK(r.source.y == Approx(162));
+    CHECK(r.source.height == Approx(918));
+    CHECK(r.source.width == Approx(1632));
+    CHECK(r.source.x == Approx(144));
+    CHECK(r.target.width == 1920);
+    // Vertical: the full remaining height is used and nothing above it is shown.
+    r = computeFraming(1920, 1080, 1.0, Framing{}, 1080, 1920, trim);
+    CHECK(r.source.y == Approx(162));
+    CHECK(r.source.height == Approx(918));
+    // Fit modes show only the trimmed picture too.
+    Framing fit;
+    fit.mode = FramingMode::BlurFit;
+    r = computeFraming(1920, 1080, 1.0, fit, 1080, 1920, trim);
+    CHECK(r.source.y == Approx(162));
+    CHECK(r.backgroundSource.y >= 162 - 1e-9);
+    // All four edges, with out-of-range values limited.
+    trim = {0.1, 0.1, 0.2, 0.9};
+    const Box box = usableSource(1000, 1000, 1.0, trim);
+    CHECK(box.x == Approx(200));
+    CHECK(box.y == Approx(100));
+    CHECK(box.width == Approx(450));
+    CHECK(box.height == Approx(800));
+}

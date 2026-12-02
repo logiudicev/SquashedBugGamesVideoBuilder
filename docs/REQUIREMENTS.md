@@ -396,7 +396,7 @@ None of these block milestone 1. Each has a default that will be used until you 
    as gore? *Default:* tagging is supported; variants are built when asked.
 10. **Any required cards?** Age rating, "gameplay captured on PC", "work in progress",
     wishlist date, legal line.
-11. **Localisation.** Will on-screen text be translated? The bundled display fonts are
+11. **Localization.** Will on-screen text be translated? The bundled display fonts are
     Latin only; other scripts need extra fonts. *Default:* English only, but text is
     shaped by HarfBuzz so other languages are a font away.
 

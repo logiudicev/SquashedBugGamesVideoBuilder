@@ -37,6 +37,15 @@ struct Framing {
 enum class ColorOverride { Auto, BT709, BT601 };
 enum class RangeOverride { Auto, Limited, Full };
 
+/// Strips to cut from the edges of a capture, as fractions of its width or
+/// height. This is how a HUD that the game cannot hide is kept out of the
+/// video: the remaining picture is enlarged to fill the frame.
+struct EdgeTrim {
+    double top = 0, bottom = 0, left = 0, right = 0;  ///< Each 0 to 0.35.
+    [[nodiscard]] bool any() const { return top > 0 || bottom > 0 || left > 0 || right > 0; }
+    bool operator==(const EdgeTrim&) const = default;
+};
+
 struct ProjectSource {
     std::string id;
     std::filesystem::path file;  ///< Absolute after loading.
@@ -44,6 +53,7 @@ struct ProjectSource {
     double hudCrop = 1.0;        ///< 1.0 to 1.15: enlarge to push edge-of-screen interface out of frame.
     ColorOverride colorMatrix = ColorOverride::Auto;
     RangeOverride colorRange = RangeOverride::Auto;
+    EdgeTrim trim;               ///< Edges to cut away (a HUD, for instance).
     bool operator==(const ProjectSource&) const = default;
 };
 

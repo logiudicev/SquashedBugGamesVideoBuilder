@@ -96,6 +96,11 @@ int main(int argc, char** argv) {
     newCommand->add_option("--song", newSongTitle, "Song title for the on-screen music credit (default: from the music file's name)");
     newCommand->add_option("--artist", newArtist, "Artist for the music credit");
     newCommand->add_option("--album", newAlbum, "Album for the music credit");
+    tbr::EdgeTrim newTrim;
+    newCommand->add_option("--trim-top", newTrim.top, "Cut this fraction (0 to 0.35) off the top of every capture, to hide a HUD");
+    newCommand->add_option("--trim-bottom", newTrim.bottom, "The same for the bottom");
+    newCommand->add_option("--trim-left", newTrim.left, "The same for the left");
+    newCommand->add_option("--trim-right", newTrim.right, "The same for the right");
     newCommand->add_flag("--force", newForce, "Replace the project file if it exists");
 
     // tbr_studio autoedit <project> ...
@@ -178,6 +183,10 @@ int main(int argc, char** argv) {
         if (footage == 0) {
             std::fprintf(stderr, "None of the files is a video.\n");
             return 1;
+        }
+        if (newTrim.any() && !session.setSourceTrim("", newTrim)) {
+            std::fprintf(stderr, "The trim values must be between 0 and 0.35.\n");
+            return 2;
         }
         if (const auto error = session.saveAs(file)) {
             std::fprintf(stderr, "%s\n", error->c_str());

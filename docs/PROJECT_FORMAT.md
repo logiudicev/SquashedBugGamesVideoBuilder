@@ -82,6 +82,7 @@ tbr_studio render trailer.tbrproj frame.png --preset 16x9-2160p --still 45
 | `file` | The capture. Required | |
 | `pixel_art` | Scale with the pixel-sharp filter | `false` |
 | `hud_crop` | 1.0 to 1.15: enlarge to push edge-of-screen interface out of frame | `1.0` |
+| `trim` | `{"top", "bottom", "left", "right"}`, each 0 to 0.35: strips to cut from the capture's edges, to hide a HUD. The rest is enlarged to fill the frame | none |
 | `color_matrix` | `auto`, `bt709`, `bt601`: override what the file says | `auto` |
 | `color_range` | `auto`, `limited`, `full` | `auto` |
 
@@ -119,7 +120,7 @@ played frame for frame, so no frame is repeated.
 | Key | Meaning | Default |
 | --- | --- | --- |
 | `id` | Required, unique within the cut | |
-| `kind` | `text`, `game_logo`, `studio_logo` | `text` |
+| `kind` | `text`, `game_logo`, `studio_logo`, `studio_card` (the studio logo filling the frame) | `text` |
 | `text` | For `text`. `\n` starts a new line | |
 | `style` | `title` (display font, outlined), `callout`, `small` | `callout` |
 | `anchor` | `top_left`, `top`, `top_right`, `left`, `center`, `right`, `bottom_left`, `bottom`, `bottom_right` | `bottom` |

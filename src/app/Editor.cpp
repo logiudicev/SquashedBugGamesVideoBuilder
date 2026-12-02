@@ -657,6 +657,16 @@ void Editor::clipInspector(const Clip& clip) {
         sourceChanged |= ImGui::SliderFloat("Crop edges", &hudCrop, 1.0f, 1.15f, "%.2fx");
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Enlarges the picture slightly to push interface or debug text at the screen edges out of frame.");
         if (sourceChanged) session_.setSourceOptions(source->id, pixelArt, hudCrop, true);
+        ImGui::TextDisabled("Hide a HUD by trimming the edge it sits on:");
+        EdgeTrim trim = source->trim;
+        float top = static_cast<float>(trim.top), bottom = static_cast<float>(trim.bottom), left = static_cast<float>(trim.left),
+              right = static_cast<float>(trim.right);
+        bool trimChanged = ImGui::SliderFloat("Trim top", &top, 0.0f, 0.35f, "%.2f");
+        trimChanged |= ImGui::SliderFloat("Trim bottom", &bottom, 0.0f, 0.35f, "%.2f");
+        trimChanged |= ImGui::SliderFloat("Trim left", &left, 0.0f, 0.35f, "%.2f");
+        trimChanged |= ImGui::SliderFloat("Trim right", &right, 0.0f, 0.35f, "%.2f");
+        if (trimChanged) session_.setSourceTrim(source->id, {top, bottom, left, right}, true);
+        if (ImGui::Button("Use this trim for all footage")) session_.setSourceTrim("", source->trim);
     }
     bool locked = clip.locked;
     if (ImGui::Checkbox("Lock (keep when the edit is regenerated)", &locked)) session_.setClipLocked(clip.id, locked);

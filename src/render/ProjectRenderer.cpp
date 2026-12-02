@@ -133,8 +133,7 @@ public:
             }
         }
         studioLogo_ = loadLogo(brand_.studioLogo, "Studio logo", studioLogoTransparent_);
-        bool gameLogoTransparent = false;
-        gameLogo_ = loadLogo(brand_.gameLogo, "Game logo", gameLogoTransparent);
+        gameLogo_ = loadLogo(brand_.gameLogo, "Game logo", gameLogoTransparent_);
         return {};
     }
 
@@ -346,7 +345,8 @@ private:
         SourcePlayer& player = players_.at(clip.source);
 
         const FramingResult framing = computeFraming(player.gpu.width, player.gpu.height, player.source->hudCrop,
-                                                     clip.framingFor(options_.preset.aspect), width_, height_);
+                                                     clip.framingFor(options_.preset.aspect), width_, height_,
+                                                     player.source->trim);
         const auto rect = [](const Box& b) {
             return RectF{static_cast<float>(b.x), static_cast<float>(b.y), static_cast<float>(b.width),
                          static_cast<float>(b.height)};
@@ -760,8 +760,16 @@ private:
 
         // Backdrop: the last picture of the edit, blurred and darkened, so the
         // card belongs to the footage instead of cutting to a blank slide.
-        if (backdrop_ && backdrop_->uploaded) {
-            const Box usable = usableSource(backdrop_->gpu.width, backdrop_->gpu.height, 1.0);
+        const bool keyArt = gameLogo_.valid() && !gameLogoTransparent_;
+        if (keyArt) {
+            // The game's key art is a full picture: a blurred copy of it fills
+            // the frame, so the card is one piece whatever its shape.
+            const Box whole = usableSource(gameLogo_.width, gameLogo_.height, 1.0);
+            const Box crop = cropToShape(whole, width_, height_, 1.0, 0.5, 0.5);
+            compositor_.drawBlurredBackground(gameLogo_, {static_cast<float>(crop.x), static_cast<float>(crop.y), static_cast<float>(crop.width), static_cast<float>(crop.height)},
+                                              0.55f);
+        } else if (backdrop_ && backdrop_->uploaded) {
+            const Box usable = usableSource(backdrop_->gpu.width, backdrop_->gpu.height, 1.0, backdrop_->source->trim);
             // A slow push-in keeps the still background alive.
             const double zoom = 1.0 + 0.06 * static_cast<double>(cardFrame) / std::max<double>(1.0, static_cast<double>(cut_->endCard.durationFrames));
             const Box crop = cropToShape(usable, width_, height_, zoom, 0.5, 0.5);
@@ -769,7 +777,7 @@ private:
                                               0.20f);
         }
         // Darken further for contrast behind the type.
-        compositor_.drawFill({0, 0, w, h}, {0, 0, 0, 0.45f});
+        compositor_.drawFill({0, 0, w, h}, {0, 0, 0, keyArt ? 0.30f : 0.45f});
         const int glowTop = static_cast<int>(h * 0.50f);
         for (int row = glowTop; row < height_; row += 2) {
             const float t = static_cast<float>(row - glowTop) / static_cast<float>(height_ - glowTop);
@@ -794,9 +802,11 @@ private:
         }
         float titleScale = 1.0f, titleHeight = 0.0f, logoHeight = 0.0f, logoWidth = 0.0f;
         if (gameLogo_.valid()) {
-            logoHeight = 360.0f * unit_;
+            // A transparent logo is a mark of modest size; key art is the
+            // picture itself and takes all the room there is.
+            logoHeight = (keyArt ? 2000.0f : 360.0f) * unit_;
             logoWidth = logoHeight * static_cast<float>(gameLogo_.width) / static_cast<float>(gameLogo_.height);
-            const float fit = std::min({1.0f, safeWidth / logoWidth, (available - belowTitle) / logoHeight});
+            const float fit = std::min({1.0f, (keyArt ? w : safeWidth) / logoWidth, (available - belowTitle + (keyArt ? 60.0f * unit_ : 0.0f)) / logoHeight});
             logoHeight *= std::max(fit, 0.2f);
             logoWidth *= std::max(fit, 0.2f);
             titleHeight = logoHeight;
@@ -820,7 +830,9 @@ private:
         }
         float y = static_cast<float>(safe.y) + std::max(0.0f, (available - titleHeight - belowTitle) * 0.5f);
         float titleWidth = 0;
-        const float slam = 1.0f + 0.5f * (1.0f - easeOut(static_cast<float>(cardFrame + 1) / (fps * 0.22f)));
+        const float slam = keyArt ? 1.0f + 0.04f * (1.0f - easeOut(static_cast<float>(cardFrame + 1) / (fps * 0.6f)))
+                                  : 1.0f + 0.5f * (1.0f - easeOut(static_cast<float>(cardFrame + 1) / (fps * 0.22f)));
+        if (keyArt) y = std::max(0.0f, y - 60.0f * unit_);  // key art may sit above the text-safe line
         if (gameLogo_.valid()) {
             const float sw = logoWidth * slam, sh = logoHeight * slam;
             compositor_.drawImage(gameLogo_, {0, 0, static_cast<float>(gameLogo_.width), static_cast<float>(gameLogo_.height)},
@@ -906,7 +918,7 @@ private:
     std::map<TextKey, TextEntry> texts_;
     std::unique_ptr<media::AudioReader> music_;
     GpuImage studioLogo_, gameLogo_;
-    bool studioLogoTransparent_ = false;
+    bool studioLogoTransparent_ = false, gameLogoTransparent_ = false;
     std::vector<float> scratch_;
     int width_ = 0, height_ = 0;
     float unit_ = 1.0f;

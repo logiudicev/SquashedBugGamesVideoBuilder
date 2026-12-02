@@ -292,13 +292,17 @@ Adjusting by hand:
 - **Add text** puts a callout at the playhead; click it to edit the words, style,
   position and timing. With nothing selected the Inspector shows the project: name,
   music, end card.
+- **A HUD the game cannot hide:** click a shot and use **Trim top / bottom / left /
+  right** to cut the strip it sits on; the picture is enlarged just enough to fill
+  the frame, in every format. **Use this trim for all footage** applies it to every
+  capture. Trimmed strips are also ignored when the editor looks for action.
 - If cuts feel off the beat, set **Tempo** in Auto Edit by hand. If health bars or
   timers are being mistaken for action, set **Ignore HUD**.
 
 The same from a terminal, for scripts:
 
 ```bash
-tbr_studio new trailer.tbrproj captures/*.mp4 music.wav --artist "Artist name" --album "Album name"
+tbr_studio new trailer.tbrproj captures/*.mp4 music.wav --artist "Artist name" --album "Album name" --trim-top 0.18
 ```
 
 ```bash

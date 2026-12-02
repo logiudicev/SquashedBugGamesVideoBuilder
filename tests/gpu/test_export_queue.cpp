@@ -24,7 +24,7 @@ TEST_CASE("exports run in the background, report progress and can be canceled", 
 
     Project project;
     project.name = "Queue test: demo";
-    project.sources.push_back({"bars", dir / "bars.mp4", false, 1.0, ColorOverride::Auto, RangeOverride::Auto});
+    project.sources.push_back({"bars", dir / "bars.mp4", false, 1.0, ColorOverride::Auto, RangeOverride::Auto, {}});
     Cut cut;
     cut.id = "main";
     Clip clip;

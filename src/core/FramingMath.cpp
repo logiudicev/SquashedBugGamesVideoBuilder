@@ -4,10 +4,17 @@
 
 namespace tbr {
 
-Box usableSource(int sourceWidth, int sourceHeight, double hudCrop) {
+Box usableSource(int sourceWidth, int sourceHeight, double hudCrop, const EdgeTrim& trim) {
     hudCrop = std::clamp(hudCrop, 1.0, 1.15);
     const double width = sourceWidth / hudCrop, height = sourceHeight / hudCrop;
-    return {(sourceWidth - width) / 2.0, (sourceHeight - height) / 2.0, width, height};
+    Box box{(sourceWidth - width) / 2.0, (sourceHeight - height) / 2.0, width, height};
+    // Edge strips are measured on the whole picture and can only shrink the box.
+    const auto edge = [](double value) { return std::clamp(value, 0.0, 0.35); };
+    const double left = std::max(box.x, sourceWidth * edge(trim.left));
+    const double top = std::max(box.y, sourceHeight * edge(trim.top));
+    const double right = std::min(box.x + box.width, sourceWidth * (1.0 - edge(trim.right)));
+    const double bottom = std::min(box.y + box.height, sourceHeight * (1.0 - edge(trim.bottom)));
+    return {left, top, right - left, bottom - top};
 }
 
 Box cropToShape(const Box& bounds, double shapeWidth, double shapeHeight, double zoom, double centerX, double centerY) {
@@ -29,9 +36,9 @@ Box cropToShape(const Box& bounds, double shapeWidth, double shapeHeight, double
 }
 
 FramingResult computeFraming(int sourceWidth, int sourceHeight, double hudCrop, const Framing& framing,
-                             int outputWidth, int outputHeight) {
+                             int outputWidth, int outputHeight, const EdgeTrim& trim) {
     FramingResult result;
-    const Box usable = usableSource(sourceWidth, sourceHeight, hudCrop);
+    const Box usable = usableSource(sourceWidth, sourceHeight, hudCrop, trim);
     const Box frame{0, 0, static_cast<double>(outputWidth), static_cast<double>(outputHeight)};
 
     if (framing.mode == FramingMode::Fill) {

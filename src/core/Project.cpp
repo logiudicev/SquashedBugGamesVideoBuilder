@@ -227,6 +227,14 @@ Project readProject(const Node& root, const fs::path& baseDir) {
         source.hudCrop = item.number("hud_crop", 1.0, 1.15, 1.0);
         source.colorMatrix = readEnum(item, "color_matrix", kColorOverrides, ColorOverride::Auto);
         source.colorRange = readEnum(item, "color_range", kRangeOverrides, RangeOverride::Auto);
+        if (item.has("trim")) {
+            const Node trim = item.at("trim");
+            trim.requireObject();
+            source.trim.top = trim.number("top", 0.0, 0.35, 0.0);
+            source.trim.bottom = trim.number("bottom", 0.0, 0.35, 0.0);
+            source.trim.left = trim.number("left", 0.0, 0.35, 0.0);
+            source.trim.right = trim.number("right", 0.0, 0.35, 0.0);
+        }
         project.sources.push_back(std::move(source));
     });
     root.each("cuts", [&](const Node& item) { project.cuts.push_back(readCut(item)); });
@@ -326,6 +334,9 @@ std::string validateProject(const Project& project) {
         if (!sourceIds.insert(source.id).second) return where + ".id \"" + source.id + "\" is used twice";
         if (source.file.empty()) return where + ".file must not be empty";
         if (!(source.hudCrop >= 1.0 && source.hudCrop <= 1.15)) return where + ".hud_crop must be between 1 and 1.15";
+        for (const double edge : {source.trim.top, source.trim.bottom, source.trim.left, source.trim.right}) {
+            if (!(edge >= 0.0 && edge <= 0.35)) return where + ".trim values must be between 0 and 0.35";
+        }
     }
     std::set<std::string> cutIds;
     for (std::size_t c = 0; c < project.cuts.size(); ++c) {
@@ -446,7 +457,12 @@ std::string projectToJson(const Project& project, const fs::path& baseDir) {
                                    {"pixel_art", source.pixelArt},
                                    {"hud_crop", source.hudCrop},
                                    {"color_matrix", toText(kColorOverrides, source.colorMatrix)},
-                                   {"color_range", toText(kRangeOverrides, source.colorRange)}});
+                                   {"color_range", toText(kRangeOverrides, source.colorRange)},
+                                   {"trim",
+                                    {{"top", source.trim.top},
+                                     {"bottom", source.trim.bottom},
+                                     {"left", source.trim.left},
+                                     {"right", source.trim.right}}}});
     }
     root["cuts"] = OrderedJson::array();
     for (const Cut& cut : project.cuts) {

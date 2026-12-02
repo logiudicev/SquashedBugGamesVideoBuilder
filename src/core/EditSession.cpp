@@ -210,6 +210,15 @@ bool EditSession::setSourceOptions(const std::string& sourceId, bool pixelArt, d
     return false;
 }
 
+bool EditSession::setSourceTrim(const std::string& sourceId, const EdgeTrim& trim, bool coalesce) {
+    if (!sourceId.empty() && !project_.findSource(sourceId)) return false;
+    begin("Trim footage edges", coalesce);
+    for (ProjectSource& source : project_.sources) {
+        if (sourceId.empty() || source.id == sourceId) source.trim = trim;
+    }
+    return commit();
+}
+
 std::string EditSession::appendClip(const std::string& sourceId, Time sourceIn, std::int64_t durationFrames) {
     if (!project_.findSource(sourceId)) return {};
     begin("Add clip", false);

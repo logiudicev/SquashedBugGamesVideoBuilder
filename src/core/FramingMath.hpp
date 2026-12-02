@@ -18,7 +18,8 @@ struct FramingResult {
 };
 
 /// The source picture after the HUD crop: a centered rectangle 1/hudCrop the size.
-[[nodiscard]] Box usableSource(int sourceWidth, int sourceHeight, double hudCrop);
+/// `trim` then removes strips from the edges of that.
+[[nodiscard]] Box usableSource(int sourceWidth, int sourceHeight, double hudCrop, const EdgeTrim& trim = {});
 
 /// The largest box of the output's shape inside `bounds`, shrunk by `zoom`
 /// and centered on (centerX, centerY) given as fractions of `bounds`, then
@@ -28,6 +29,6 @@ struct FramingResult {
 
 /// Works out what to draw where for one clip in one output shape.
 [[nodiscard]] FramingResult computeFraming(int sourceWidth, int sourceHeight, double hudCrop, const Framing& framing,
-                                           int outputWidth, int outputHeight);
+                                           int outputWidth, int outputHeight, const EdgeTrim& trim = {});
 
 }  // namespace tbr

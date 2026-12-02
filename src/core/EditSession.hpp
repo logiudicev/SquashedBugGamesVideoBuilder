@@ -67,6 +67,8 @@ public:
     /// in the project returns the existing id without changing anything.
     std::string addSource(const std::filesystem::path& file);
     bool setSourceOptions(const std::string& sourceId, bool pixelArt, double hudCrop, bool coalesce = false);
+    /// Sets the edge trim of one capture, or of every capture when `sourceId` is empty.
+    bool setSourceTrim(const std::string& sourceId, const EdgeTrim& trim, bool coalesce = false);
 
     /// Adds a clip at the end of the cut and returns its id.
     std::string appendClip(const std::string& sourceId, Time sourceIn, std::int64_t durationFrames);

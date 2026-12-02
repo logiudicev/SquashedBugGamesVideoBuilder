@@ -21,16 +21,32 @@
     "ORIGINAL HEAVY METAL SOUNDTRACK"
   ],
   "platform_badges": [
-    { "id": "steam", "label": "Steam", "image": "" },
-    { "id": "windows", "label": "Windows", "image": "" },
-    { "id": "linux", "label": "Linux", "image": "" },
-    { "id": "macos", "label": "macOS", "image": "" }
+    {
+      "id": "steam",
+      "label": "Steam",
+      "image": ""
+    },
+    {
+      "id": "windows",
+      "label": "Windows",
+      "image": ""
+    },
+    {
+      "id": "linux",
+      "label": "Linux",
+      "image": ""
+    },
+    {
+      "id": "macos",
+      "label": "macOS",
+      "image": ""
+    }
   ],
   "colors": {
-    "primary": "#C8102E",
-    "secondary": "#F2A900",
+    "primary": "#C4161C",
+    "secondary": "#7BE329",
     "text": "#FFFFFF",
-    "shadow": "#000000"
+    "shadow": "#0B0B0B"
   },
   "fonts": {
     "display": "../assets/fonts/Anton/Anton-Regular.ttf",

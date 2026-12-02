@@ -34,7 +34,7 @@ TEST_CASE("the shipped brand profile loads and its fonts exist", "[brand]") {
     CHECK(config.gameTitle == "Titans: Blood Rage");
     CHECK(config.callsToAction.size() == 3);
     CHECK(config.platformBadges.size() == 4);
-    CHECK(config.primary == Color{0xC8, 0x10, 0x2E, 0xFF});
+    CHECK(config.primary == Color{0xC4, 0x16, 0x1C, 0xFF});
     CHECK(fs::is_regular_file(config.displayFont));
     CHECK(fs::is_regular_file(config.bodyFont));
     CHECK(config.displayFont.is_absolute());

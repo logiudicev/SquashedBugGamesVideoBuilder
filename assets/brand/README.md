@@ -8,11 +8,17 @@ Put the studio's logo files here. The default brand profile
 | `studio_logo.png` | Squashed Bug Games logo: intro sting and end card |
 | `game_logo.png` | Titans: Blood Rage title logo: end card and logo slams |
 
-Requirements, so the logos stay sharp in 4K masters:
+What is here now:
 
-- PNG with a transparent background (straight, not premultiplied, alpha).
-- At least 2160 px on the longer side; larger is fine.
-- sRGB color.
+- `studio_logo.png`: the Squashed Bug Games logo, a full picture without
+  transparency. It is used as the full-screen studio card that opens a trailer.
+- `game_logo.png`: the Titans: Blood Rage title screen and box art, trimmed of its
+  white side bars. It is the hero picture of the end card.
 
-Until these files exist the studio draws the title in the brand's display
-font instead, and `tbr_studio --doctor` lists each missing logo as a warning.
+A logo **with** a transparent background is treated as a mark: it can sit small in a
+corner or at the foot of the end card. A picture **without** transparency is treated
+as a full card and is never shrunk into a corner.
+
+To replace either, save the new file under the same name. Larger is better: at least
+2160 px on the longer side keeps it sharp in 4K. Use sRGB color and, for marks,
+straight (not premultiplied) alpha.

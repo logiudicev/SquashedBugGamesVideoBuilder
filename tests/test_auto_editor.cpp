@@ -58,7 +58,7 @@ struct Setup {
     }
     Project asProject(const Cut& cut) const {
         Project project;
-        for (const AutoEditSource& s : sources) project.sources.push_back({s.id, "/footage/" + s.id + ".mp4", false, 1.0, ColorOverride::Auto, RangeOverride::Auto});
+        for (const AutoEditSource& s : sources) project.sources.push_back({s.id, "/footage/" + s.id + ".mp4", false, 1.0, ColorOverride::Auto, RangeOverride::Auto, {}});
         project.cuts.push_back(cut);
         return project;
     }
