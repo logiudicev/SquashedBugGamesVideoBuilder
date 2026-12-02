@@ -106,6 +106,8 @@ int main(int argc, char** argv) {
     newCommand->add_option("--trim-bottom", newTrim.bottom, "The same for the bottom");
     newCommand->add_option("--trim-left", newTrim.left, "The same for the left");
     newCommand->add_option("--trim-right", newTrim.right, "The same for the right");
+    std::vector<std::string> newCovers;
+    newCommand->add_option("--cover", newCovers, "Blur out an area of every capture: left,top,width,height as fractions (e.g. 0.9,0.86,0.1,0.12); repeatable");
     newCommand->add_flag("--force", newForce, "Replace the project file if it exists");
 
     // tbr_studio autoedit <project> ...
@@ -153,6 +155,8 @@ int main(int argc, char** argv) {
     makeCommand->add_option("--trim-bottom", makeTrim.bottom, "The same for the bottom");
     makeCommand->add_option("--trim-left", makeTrim.left, "The same for the left");
     makeCommand->add_option("--trim-right", makeTrim.right, "The same for the right");
+    std::vector<std::string> makeCovers;
+    makeCommand->add_option("--cover", makeCovers, "Blur out an area of every capture: left,top,width,height as fractions; repeatable");
     makeCommand->add_option("--seed", makeSeed, "Which version of the edit to make");
     makeCommand->add_option("--length", makeLength, "Length of the clips part in seconds (default: the profile's)");
     makeCommand->add_option("--bpm", makeBpm, "Use this tempo instead of detecting it");
@@ -235,6 +239,23 @@ int main(int argc, char** argv) {
         if (newTrim.any() && !session.setSourceTrim("", newTrim)) {
             std::fprintf(stderr, "The trim values must be between 0 and 0.35.\n");
             return 2;
+        }
+        if (!newCovers.empty()) {
+            std::vector<tbr::CoverRect> covers;
+            for (const std::string& text : newCovers) {
+                tbr::CoverRect cover;
+                char extra = 0;
+                if (std::sscanf(text.c_str(), "%lf,%lf,%lf,%lf%c", &cover.x, &cover.y, &cover.width, &cover.height, &extra) != 4) {
+                    std::fprintf(stderr, "--cover must look like 0.9,0.86,0.1,0.12 (left, top, width, height)\n");
+                    return 2;
+                }
+                covers.push_back(cover);
+            }
+            if (!session.setSourceCovers("", covers)) {
+                std::fprintf(stderr, "--cover values must be between 0 and 1, and there may be at most %d areas.\n",
+                             static_cast<int>(tbr::kMaxCovers));
+                return 2;
+            }
         }
         if (const auto error = session.saveAs(file)) {
             std::fprintf(stderr, "%s\n", error->c_str());
@@ -326,6 +347,7 @@ int main(int argc, char** argv) {
         pass(make.newArgs, "--trim-bottom", number(makeTrim.bottom));
         pass(make.newArgs, "--trim-left", number(makeTrim.left));
         pass(make.newArgs, "--trim-right", number(makeTrim.right));
+        for (const std::string& cover : makeCovers) pass(make.newArgs, "--cover", cover);
         pass(make.autoArgs, "--seed", makeSeed != 0 ? std::to_string(makeSeed) : std::string());
         pass(make.autoArgs, "--length", number(makeLength));
         pass(make.autoArgs, "--bpm", number(makeBpm));

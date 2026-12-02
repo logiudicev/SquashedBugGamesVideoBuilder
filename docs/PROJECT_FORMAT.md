@@ -83,6 +83,7 @@ tbr_studio render trailer.tbrproj frame.png --preset 16x9-2160p --still 45
 | `pixel_art` | Scale with the pixel-sharp filter | `false` |
 | `hud_crop` | 1.0 to 1.15: enlarge to push edge-of-screen interface out of frame | `1.0` |
 | `trim` | `{"top", "bottom", "left", "right"}`, each 0 to 0.35: strips to cut from the capture's edges, to hide a HUD. The rest is enlarged to fill the frame | none |
+| `covers` | Up to 8 areas to blur out, each `{"x", "y", "width", "height"}` as fractions of the capture measured from its top-left corner. For interface elements too far in from the edge to trim | none |
 | `color_matrix` | `auto`, `bt709`, `bt601`: override what the file says | `auto` |
 | `color_range` | `auto`, `limited`, `full` | `auto` |
 

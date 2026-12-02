@@ -301,6 +301,7 @@ Adjusting by hand:
   right** to cut the strip it sits on; the picture is enlarged just enough to fill
   the frame, in every format. **Use this trim for all footage** applies it to every
   capture. Trimmed strips are also ignored when the editor looks for action.
+  For a read-out too far in from the edge to trim, **Add a blur patch** and place it over it.
 - If cuts feel off the beat, set **Tempo** in Auto Edit by hand. If health bars or
   timers are being mistaken for action, set **Ignore HUD**.
 
@@ -309,6 +310,12 @@ The same from a terminal, for scripts:
 ```bash
 tbr_studio new trailer.tbrproj captures/*.mp4 music.wav --artist "Artist name" --album "Album name" --trim-top 0.18
 ```
+
+`--trim-top 0.18` cuts the top 18 % off every capture, which is how a HUD the game cannot hide is
+kept out of the video. What trimming cannot reach without losing too much picture can be blurred
+out instead: `--cover 0.90,0.865,0.10,0.115` (left, top, width, height, as fractions of the frame)
+hides a read-out in the bottom-right corner, and the option can be repeated. In the editor the
+same controls are in the Inspector under **This footage, wherever it is used**.
 
 ```bash
 tbr_studio autoedit trailer.tbrproj --profile trailer
@@ -350,7 +357,7 @@ Command-line options:
 If you just want finished files, skip the editor:
 
 ```bash
-tbr_studio make captures/*.mp4 "We're Comin' For Ya.mp3" -o "out/Launch trailer" --artist "Vincent Renzo LoGiudice" --album "Titans: Blood Rage OST" --trim-top 0.20 --headline "WISHLIST|NOW"
+tbr_studio make captures/*.mp4 "We're Comin' For Ya.mp3" -o "out/Launch trailer" --artist "Vincent Renzo LoGiudice" --album "Titans: Blood Rage OST" --trim-top 0.20 --cover 0.90,0.865,0.10,0.115 --headline "WISHLIST|NOW"
 ```
 
 That writes into `out/Launch trailer/`:

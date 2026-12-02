@@ -150,6 +150,8 @@ add_library(tbr_media STATIC
   src/media/AudioReader.hpp
   src/media/FFmpeg.cpp
   src/media/FFmpeg.hpp
+  src/media/CoverUp.cpp
+  src/media/CoverUp.hpp
   src/media/Image.cpp
   src/media/Image.hpp
   src/media/ImageFile.cpp
@@ -320,6 +322,7 @@ if(TBR_BUILD_TESTS)
     tests/test_beat_tracker.cpp
     tests/test_box_art.cpp
     tests/test_brand_config.cpp
+    tests/test_cover_up.cpp
     tests/test_cube_lut.cpp
     tests/test_edit_session.cpp
     tests/test_footage_analysis.cpp

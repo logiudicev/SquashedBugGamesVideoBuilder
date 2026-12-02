@@ -219,6 +219,15 @@ bool EditSession::setSourceTrim(const std::string& sourceId, const EdgeTrim& tri
     return commit();
 }
 
+bool EditSession::setSourceCovers(const std::string& sourceId, const std::vector<CoverRect>& covers, bool coalesce) {
+    if (!sourceId.empty() && !project_.findSource(sourceId)) return false;
+    begin("Cover part of the footage", coalesce);
+    for (ProjectSource& source : project_.sources) {
+        if (sourceId.empty() || source.id == sourceId) source.covers = covers;
+    }
+    return commit();
+}
+
 std::string EditSession::appendClip(const std::string& sourceId, Time sourceIn, std::int64_t durationFrames) {
     if (!project_.findSource(sourceId)) return {};
     begin("Add clip", false);

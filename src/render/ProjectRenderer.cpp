@@ -1,5 +1,7 @@
 #include "render/ProjectRenderer.hpp"
 
+#include "media/CoverUp.hpp"
+
 #include "audio/Mastering.hpp"
 #include "audio/SfxSynth.hpp"
 #include "core/CubeLut.hpp"
@@ -332,6 +334,9 @@ private:
                                                              0, 0, player.pixels.width, player.pixels.height);
                 !error.empty()) {
                 return error;
+            }
+            for (const CoverRect& cover : player.source->covers) {
+                media::blurPatch(player.pixels, cover.x, cover.y, cover.width, cover.height);
             }
             compositor_.updateImage(player.gpu, player.pixels);
             player.uploadedTime = player.video->sourceTime();

@@ -32,7 +32,7 @@ struct Fixture {
         brand.displayFont = fs::path(TBR_SOURCE_DIR) / "assets" / "fonts" / "Anton" / "Anton-Regular.ttf";
         brand.bodyFont = fs::path(TBR_SOURCE_DIR) / "assets" / "fonts" / "Montserrat" / "Montserrat-Black.ttf";
 
-        project.sources.push_back({"bars", dir / "bars.mp4", false, 1.0, ColorOverride::Auto, RangeOverride::Auto, {}});
+        project.sources.push_back({"bars", dir / "bars.mp4", false, 1.0, ColorOverride::Auto, RangeOverride::Auto, {}, {}});
         Cut cut;
         cut.id = "main";
         Clip clip;

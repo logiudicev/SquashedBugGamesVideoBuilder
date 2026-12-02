@@ -690,6 +690,37 @@ void Editor::clipInspector(const Clip& clip) {
         trimChanged |= ImGui::SliderFloat("Trim right", &right, 0.0f, 0.35f, "%.2f");
         if (trimChanged) session_.setSourceTrim(source->id, {top, bottom, left, right}, true);
         if (ImGui::Button("Use this trim for all footage")) session_.setSourceTrim("", source->trim);
+
+        ImGui::TextDisabled("Blur out what trimming cannot reach:");
+        std::vector<CoverRect> covers = source->covers;
+        bool coversChanged = false, coversStep = false;
+        for (std::size_t i = 0; i < covers.size(); ++i) {
+            ImGui::PushID(static_cast<int>(i));
+            float position[2] = {static_cast<float>(covers[i].x), static_cast<float>(covers[i].y)};
+            float size[2] = {static_cast<float>(covers[i].width), static_cast<float>(covers[i].height)};
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9);
+            if (ImGui::SliderFloat2("Left, top", position, 0.0f, 1.0f, "%.2f")) coversChanged = true;
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9);
+            if (ImGui::SliderFloat2("Width, height", size, 0.0f, 1.0f, "%.2f")) coversChanged = true;
+            covers[i] = {position[0], position[1], size[0], size[1]};
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Remove")) {
+                covers.erase(covers.begin() + static_cast<std::ptrdiff_t>(i));
+                coversStep = true;
+                ImGui::PopID();
+                break;
+            }
+            ImGui::PopID();
+        }
+        if (covers.size() < kMaxCovers && ImGui::Button("Add a blur patch")) {
+            covers.push_back({0.80, 0.80, 0.20, 0.20});  // starts in the bottom-right corner
+            coversStep = true;
+        }
+        if (coversChanged || coversStep) session_.setSourceCovers(source->id, covers, coversChanged && !coversStep);
+        if (!source->covers.empty()) {
+            ImGui::SameLine();
+            if (ImGui::Button("Use these patches for all footage")) session_.setSourceCovers("", source->covers);
+        }
     }
     bool locked = clip.locked;
     if (ImGui::Checkbox("Lock (keep when the edit is regenerated)", &locked)) session_.setClipLocked(clip.id, locked);

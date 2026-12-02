@@ -244,6 +244,11 @@ Project readProject(const Node& root, const fs::path& baseDir) {
             source.trim.left = trim.number("left", 0.0, 0.35, 0.0);
             source.trim.right = trim.number("right", 0.0, 0.35, 0.0);
         }
+        item.each("covers", [&](const Node& cover) {
+            cover.requireObject();
+            source.covers.push_back({cover.number("x", 0.0, 1.0, 0.0), cover.number("y", 0.0, 1.0, 0.0),
+                                     cover.number("width", 0.0, 1.0, 0.0), cover.number("height", 0.0, 1.0, 0.0)});
+        });
         project.sources.push_back(std::move(source));
     });
     root.each("cuts", [&](const Node& item) { project.cuts.push_back(readCut(item)); });
@@ -345,6 +350,12 @@ std::string validateProject(const Project& project) {
         if (!(source.hudCrop >= 1.0 && source.hudCrop <= 1.15)) return where + ".hud_crop must be between 1 and 1.15";
         for (const double edge : {source.trim.top, source.trim.bottom, source.trim.left, source.trim.right}) {
             if (!(edge >= 0.0 && edge <= 0.35)) return where + ".trim values must be between 0 and 0.35";
+        }
+        if (source.covers.size() > kMaxCovers) return where + ".covers may hold at most " + std::to_string(kMaxCovers) + " areas";
+        for (const CoverRect& cover : source.covers) {
+            for (const double value : {cover.x, cover.y, cover.width, cover.height}) {
+                if (!(value >= 0.0 && value <= 1.0)) return where + ".covers values must be between 0 and 1";
+            }
         }
     }
     std::set<std::string> cutIds;
@@ -471,6 +482,10 @@ std::string projectToJson(const Project& project, const fs::path& baseDir) {
                        {"album", project.musicCredit.album}}}};
     root["sources"] = OrderedJson::array();
     for (const ProjectSource& source : project.sources) {
+        OrderedJson covers = OrderedJson::array();
+        for (const CoverRect& cover : source.covers) {
+            covers.push_back({{"x", cover.x}, {"y", cover.y}, {"width", cover.width}, {"height", cover.height}});
+        }
         root["sources"].push_back({{"id", source.id},
                                    {"file", relativeTo(source.file, baseDir)},
                                    {"pixel_art", source.pixelArt},
@@ -481,7 +496,8 @@ std::string projectToJson(const Project& project, const fs::path& baseDir) {
                                     {{"top", source.trim.top},
                                      {"bottom", source.trim.bottom},
                                      {"left", source.trim.left},
-                                     {"right", source.trim.right}}}});
+                                     {"right", source.trim.right}}},
+                                   {"covers", std::move(covers)}});
     }
     root["cuts"] = OrderedJson::array();
     for (const Cut& cut : project.cuts) {

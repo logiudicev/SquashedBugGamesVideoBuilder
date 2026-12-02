@@ -46,6 +46,15 @@ struct EdgeTrim {
     bool operator==(const EdgeTrim&) const = default;
 };
 
+/// A rectangle of a capture to hide under a blur, as fractions of the frame
+/// measured from its top-left corner. For interface elements that sit too far
+/// in from the edge to trim away.
+struct CoverRect {
+    double x = 0, y = 0, width = 0, height = 0;
+    bool operator==(const CoverRect&) const = default;
+};
+inline constexpr std::size_t kMaxCovers = 8;
+
 struct ProjectSource {
     std::string id;
     std::filesystem::path file;  ///< Absolute after loading.
@@ -54,6 +63,7 @@ struct ProjectSource {
     ColorOverride colorMatrix = ColorOverride::Auto;
     RangeOverride colorRange = RangeOverride::Auto;
     EdgeTrim trim;               ///< Edges to cut away (a HUD, for instance).
+    std::vector<CoverRect> covers;  ///< Areas to blur out; at most kMaxCovers.
     bool operator==(const ProjectSource&) const = default;
 };
 
