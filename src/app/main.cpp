@@ -13,6 +13,7 @@
 #include "platform/Resources.hpp"
 #include "core/BrandConfig.hpp"
 #include "core/Project.hpp"
+#include "analysis/HudDetect.hpp"
 #include "app/MakeAll.hpp"
 #include "core/ExportReport.hpp"
 #include "core/SafeZones.hpp"
@@ -110,6 +111,8 @@ int main(int argc, char** argv) {
     newCommand->add_option("--trim-right", newTrim.right, "The same for the right");
     std::vector<std::string> newCovers;
     newCommand->add_option("--cover", newCovers, "Blur out an area of every capture: left,top,width,height as fractions (e.g. 0.9,0.86,0.1,0.12); repeatable");
+    bool newDetectHud = false;
+    newCommand->add_flag("--detect-hud", newDetectHud, "Find the game's fixed interface and trim or blur it (ignored when --trim-* or --cover is given)");
     newCommand->add_flag("--force", newForce, "Replace the project file if it exists");
 
     // tbr_studio autoedit <project> ...
@@ -159,6 +162,8 @@ int main(int argc, char** argv) {
     makeCommand->add_option("--trim-right", makeTrim.right, "The same for the right");
     std::vector<std::string> makeCovers;
     makeCommand->add_option("--cover", makeCovers, "Blur out an area of every capture: left,top,width,height as fractions; repeatable");
+    bool makeKeepHud = false;
+    makeCommand->add_flag("--keep-hud", makeKeepHud, "Leave the game's interface in the picture (by default it is found and trimmed or blurred)");
     makeCommand->add_option("--seed", makeSeed, "Which version of the edit to make");
     makeCommand->add_option("--length", makeLength, "Length of the clips part in seconds (default: the profile's)");
     makeCommand->add_option("--bpm", makeBpm, "Use this tempo instead of detecting it");
@@ -241,6 +246,19 @@ int main(int argc, char** argv) {
         if (newTrim.any() && !session.setSourceTrim("", newTrim)) {
             std::fprintf(stderr, "The trim values must be between 0 and 0.35.\n");
             return 2;
+        }
+        if (newDetectHud && !newTrim.any() && newCovers.empty()) {
+            std::vector<std::filesystem::path> captures;
+            for (const tbr::ProjectSource& source : session.project().sources) captures.push_back(source.file);
+            std::fprintf(stderr, "Looking for the game's interface\n");
+            const tbr::analysis::HudDetectResult detected = tbr::analysis::detectHud(captures);
+            if (!detected.error.empty()) {
+                std::fprintf(stderr, "warning: could not look for a HUD: %s\n", detected.error.c_str());
+            } else {
+                std::printf("HUD: %s\n", detected.suggestion.describe().c_str());
+                if (detected.suggestion.trim.any()) session.setSourceTrim("", detected.suggestion.trim);
+                if (!detected.suggestion.covers.empty()) session.setSourceCovers("", detected.suggestion.covers);
+            }
         }
         if (!newCovers.empty()) {
             std::vector<tbr::CoverRect> covers;
@@ -350,6 +368,7 @@ int main(int argc, char** argv) {
         pass(make.newArgs, "--trim-left", number(makeTrim.left));
         pass(make.newArgs, "--trim-right", number(makeTrim.right));
         for (const std::string& cover : makeCovers) pass(make.newArgs, "--cover", cover);
+        if (!makeKeepHud) make.newArgs.emplace_back("--detect-hud");
         pass(make.autoArgs, "--seed", makeSeed != 0 ? std::to_string(makeSeed) : std::string());
         pass(make.autoArgs, "--length", number(makeLength));
         pass(make.autoArgs, "--bpm", number(makeBpm));

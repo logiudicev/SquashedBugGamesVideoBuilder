@@ -297,7 +297,8 @@ Adjusting by hand:
 - **Add text** puts a callout at the playhead; click it to edit the words, style,
   position and timing. With nothing selected the Inspector shows the project: name,
   music, end card.
-- **A HUD the game cannot hide:** click a shot and use **Trim top / bottom / left /
+- **A HUD the game cannot hide:** click a shot and press **Find the HUD automatically**; it
+  trims or blurs the interface on all footage. To adjust by hand, use **Trim top / bottom / left /
   right** to cut the strip it sits on; the picture is enlarged just enough to fill
   the frame, in every format. **Use this trim for all footage** applies it to every
   capture. Trimmed strips are also ignored when the editor looks for action.
@@ -311,6 +312,7 @@ The same from a terminal, for scripts:
 tbr_studio new trailer.tbrproj captures/*.mp4 music.wav --artist "Artist name" --album "Album name" --trim-top 0.18
 ```
 
+`--detect-hud` finds the HUD and hides it by itself. To set it by hand instead:
 `--trim-top 0.18` cuts the top 18 % off every capture, which is how a HUD the game cannot hide is
 kept out of the video. What trimming cannot reach without losing too much picture can be blurred
 out instead: `--cover 0.90,0.865,0.10,0.115` (left, top, width, height, as fractions of the frame)
@@ -357,7 +359,7 @@ Command-line options:
 If you just want finished files, skip the editor:
 
 ```bash
-tbr_studio make captures/*.mp4 "We're Comin' For Ya.mp3" -o "out/Launch trailer" --artist "Vincent Renzo LoGiudice" --album "Titans: Blood Rage OST" --trim-top 0.20 --cover 0.90,0.865,0.10,0.115 --headline "WISHLIST|NOW"
+tbr_studio make captures/*.mp4 "We're Comin' For Ya.mp3" -o "out/Launch trailer" --artist "Vincent Renzo LoGiudice" --album "Titans: Blood Rage OST" --headline "WISHLIST|NOW"
 ```
 
 That writes into `out/Launch trailer/`:
@@ -366,6 +368,11 @@ That writes into `out/Launch trailer/`:
 - the box-art thumbnail
 - a small `.json` report beside each movie: settings, length, and the measured loudness and peak
 - the project file, which you can open in the editor to adjust anything and export again
+
+The game's HUD is found automatically (interface that stays put while the game moves) and kept
+out of the videos: strips along the top or bottom are trimmed away, and small read-outs elsewhere
+are blurred. The command prints what it did, for example `HUD: trim the top 16 %, blur 2 areas`.
+Use `--keep-hud` to leave the HUD in, or `--trim-top` / `--cover` to set it by hand.
 
 `--profile teaser` makes a 20-second cut and `--profile loop` a 12-second one; `--seed 2` gives a
 different edit of the same material; `--draft` encodes quickly for a first look. If one format

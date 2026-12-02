@@ -1,5 +1,7 @@
 #include "app/Editor.hpp"
 
+#include "analysis/HudDetect.hpp"
+
 #include "core/Log.hpp"
 #include "core/PathText.hpp"
 #include "core/SpeedRamp.hpp"
@@ -680,7 +682,22 @@ void Editor::clipInspector(const Clip& clip) {
         sourceChanged |= ImGui::SliderFloat("Crop edges", &hudCrop, 1.0f, 1.15f, "%.2fx");
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Enlarges the picture slightly to push interface or debug text at the screen edges out of frame.");
         if (sourceChanged) session_.setSourceOptions(source->id, pixelArt, hudCrop, true);
-        ImGui::TextDisabled("Hide a HUD by trimming the edge it sits on:");
+        if (ImGui::Button("Find the HUD automatically")) {
+            std::vector<fs::path> captures;
+            for (const ProjectSource& each : session_.project().sources) captures.push_back(each.file);
+            const analysis::HudDetectResult detected = analysis::detectHud(captures);
+            if (!detected.error.empty()) {
+                status(detected.error, true);
+            } else {
+                if (detected.suggestion.any()) {
+                    session_.setSourceTrim("", detected.suggestion.trim);
+                    session_.setSourceCovers("", detected.suggestion.covers);
+                }
+                status("HUD: " + detected.suggestion.describe(), false);
+            }
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Looks through all the footage for interface that stays put while the game moves,\nthen trims or blurs it. Applies to every capture; undo brings the old settings back.");
+        ImGui::TextDisabled("Or hide a HUD by trimming the edge it sits on:");
         EdgeTrim trim = source->trim;
         float top = static_cast<float>(trim.top), bottom = static_cast<float>(trim.bottom), left = static_cast<float>(trim.left),
               right = static_cast<float>(trim.right);

@@ -251,7 +251,9 @@ add_library(tbr_analysis STATIC
   src/analysis/BeatTracker.cpp
   src/analysis/BeatTracker.hpp
   src/analysis/FootageAnalysis.cpp
-  src/analysis/FootageAnalysis.hpp)
+  src/analysis/FootageAnalysis.hpp
+  src/analysis/HudDetect.cpp
+  src/analysis/HudDetect.hpp)
 target_link_libraries(tbr_analysis PUBLIC tbr_core tbr_media PRIVATE tbr_warnings kissfft::kissfft)
 
 # ---------------------------------------------------------------------------
@@ -331,6 +333,7 @@ if(TBR_BUILD_TESTS)
     tests/test_footage_analysis.cpp
     tests/test_frame_conform.cpp
     tests/test_framing.cpp
+    tests/test_hud_detect.cpp
     tests/test_media.cpp
     tests/test_output_preset.cpp
     tests/test_project.cpp
