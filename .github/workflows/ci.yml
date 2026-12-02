@@ -1,8 +1,10 @@
 name: CI
 
+# Linux runs on every push. Windows and macOS runners are billed at a
+# multiple of Linux minutes on private repositories, so they run for pull
+# requests, for main, and on demand.
 on:
   push:
-    branches: [main, "claude/**"]
   pull_request:
   workflow_dispatch:
 
@@ -25,10 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: Linux x64, os: ubuntu-24.04 }
-          - { name: Windows x64, os: windows-2022 }
-          - { name: macOS arm64, os: macos-14 }
+        include: ${{ fromJSON((github.event_name != 'push' || github.ref == 'refs/heads/main') && '[{"name":"Linux x64","os":"ubuntu-24.04"},{"name":"Windows x64","os":"windows-2022"},{"name":"macOS arm64","os":"macos-14"}]' || '[{"name":"Linux x64","os":"ubuntu-24.04"}]') }}
     defaults:
       run:
         shell: bash
@@ -83,7 +82,8 @@ jobs:
           fi
 
       - name: Check that the workflow and the manifest pin the same vcpkg commit
-        run: grep -q "\"builtin-baseline\": \"$VCPKG_COMMIT\"" vcpkg.json
+        run: |
+          grep -q "\"builtin-baseline\": \"$VCPKG_COMMIT\"" vcpkg.json
 
       - name: Configure
         run: cmake --preset release -DTBR_WARNINGS_AS_ERRORS=ON
