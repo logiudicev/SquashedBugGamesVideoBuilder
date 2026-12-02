@@ -311,6 +311,8 @@ Seeing better:
 | Zoom in on the picture | Turn the wheel over the preview; drag to move around; double-click to see it all |
 | Make all text and buttons larger or smaller | **Ctrl +** / **Ctrl -** (**Ctrl 0** for normal), or the **View** menu |
 | Step one frame / ten frames | **Left** / **Right**, with **Shift** for ten |
+| Move a text, or change when it starts and ends | Drag it along the timeline, or drag either end. It sticks to nearby cuts and the playhead; hold **Shift** to place it freely |
+| Make a shot longer or shorter | Drag its right-hand end on the timeline |
 | Jump to the previous / next cut | **Up** / **Down** |
 | Play or pause | **Space** |
 | See every shortcut | **F1** |

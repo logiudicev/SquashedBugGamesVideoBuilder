@@ -117,6 +117,13 @@ private:
     TimelineView timelineView_;                // zoom and scroll of the timeline strip
     std::int64_t timelineFollowedFrame_ = 0;   // where the playhead was when last drawn
     bool timelineDragging_ = false;
+    /// What a press on the timeline strip is dragging.
+    enum class TimelineDrag { Seek, OverlayMove, OverlayStart, OverlayEnd, ClipEnd };
+    TimelineDrag timelineDrag_ = TimelineDrag::Seek;
+    std::string timelineDragId_;
+    std::int64_t timelineDragStart_ = 0, timelineDragLength_ = 0;  // as they were when the drag began
+    float timelineDragMouseX_ = 0.0f;
+    double timelineDragFramesPerPixel_ = 1.0;
     float previewZoom_ = 1.0f;                 // 1 = the whole picture
     ImVec2 previewCenter_{0.5f, 0.5f};         // the part of the picture in the middle of the view
     float interfaceZoom_ = 1.0f;

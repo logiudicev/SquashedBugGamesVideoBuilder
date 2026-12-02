@@ -629,6 +629,8 @@ void Editor::timelinePanel() {
     const float overlayTop = origin.y + rulerHeight + gap, clipTop = overlayTop + overlayHeight + gap;
     std::string clickedClip, clickedOverlay;
     bool clickedEndCard = false;
+    TimelineDrag pressedMode = TimelineDrag::Seek;
+    std::int64_t pressedStart = 0, pressedLength = 0;
     const ImVec2 mouse = ImGui::GetIO().MousePos;
     ImGui::InvisibleButton("timeline", ImVec2(width, height));
     const bool hovered = ImGui::IsItemHovered(), active = ImGui::IsItemActive();
@@ -644,7 +646,22 @@ void Editor::timelinePanel() {
         const std::string label = overlay.kind == OverlayKind::Text ? overlay.text : overlay.kind == OverlayKind::GameLogo ? "Game logo" : overlay.kind == OverlayKind::StudioCard ? "Studio card" : "Studio logo";
         draw->AddText(ImVec2(a.x + 4, a.y + (laneHeight - 2.0f - em) * 0.5f), IM_COL32(255, 255, 255, 230), label.c_str(), label.c_str() + std::min(label.find('\n'), label.size()));
         draw->PopClipRect();
-        if (clicked && mouse.x >= a.x && mouse.x < b.x && mouse.y >= a.y && mouse.y < b.y) clickedOverlay = overlay.id;
+        if (mouse.x >= a.x && mouse.x < b.x && mouse.y >= a.y && mouse.y < b.y) {
+            // The ends of a text change its length; the middle moves it.
+            const float grip = std::min(em * 0.45f, (b.x - a.x) / 3.0f);
+            const TimelineDrag mode = overlay.kind == OverlayKind::StudioCard ? TimelineDrag::Seek
+                                      : mouse.x >= b.x - grip ? TimelineDrag::OverlayEnd
+                                      : mouse.x < a.x + grip ? TimelineDrag::OverlayStart : TimelineDrag::OverlayMove;
+            if (hovered && !active && mode != TimelineDrag::Seek) {
+                ImGui::SetMouseCursor(mode == TimelineDrag::OverlayMove ? ImGuiMouseCursor_Hand : ImGuiMouseCursor_ResizeEW);
+            }
+            if (clicked) {
+                clickedOverlay = overlay.id;
+                pressedMode = mode;
+                pressedStart = overlay.timelineFrame;
+                pressedLength = overlay.durationFrames;
+            }
+        }
     }
     for (std::size_t i = 0; i < cut.clips.size(); ++i) {
         const Clip& clip = cut.clips[i];
@@ -662,6 +679,16 @@ void Editor::timelinePanel() {
         draw->AddText(ImVec2(labelX, a.y + 3 + em * 1.2f), IM_COL32(255, 255, 255, 130), detail.c_str());
         draw->PopClipRect();
         if (clicked && mouse.x >= a.x && mouse.x < b.x && mouse.y >= a.y && mouse.y < b.y) clickedClip = clip.id;
+        // The end of a shot can be dragged to make it longer or shorter.
+        if (mouse.y >= a.y && mouse.y < b.y && std::fabs(mouse.x - b.x) <= std::min(em * 0.35f, (b.x - a.x) / 3.0f)) {
+            if (hovered && !active) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+            if (clicked) {
+                clickedClip = clip.id;
+                pressedMode = TimelineDrag::ClipEnd;
+                pressedStart = clip.timelineFrame;
+                pressedLength = clip.durationFrames;
+            }
+        }
         // A shot too narrow to read tells what it is when pointed at.
         if (hovered && !active && b.x - a.x < em * 9.0f && mouse.x >= a.x && mouse.x < b.x && mouse.y >= a.y && mouse.y < b.y) {
             ImGui::SetTooltip("Shot %d: %s\n%s, from %.1f s in the footage%s", static_cast<int>(i + 1), name.c_str(), detail.c_str(),
@@ -694,9 +721,68 @@ void Editor::timelinePanel() {
         selectedOverlay_ = clickedOverlay;
         selectedEndCard_ = clickedEndCard && clickedClip.empty() && clickedOverlay.empty();
     }
-    // Clicking or dragging anywhere on the strip moves the playhead.
+    if (clicked) {
+        timelineDrag_ = pressedMode;
+        timelineDragId_ = pressedMode == TimelineDrag::ClipEnd ? clickedClip : clickedOverlay;
+        timelineDragStart_ = pressedStart;
+        timelineDragLength_ = pressedLength;
+        timelineDragMouseX_ = mouse.x;
+        timelineDragFramesPerPixel_ = timelineView_.visibleFrames(total) / static_cast<double>(width);
+    }
+    if (!active) timelineDrag_ = TimelineDrag::Seek;
+    if (active && timelineDrag_ != TimelineDrag::Seek && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 3.0f)) {
+        // Dragging a text or the end of a shot. The distance is measured in
+        // the scale the strip had when the drag began, so that a shot growing
+        // (and the strip rescaling under the pointer) cannot feed on itself.
+        ImGui::SetMouseCursor(timelineDrag_ == TimelineDrag::OverlayMove ? ImGuiMouseCursor_Hand : ImGuiMouseCursor_ResizeEW);
+        auto delta = static_cast<std::int64_t>(std::llround(static_cast<double>(mouse.x - timelineDragMouseX_) * timelineDragFramesPerPixel_));
+        const std::int64_t minimum = 2;
+        if (timelineDrag_ == TimelineDrag::ClipEnd) {
+            for (const Clip& clip : cut.clips) {
+                if (clip.id != timelineDragId_) continue;
+                const std::int64_t length = std::max(minimum, timelineDragLength_ + delta);
+                if (length != clip.durationFrames) session_.trimClip(clip.id, clip.sourceIn, length, true);
+                break;
+            }
+        } else {
+            for (const Overlay& overlay : cut.overlays) {
+                if (overlay.id != timelineDragId_) continue;
+                // Unless Shift is held, the moving edge sticks to a nearby cut or to the playhead.
+                const auto snapped = [&](std::int64_t frame) {
+                    if (ImGui::GetIO().KeyShift) return frame;
+                    const auto reach = static_cast<std::int64_t>(std::llround(em * 0.5 * timelineDragFramesPerPixel_));
+                    std::int64_t best = frame, bestDistance = reach + 1;
+                    const auto consider = [&](std::int64_t candidate) {
+                        const std::int64_t distance = candidate > frame ? candidate - frame : frame - candidate;
+                        if (distance < bestDistance) best = candidate, bestDistance = distance;
+                    };
+                    for (const Clip& clip : cut.clips) consider(clip.timelineFrame);
+                    consider(cut.bodyFrames());
+                    consider(frame_);
+                    return best;
+                };
+                Overlay changed = overlay;
+                const std::int64_t last = std::max<std::int64_t>(total - 1, 0);
+                if (timelineDrag_ == TimelineDrag::OverlayMove) {
+                    changed.timelineFrame = std::clamp(snapped(timelineDragStart_ + delta), std::int64_t{0}, last);
+                } else if (timelineDrag_ == TimelineDrag::OverlayEnd) {
+                    const std::int64_t end = snapped(timelineDragStart_ + timelineDragLength_ + delta);
+                    changed.durationFrames = std::max(minimum, std::min(end, total) - timelineDragStart_);
+                } else {
+                    const std::int64_t end = timelineDragStart_ + timelineDragLength_;
+                    changed.timelineFrame = std::clamp(snapped(timelineDragStart_ + delta), std::int64_t{0}, end - minimum);
+                    changed.durationFrames = end - changed.timelineFrame;
+                }
+                if (changed.timelineFrame != overlay.timelineFrame || changed.durationFrames != overlay.durationFrames) {
+                    session_.updateOverlay(changed, true);
+                }
+                break;
+            }
+        }
+    }
+    // Clicking or dragging anywhere else on the strip moves the playhead.
     timelineDragging_ = active;
-    if (active || (hovered && clicked)) {
+    if ((active && timelineDrag_ == TimelineDrag::Seek) || (hovered && clicked && pressedMode == TimelineDrag::Seek)) {
         const float t = std::clamp((mouse.x - origin.x) / width, 0.0f, 1.0f);
         seek(static_cast<std::int64_t>(timelineView_.frameAt(static_cast<double>(t), total)));
         // Dragging against an edge of a zoomed-in strip scrolls it along.
@@ -1303,6 +1389,8 @@ void Editor::shortcutsWindow() {
             {"Alt or Ctrl + mouse wheel", "Zoom the timeline at the pointer"},
             {"Mouse wheel on the timeline", "Scroll along it when zoomed in"},
             {"Middle or right drag on the timeline", "Slide it sideways"},
+            {"Drag a text on the timeline", "Move it; drag an end to change its length (Shift: no sticking to cuts)"},
+            {"Drag the end of a shot", "Make it longer or shorter"},
             {"Mouse wheel on the picture", "Zoom in on the picture; drag to move, double-click to see it all"},
             {"Ctrl + / Ctrl - / Ctrl 0", "Larger, smaller or normal text everywhere"},
             {"Ctrl click on a slider", "Type an exact value"},
