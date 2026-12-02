@@ -364,23 +364,14 @@ void Compositor::drawFill(RectF target, RgbaF colour) {
     bgfx::submit(kViewScene, textProgram_);
 }
 
-std::string Compositor::end(media::Image& out, bool dither, std::uint32_t frameSeed) {
-    const float top = flipTargets_ ? 1.0f : 0.0f, bottom = flipTargets_ ? 0.0f : 1.0f;
-    bgfx::setViewName(kViewOutput, "output");
-    bgfx::setViewFrameBuffer(kViewOutput, output_);
-    bgfx::setViewClear(kViewOutput, BGFX_CLEAR_NONE);
-    setOrtho(kViewOutput, width_, height_);
-    quad({0, 0, static_cast<float>(width_), static_cast<float>(height_)}, 0.0f, top, 1.0f, bottom);
-    const float params[4] = {dither ? 1.0f : 0.0f, static_cast<float>(frameSeed % 1024u), 0.0f, 0.0f};
-    bgfx::setUniform(outputParams_, params);
-    const float lutParams[4] = {static_cast<float>(lutSize_), lutStrength_, 0.0f, 0.0f};
-    bgfx::setUniform(lutParams_, lutParams);
-    // The sampler must always have a texture, graded or not.
-    bgfx::setTexture(1, lutSampler_, lutSize_ > 0 ? lut_ : white_, kClamp);
-    bgfx::setTexture(0, sampler_, sceneTexture_, kClamp | BGFX_SAMPLER_POINT);
-    bgfx::setState(kBlendReplace);
-    bgfx::submit(kViewOutput, outputProgram_);
+bgfx::TextureHandle Compositor::endLive(bool& flipped, std::uint32_t frameSeed) {
+    submitOutput(true, frameSeed);
+    flipped = flipTargets_;
+    return outputTexture_;
+}
 
+std::string Compositor::end(media::Image& out, bool dither, std::uint32_t frameSeed) {
+    submitOutput(dither, frameSeed);
     bgfx::setViewFrameBuffer(kViewReadback, BGFX_INVALID_HANDLE);
     bgfx::blit(kViewReadback, readbackTexture_, 0, 0, outputTexture_);
     const std::uint32_t readyFrame = bgfx::readTexture(readbackTexture_, readback_.data());
@@ -397,6 +388,24 @@ std::string Compositor::end(media::Image& out, bool dither, std::uint32_t frameS
         std::memcpy(out.row(y), readback_.data() + static_cast<std::size_t>(sourceRow) * rowBytes, rowBytes);
     }
     return {};
+}
+
+void Compositor::submitOutput(bool dither, std::uint32_t frameSeed) {
+    const float top = flipTargets_ ? 1.0f : 0.0f, bottom = flipTargets_ ? 0.0f : 1.0f;
+    bgfx::setViewName(kViewOutput, "output");
+    bgfx::setViewFrameBuffer(kViewOutput, output_);
+    bgfx::setViewClear(kViewOutput, BGFX_CLEAR_NONE);
+    setOrtho(kViewOutput, width_, height_);
+    quad({0, 0, static_cast<float>(width_), static_cast<float>(height_)}, 0.0f, top, 1.0f, bottom);
+    const float params[4] = {dither ? 1.0f : 0.0f, static_cast<float>(frameSeed % 1024u), 0.0f, 0.0f};
+    bgfx::setUniform(outputParams_, params);
+    const float lutParams[4] = {static_cast<float>(lutSize_), lutStrength_, 0.0f, 0.0f};
+    bgfx::setUniform(lutParams_, lutParams);
+    // The sampler must always have a texture, graded or not.
+    bgfx::setTexture(1, lutSampler_, lutSize_ > 0 ? lut_ : white_, kClamp);
+    bgfx::setTexture(0, sampler_, sceneTexture_, kClamp | BGFX_SAMPLER_POINT);
+    bgfx::setState(kBlendReplace);
+    bgfx::submit(kViewOutput, outputProgram_);
 }
 
 }  // namespace tbr

@@ -88,7 +88,14 @@ public:
     /// dither pattern from frame to frame.
     [[nodiscard]] std::string end(media::Image& out, bool dither = true, std::uint32_t frameSeed = 0);
 
+    /// Finishes the frame without reading it back and returns the texture
+    /// holding the result, for showing in the interface during the same GPU
+    /// frame. `flipped` is true when the texture's first row is the bottom of
+    /// the picture (OpenGL). Never blocks.
+    [[nodiscard]] bgfx::TextureHandle endLive(bool& flipped, std::uint32_t frameSeed = 0);
+
 private:
+    void submitOutput(bool dither, std::uint32_t frameSeed);
     void ensureTargets(int width, int height);
     void destroyTargets();
     void quad(RectF target, float u0, float v0, float u1, float v1);

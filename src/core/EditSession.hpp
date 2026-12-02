@@ -1,0 +1,115 @@
+// The project being edited, with undo, redo, saving and autosave, and the
+// editing operations the interface offers.
+//
+// The timeline is "magnetic": clips sit end to end with no gaps, so removing,
+// trimming or reordering a clip closes or opens the space automatically and
+// the edit can never be left in an invalid state.
+#pragma once
+
+#include "core/Project.hpp"
+
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace tbr {
+
+class EditSession {
+public:
+    EditSession();
+
+    // --- file ---------------------------------------------------------------
+    void newProject();
+    /// Returns an error message, or nothing on success.
+    [[nodiscard]] std::optional<std::string> open(const std::filesystem::path& file);
+    [[nodiscard]] std::optional<std::string> save();
+    [[nodiscard]] std::optional<std::string> saveAs(const std::filesystem::path& file);
+    /// Writes "<file>.autosave" if there are unsaved changes since the last
+    /// autosave. Does nothing for a project that has never been saved.
+    [[nodiscard]] std::optional<std::string> autosave();
+    /// The autosave file beside `file`, if one exists and is newer than it.
+    [[nodiscard]] static std::optional<std::filesystem::path> newerAutosave(const std::filesystem::path& file);
+
+    [[nodiscard]] const std::filesystem::path& file() const { return file_; }
+    [[nodiscard]] bool modified() const { return revision_ != savedRevision_; }
+    /// Changes whenever the project changes; use it to know when to redraw.
+    [[nodiscard]] std::uint64_t revision() const { return revision_; }
+
+    // --- reading ------------------------------------------------------------
+    [[nodiscard]] const Project& project() const { return project_; }
+    /// The cut being edited. A project always has at least one.
+    [[nodiscard]] const Cut& cut() const { return project_.cuts[cutIndex_]; }
+    [[nodiscard]] std::size_t cutIndex() const { return cutIndex_; }
+    void selectCut(std::size_t index);
+
+    // --- undo ---------------------------------------------------------------
+    [[nodiscard]] bool canUndo() const { return !undo_.empty(); }
+    [[nodiscard]] bool canRedo() const { return !redo_.empty(); }
+    /// What the next undo or redo would revert, for the menu ("Undo Trim clip").
+    [[nodiscard]] std::string undoLabel() const { return undo_.empty() ? std::string{} : undo_.back().label; }
+    [[nodiscard]] std::string redoLabel() const { return redo_.empty() ? std::string{} : redo_.back().label; }
+    void undo();
+    void redo();
+
+    // --- editing --------------------------------------------------------------
+    // Every operation is one undo step. Operations given an id that does not
+    // exist, or values that would be invalid, change nothing and return false.
+    //
+    // `coalesce` joins the change with the previous one when both have the
+    // same label, so dragging a slider is one undo step, not hundreds.
+
+    /// Adds a capture file and returns its source id. A file that is already
+    /// in the project returns the existing id without changing anything.
+    std::string addSource(const std::filesystem::path& file);
+    bool setSourceOptions(const std::string& sourceId, bool pixelArt, double hudCrop, bool coalesce = false);
+
+    /// Adds a clip at the end of the cut and returns its id.
+    std::string appendClip(const std::string& sourceId, Time sourceIn, std::int64_t durationFrames);
+    bool removeClip(const std::string& clipId);
+    /// Moves a clip to position `newIndex` in the order (0 is first).
+    bool moveClip(const std::string& clipId, std::size_t newIndex);
+    /// Sets where in the source the clip starts and how long it lasts.
+    bool trimClip(const std::string& clipId, Time sourceIn, std::int64_t durationFrames, bool coalesce = false);
+    bool setClipFraming(const std::string& clipId, AspectClass aspect, const Framing& framing, bool coalesce = false);
+    bool setClipAudio(const std::string& clipId, double gainDb, bool muted, bool coalesce = false);
+    bool setClipSpeed(const std::string& clipId, double speed, bool coalesce = false);
+    bool setClipLocked(const std::string& clipId, bool locked);
+
+    /// Adds a text overlay and returns its id.
+    std::string addTextOverlay(const std::string& text, std::int64_t timelineFrame, std::int64_t durationFrames);
+    bool updateOverlay(const Overlay& overlay, bool coalesce = false);  ///< Matched by id.
+    bool removeOverlay(const std::string& overlayId);
+
+    bool setEndCard(const EndCard& endCard, bool coalesce = false);
+    bool setMusic(const std::filesystem::path& file, double gainDb, Time musicIn, bool coalesce = false);
+    bool setName(const std::string& name);
+
+private:
+    struct Snapshot {
+        std::string label;
+        Project project;
+        std::size_t cutIndex;
+    };
+
+    /// Records the current state for undo, unless coalescing with the last step.
+    void begin(const std::string& label, bool coalesce);
+    /// Re-packs the clips end to end, checks the result and bumps the revision.
+    /// If the project became invalid, restores the previous state and returns false.
+    bool commit();
+    Cut& editCut() { return project_.cuts[cutIndex_]; }
+    Clip* findClip(const std::string& id);
+    std::string freshId(const char* prefix) const;
+    void reset(Project project, std::filesystem::path file);
+
+    Project project_;
+    std::size_t cutIndex_ = 0;
+    std::filesystem::path file_;
+    std::vector<Snapshot> undo_, redo_;
+    Project beforeJoined_;   ///< State before a coalesced change, to restore if it is refused.
+    bool joined_ = false;
+    bool lastCoalescable_ = false;
+    std::uint64_t revision_ = 1, savedRevision_ = 1, autosavedRevision_ = 1;
+};
+
+}  // namespace tbr

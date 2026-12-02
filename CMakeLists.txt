@@ -120,6 +120,8 @@ add_library(tbr_core STATIC
   src/core/BrandConfig.hpp
   src/core/CubeLut.cpp
   src/core/CubeLut.hpp
+  src/core/EditSession.cpp
+  src/core/EditSession.hpp
   src/core/FrameConform.hpp
   src/core/FramingMath.cpp
   src/core/FramingMath.hpp
@@ -220,6 +222,14 @@ endif()
 set_target_properties(tbr_miniaudio PROPERTIES FOLDER "third_party")
 
 # ---------------------------------------------------------------------------
+# tbr_audio: sound output for the preview.
+# ---------------------------------------------------------------------------
+add_library(tbr_audio STATIC
+  src/audio/AudioOutput.cpp
+  src/audio/AudioOutput.hpp)
+target_link_libraries(tbr_audio PUBLIC tbr_core PRIVATE tbr_warnings tbr_miniaudio)
+
+# ---------------------------------------------------------------------------
 # tbr_studio: the application (interface and command line in one program)
 # ---------------------------------------------------------------------------
 add_executable(tbr_studio
@@ -237,6 +247,7 @@ target_link_libraries(tbr_studio PRIVATE
   tbr_media
   tbr_graphics
   tbr_render
+  tbr_audio
   tbr_warnings
   tbr_imgui_sdl3
   tbr_miniaudio
@@ -266,8 +277,10 @@ if(TBR_BUILD_TESTS)
   enable_testing()
   find_package(Catch2 3 CONFIG REQUIRED)
   add_executable(tbr_tests
+    tests/test_audio_output.cpp
     tests/test_brand_config.cpp
     tests/test_cube_lut.cpp
+    tests/test_edit_session.cpp
     tests/test_frame_conform.cpp
     tests/test_framing.cpp
     tests/test_media.cpp
@@ -275,7 +288,7 @@ if(TBR_BUILD_TESTS)
     tests/test_project.cpp
     tests/test_text.cpp
     tests/test_time.cpp)
-  target_link_libraries(tbr_tests PRIVATE tbr_core tbr_media tbr_graphics tbr_warnings Catch2::Catch2WithMain)
+  target_link_libraries(tbr_tests PRIVATE tbr_core tbr_media tbr_graphics tbr_audio tbr_warnings Catch2::Catch2WithMain)
   target_compile_definitions(tbr_tests PRIVATE TBR_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   include(Catch)
   catch_discover_tests(tbr_tests)

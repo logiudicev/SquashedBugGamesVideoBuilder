@@ -121,8 +121,6 @@ public:
             std::string error;
             music_ = media::AudioReader::open(*probed.info, error);
             if (!music_) return error;
-            const std::int64_t start = kAudioRate.indexAt(project_.musicIn) + audioIndexOfFrame(options_.firstFrame);
-            if (start > 0 && !music_->seek(start)) return music_->error();
         }
         if (!brand_.defaultLut.empty()) {
             const CubeLutResult lut = loadCubeLut(brand_.defaultLut);
@@ -141,6 +139,17 @@ public:
 
     /// Draws timeline frame `frame` and reads it back.
     std::string drawFrame(std::int64_t frame, media::Image& out) {
+        if (std::string error = compose(frame); !error.empty()) return error;
+        return compositor_.end(out, true, static_cast<std::uint32_t>(frame));
+    }
+
+    std::string drawFrameLive(std::int64_t frame, bgfx::TextureHandle& texture, bool& flipped) {
+        if (std::string error = compose(frame); !error.empty()) return error;
+        texture = compositor_.endLive(flipped, static_cast<std::uint32_t>(frame));
+        return {};
+    }
+
+    std::string compose(std::int64_t frame) {
         compositor_.begin(width_, height_);
         const std::int64_t body = cut_->bodyFrames();
         if (frame < body) {
@@ -153,7 +162,7 @@ public:
         } else if (cut_->endCard.enabled) {
             drawEndCard(frame - body);
         }
-        return compositor_.end(out, true, static_cast<std::uint32_t>(frame));
+        return {};
     }
 
     /// Mixes the sound for timeline frame `frame` into `out` (interleaved stereo).
@@ -162,6 +171,12 @@ public:
         const auto count = static_cast<std::size_t>(end - begin);
         out.assign(count * kAudioChannels, 0.0f);
         scratch_.resize(count * kAudioChannels);
+        if (frame != nextAudioFrame_) {
+            // Not continuing from the previous call: reposition everything.
+            if (music_ && !music_->seek(kAudioRate.indexAt(project_.musicIn) + begin)) return music_->error();
+            for (auto& [id, player] : players_) player.audioClip = nullptr;
+        }
+        nextAudioFrame_ = frame + 1;
 
         if (music_) {
             const std::size_t got = music_->read(scratch_.data(), count);
@@ -493,14 +508,43 @@ private:
     int width_ = 0, height_ = 0;
     float unit_ = 1.0f;
     float lastBlockHeight_ = 0;
+    std::int64_t nextAudioFrame_ = -1;
 };
 
 }  // namespace
 
+struct CutRenderer::Impl {
+    Project project;
+    BrandConfig brand;
+    RenderOptions options;
+    RenderReport report;
+    Renderer renderer;
+    Impl(const Project& p, const BrandConfig& b, const RenderOptions& o)
+        : project(p), brand(b), options(o), renderer(project, brand, options, report) {}
+};
+
+CutRenderer::CutRenderer(const Project& project, const BrandConfig& brand, const RenderOptions& options)
+    : impl_(std::make_unique<Impl>(project, brand, options)) {}
+CutRenderer::~CutRenderer() = default;
+std::string CutRenderer::prepare() { return impl_->renderer.prepare(); }
+std::int64_t CutRenderer::totalFrames() const { return impl_->renderer.totalFrames(); }
+std::string CutRenderer::drawFrame(std::int64_t frame, media::Image& out) { return impl_->renderer.drawFrame(frame, out); }
+std::string CutRenderer::drawFrameLive(std::int64_t frame, bgfx::TextureHandle& texture, bool& flipped) {
+    return impl_->renderer.drawFrameLive(frame, texture, flipped);
+}
+std::string CutRenderer::mixAudio(std::int64_t frame, std::vector<float>& out) { return impl_->renderer.mixAudio(frame, out); }
+const RenderReport& CutRenderer::report() const { return impl_->report; }
+
 std::string renderCut(const Project& project, const BrandConfig& brand, const std::filesystem::path& output,
                       const RenderOptions& options, RenderReport& report) {
     report = {};
-    Renderer renderer(project, brand, options, report);
+    CutRenderer renderer(project, brand, options);
+    // Whatever happens, hand back the warnings gathered so far.
+    struct CopyWarnings {
+        CutRenderer& from;
+        RenderReport& to;
+        ~CopyWarnings() { to.warnings = from.report().warnings; }
+    } copyWarnings{renderer, report};
     if (std::string error = renderer.prepare(); !error.empty()) return error;
 
     const std::int64_t total = renderer.totalFrames();
@@ -541,12 +585,14 @@ std::string renderCut(const Project& project, const BrandConfig& brand, const st
 std::string renderStill(const Project& project, const BrandConfig& brand, const RenderOptions& options,
                         std::int64_t frame, media::Image& out, RenderReport& report) {
     report = {};
-    Renderer renderer(project, brand, options, report);
-    if (std::string error = renderer.prepare(); !error.empty()) return error;
-    if (frame < 0 || frame >= renderer.totalFrames()) {
-        return "frame " + std::to_string(frame) + " is outside the cut (0 to " + std::to_string(renderer.totalFrames() - 1) + ")";
+    CutRenderer renderer(project, brand, options);
+    std::string error = renderer.prepare();
+    if (error.empty() && (frame < 0 || frame >= renderer.totalFrames())) {
+        error = "frame " + std::to_string(frame) + " is outside the cut (0 to " + std::to_string(renderer.totalFrames() - 1) + ")";
     }
-    return renderer.drawFrame(frame, out);
+    if (error.empty()) error = renderer.drawFrame(frame, out);
+    report.warnings = renderer.report().warnings;
+    return error;
 }
 
 }  // namespace tbr

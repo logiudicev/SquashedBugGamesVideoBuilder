@@ -6,8 +6,11 @@
 #include "core/Project.hpp"
 #include "media/MovieWriter.hpp"
 
+#include <bgfx/bgfx.h>
+
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -32,6 +35,34 @@ struct RenderReport {
     std::int64_t audioFramesWritten = 0;
     std::string videoEncoder;
     std::vector<std::string> warnings;  ///< Missing logos, characters a font lacks, and the like.
+};
+
+/// Draws frames and mixes sound of one cut on demand, in any order. This is
+/// what the interface's preview uses; renderCut and renderStill are built on
+/// it. It keeps its own copy of the project, so the caller may go on editing.
+/// Requires an initialised GpuDevice on the calling thread.
+class CutRenderer {
+public:
+    CutRenderer(const Project& project, const BrandConfig& brand, const RenderOptions& options);
+    ~CutRenderer();
+    CutRenderer(const CutRenderer&) = delete;
+    CutRenderer& operator=(const CutRenderer&) = delete;
+
+    /// Opens the sources. Returns an empty string on success.
+    [[nodiscard]] std::string prepare();
+    [[nodiscard]] std::int64_t totalFrames() const;
+    [[nodiscard]] std::string drawFrame(std::int64_t frame, media::Image& out);
+    /// Draws a frame for showing in the interface in the current GPU frame,
+    /// without reading it back. `flipped`: see Compositor::endLive.
+    [[nodiscard]] std::string drawFrameLive(std::int64_t frame, bgfx::TextureHandle& texture, bool& flipped);
+    /// Interleaved 48 kHz stereo for one frame's worth of time. Frames may be
+    /// asked for in any order; consecutive frames continue seamlessly.
+    [[nodiscard]] std::string mixAudio(std::int64_t frame, std::vector<float>& out);
+    [[nodiscard]] const RenderReport& report() const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
 };
 
 /// Requires an initialised GpuDevice on the calling thread. Returns an empty

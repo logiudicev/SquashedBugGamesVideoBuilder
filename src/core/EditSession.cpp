@@ -1,0 +1,328 @@
+#include "core/EditSession.hpp"
+
+#include "core/PathText.hpp"
+
+#include <algorithm>
+#include <fstream>
+#include <system_error>
+
+namespace tbr {
+namespace {
+
+namespace fs = std::filesystem;
+constexpr std::size_t kUndoLimit = 200;
+
+Project emptyProject() {
+    Project project;
+    Cut cut;
+    cut.id = "main";
+    cut.name = "Main cut";
+    project.cuts.push_back(std::move(cut));
+    return project;
+}
+
+fs::path autosavePath(const fs::path& file) {
+    fs::path path = file;
+    path += ".autosave";
+    return path;
+}
+
+}  // namespace
+
+EditSession::EditSession() : project_(emptyProject()) {}
+
+void EditSession::reset(Project project, fs::path file) {
+    project_ = std::move(project);
+    if (project_.cuts.empty()) project_.cuts = emptyProject().cuts;
+    file_ = std::move(file);
+    cutIndex_ = 0;
+    undo_.clear();
+    redo_.clear();
+    lastCoalescable_ = false;
+    ++revision_;
+    savedRevision_ = autosavedRevision_ = revision_;
+}
+
+void EditSession::newProject() { reset(emptyProject(), {}); }
+
+std::optional<std::string> EditSession::open(const fs::path& file) {
+    ProjectLoadResult loaded = loadProject(file);
+    if (!loaded.ok()) return loaded.error;
+    reset(std::move(*loaded.project), file);
+    return std::nullopt;
+}
+
+std::optional<std::string> EditSession::save() {
+    if (file_.empty()) return "the project has no file name yet";
+    if (auto error = saveProject(project_, file_)) return error;
+    savedRevision_ = autosavedRevision_ = revision_;
+    std::error_code ec;
+    fs::remove(autosavePath(file_), ec);  // the real file is now the newest copy
+    return std::nullopt;
+}
+
+std::optional<std::string> EditSession::saveAs(const fs::path& file) {
+    const fs::path previous = file_;
+    file_ = file;
+    if (auto error = save()) {
+        file_ = previous;
+        return error;
+    }
+    return std::nullopt;
+}
+
+std::optional<std::string> EditSession::autosave() {
+    if (file_.empty() || revision_ == autosavedRevision_ || !modified()) return std::nullopt;
+    // Paths in the autosave are relative to the same folder as the project,
+    // so it can simply be renamed over the project to recover.
+    if (auto error = saveProject(project_, autosavePath(file_))) return error;
+    autosavedRevision_ = revision_;
+    return std::nullopt;
+}
+
+std::optional<fs::path> EditSession::newerAutosave(const fs::path& file) {
+    std::error_code ec;
+    const fs::path candidate = autosavePath(file);
+    if (!fs::is_regular_file(candidate, ec)) return std::nullopt;
+    const auto autosaveTime = fs::last_write_time(candidate, ec);
+    if (ec) return std::nullopt;
+    const auto fileTime = fs::last_write_time(file, ec);
+    if (ec || autosaveTime > fileTime) return candidate;
+    return std::nullopt;
+}
+
+void EditSession::selectCut(std::size_t index) {
+    if (index < project_.cuts.size()) cutIndex_ = index;
+}
+
+void EditSession::begin(const std::string& label, bool coalesce) {
+    const bool join = coalesce && lastCoalescable_ && !undo_.empty() && undo_.back().label == label;
+    joined_ = join;
+    if (join) {
+        beforeJoined_ = project_;
+    } else {
+        undo_.push_back({label, project_, cutIndex_});
+        if (undo_.size() > kUndoLimit) undo_.erase(undo_.begin());
+    }
+    redo_.clear();
+    lastCoalescable_ = coalesce;
+}
+
+bool EditSession::commit() {
+    // Magnetic timeline: clips sit end to end from frame 0.
+    std::int64_t frame = 0;
+    for (Clip& clip : editCut().clips) {
+        clip.timelineFrame = frame;
+        frame += clip.durationFrames;
+    }
+    if (!validateProject(project_).empty()) {
+        // Refuse the change: put back what begin() recorded.
+        if (joined_) {
+            project_ = std::move(beforeJoined_);
+        } else {
+            project_ = std::move(undo_.back().project);
+            cutIndex_ = undo_.back().cutIndex;
+            undo_.pop_back();
+            lastCoalescable_ = false;
+        }
+        return false;
+    }
+    ++revision_;
+    return true;
+}
+
+void EditSession::undo() {
+    if (undo_.empty()) return;
+    redo_.push_back({undo_.back().label, std::move(project_), cutIndex_});
+    project_ = std::move(undo_.back().project);
+    cutIndex_ = undo_.back().cutIndex;
+    undo_.pop_back();
+    lastCoalescable_ = false;
+    ++revision_;
+}
+
+void EditSession::redo() {
+    if (redo_.empty()) return;
+    undo_.push_back({redo_.back().label, std::move(project_), cutIndex_});
+    project_ = std::move(redo_.back().project);
+    cutIndex_ = redo_.back().cutIndex;
+    redo_.pop_back();
+    lastCoalescable_ = false;
+    ++revision_;
+}
+
+Clip* EditSession::findClip(const std::string& id) {
+    for (Clip& clip : editCut().clips) {
+        if (clip.id == id) return &clip;
+    }
+    return nullptr;
+}
+
+std::string EditSession::freshId(const char* prefix) const {
+    for (int n = 1;; ++n) {
+        const std::string id = prefix + std::to_string(n);
+        bool used = project_.findSource(id) != nullptr;
+        for (const Cut& cut : project_.cuts) {
+            for (const Clip& clip : cut.clips) used = used || clip.id == id;
+            for (const Overlay& overlay : cut.overlays) used = used || overlay.id == id;
+        }
+        if (!used) return id;
+    }
+}
+
+std::string EditSession::addSource(const fs::path& file) {
+    std::error_code ec;
+    fs::path absolute = fs::absolute(file, ec);
+    if (ec) absolute = file;
+    absolute = absolute.lexically_normal();
+    for (const ProjectSource& source : project_.sources) {
+        if (source.file == absolute) return source.id;
+    }
+    begin("Add footage", false);
+    ProjectSource source;
+    source.id = freshId("source");
+    source.file = absolute;
+    const std::string id = source.id;
+    project_.sources.push_back(std::move(source));
+    return commit() ? id : std::string{};
+}
+
+bool EditSession::setSourceOptions(const std::string& sourceId, bool pixelArt, double hudCrop, bool coalesce) {
+    for (ProjectSource& source : project_.sources) {
+        if (source.id != sourceId) continue;
+        begin("Change footage options", coalesce);
+        source.pixelArt = pixelArt;
+        source.hudCrop = hudCrop;
+        return commit();
+    }
+    return false;
+}
+
+std::string EditSession::appendClip(const std::string& sourceId, Time sourceIn, std::int64_t durationFrames) {
+    if (!project_.findSource(sourceId)) return {};
+    begin("Add clip", false);
+    Clip clip;
+    clip.id = freshId("clip");
+    clip.source = sourceId;
+    clip.sourceIn = sourceIn;
+    clip.durationFrames = durationFrames;
+    const std::string id = clip.id;
+    editCut().clips.push_back(std::move(clip));
+    return commit() ? id : std::string{};
+}
+
+bool EditSession::removeClip(const std::string& clipId) {
+    if (!findClip(clipId)) return false;
+    begin("Remove clip", false);
+    std::erase_if(editCut().clips, [&](const Clip& clip) { return clip.id == clipId; });
+    return commit();
+}
+
+bool EditSession::moveClip(const std::string& clipId, std::size_t newIndex) {
+    std::vector<Clip>& clips = editCut().clips;
+    const auto it = std::find_if(clips.begin(), clips.end(), [&](const Clip& clip) { return clip.id == clipId; });
+    if (it == clips.end() || newIndex >= clips.size()) return false;
+    if (static_cast<std::size_t>(it - clips.begin()) == newIndex) return true;
+    begin("Move clip", false);
+    Clip moved = std::move(*it);
+    clips.erase(it);
+    clips.insert(clips.begin() + static_cast<std::ptrdiff_t>(newIndex), std::move(moved));
+    return commit();
+}
+
+bool EditSession::trimClip(const std::string& clipId, Time sourceIn, std::int64_t durationFrames, bool coalesce) {
+    if (!findClip(clipId)) return false;
+    begin("Trim clip", coalesce);
+    Clip* clip = findClip(clipId);
+    clip->sourceIn = sourceIn;
+    clip->durationFrames = durationFrames;
+    return commit();
+}
+
+bool EditSession::setClipFraming(const std::string& clipId, AspectClass aspect, const Framing& framing, bool coalesce) {
+    if (!findClip(clipId)) return false;
+    begin("Change framing", coalesce);
+    findClip(clipId)->framing[aspectKey(aspect)] = framing;
+    return commit();
+}
+
+bool EditSession::setClipAudio(const std::string& clipId, double gainDb, bool muted, bool coalesce) {
+    if (!findClip(clipId)) return false;
+    begin("Change clip sound", coalesce);
+    Clip* clip = findClip(clipId);
+    clip->gameAudioGainDb = gainDb;
+    clip->gameAudioMuted = muted;
+    return commit();
+}
+
+bool EditSession::setClipSpeed(const std::string& clipId, double speed, bool coalesce) {
+    if (!findClip(clipId)) return false;
+    begin("Change clip speed", coalesce);
+    findClip(clipId)->speed = speed;
+    return commit();
+}
+
+bool EditSession::setClipLocked(const std::string& clipId, bool locked) {
+    if (!findClip(clipId)) return false;
+    begin(locked ? "Lock clip" : "Unlock clip", false);
+    findClip(clipId)->locked = locked;
+    return commit();
+}
+
+std::string EditSession::addTextOverlay(const std::string& text, std::int64_t timelineFrame, std::int64_t durationFrames) {
+    begin("Add text", false);
+    Overlay overlay;
+    overlay.id = freshId("text");
+    overlay.text = text;
+    overlay.timelineFrame = timelineFrame;
+    overlay.durationFrames = durationFrames;
+    const std::string id = overlay.id;
+    editCut().overlays.push_back(std::move(overlay));
+    return commit() ? id : std::string{};
+}
+
+bool EditSession::updateOverlay(const Overlay& overlay, bool coalesce) {
+    for (Overlay& existing : editCut().overlays) {
+        if (existing.id != overlay.id) continue;
+        if (existing == overlay) return true;
+        begin("Change overlay", coalesce);
+        // begin() may have reallocated nothing, but look the overlay up again
+        // rather than rely on that.
+        for (Overlay& target : editCut().overlays) {
+            if (target.id == overlay.id) target = overlay;
+        }
+        return commit();
+    }
+    return false;
+}
+
+bool EditSession::removeOverlay(const std::string& overlayId) {
+    const auto& overlays = editCut().overlays;
+    if (std::none_of(overlays.begin(), overlays.end(), [&](const Overlay& o) { return o.id == overlayId; })) return false;
+    begin("Remove overlay", false);
+    std::erase_if(editCut().overlays, [&](const Overlay& overlay) { return overlay.id == overlayId; });
+    return commit();
+}
+
+bool EditSession::setEndCard(const EndCard& endCard, bool coalesce) {
+    if (editCut().endCard == endCard) return true;
+    begin("Change end card", coalesce);
+    editCut().endCard = endCard;
+    return commit();
+}
+
+bool EditSession::setMusic(const fs::path& file, double gainDb, Time musicIn, bool coalesce) {
+    begin("Change music", coalesce);
+    project_.music = file;
+    project_.musicGainDb = gainDb;
+    project_.musicIn = musicIn;
+    return commit();
+}
+
+bool EditSession::setName(const std::string& name) {
+    begin("Rename project", true);
+    project_.name = name;
+    return commit();
+}
+
+}  // namespace tbr
