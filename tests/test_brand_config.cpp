@@ -82,8 +82,12 @@ TEST_CASE("a saved profile reloads identically, with relative paths", "[brand]")
     const fs::path file = dir / "brand.json";
     REQUIRE_FALSE(saveBrandConfig(config, file));
 
-    std::ifstream stream(file);
-    const std::string text((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+    std::string text;
+    {
+        // Closed before the folder is removed: Windows will not delete an open file.
+        std::ifstream stream(file);
+        text.assign((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+    }
     CHECK_THAT(text, ContainsSubstring("\"logos/game.png\""));
 
     const BrandLoadResult reloaded = loadBrandConfig(file);
