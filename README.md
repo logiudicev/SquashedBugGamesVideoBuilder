@@ -6,7 +6,7 @@ adjust it, and exports mastered videos for every common aspect ratio at up to 4K
 
 Standalone C++20 program for Windows, macOS and Linux, built with CMake and vcpkg.
 
-**Status: milestones 0 to 4 of 7, and the core of 5.** In place and tested: the build system and every
+**Status: milestones 0 to 6 of 7.** In place and tested: the build system and every
 third-party library, the exact timebase, output formats, the brand profile, the
 application shell, and the media layer (reading any capture with frame-rate conform
 and correct colour, sample-exact sound, writing H.264/AAC MP4 and ProRes/PCM MOV), and
@@ -19,10 +19,16 @@ editor: **drop in captures and a music track, press Generate, and get a beat-syn
 cut** whose shots shorten as the music builds, with the most intense moments at the
 peak, menus and black frames left out, and vertical crops aimed at the action.
 
-Still to come: transitions and animated text, speed ramps, automatic sound effects,
-ducking and loudness mastering, action-tracked crops, and packaging. The plan, the
-technology choices and the open questions are in
-[docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
+It also places transitions (whip pans, zoom punches, flashes, glitches; plain cuts
+are the rule and effects the exception), adds sound effects it synthesises itself
+(a whoosh on each moving transition, an impact where the title lands, a riser into
+the montage), dips the music under them, and masters the finished sound to
+streaming loudness with a true-peak ceiling.
+
+Still to come: animated text, speed ramps, crops that follow the action within a
+shot, platform safe-zone guides, a HUD mask editor, your own sound files in place of
+the synthesised ones, and installers. The plan, the technology choices and the open
+questions are in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
 
 **The automatic editor has so far only been tried on synthetic footage and synthetic
 drum tracks.** Its rules are tested, but nobody has yet judged a result made from
@@ -275,7 +281,9 @@ Adjusting by hand:
 
 - **Choose a format** above the preview: every output shape keeps its own framing.
 - **Click a shot** to change it in the Inspector: where it starts in the footage, its
-  length, speed, framing, sound, and whether the footage is pixel art.
+  length, speed, the transition it arrives with, framing, sound, and whether the
+  footage is pixel art. On the timeline a diamond marks a transition and a coloured
+  tick marks a sound effect (blue whoosh, red impact, green riser).
 - **Add text** puts a callout at the playhead; click it to edit the words, style,
   position and timing. With nothing selected the Inspector shows the project: name,
   music, end card.

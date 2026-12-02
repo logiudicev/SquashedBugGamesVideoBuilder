@@ -1,5 +1,7 @@
 #include "render/ProjectRenderer.hpp"
 
+#include "audio/Mastering.hpp"
+#include "audio/SfxSynth.hpp"
 #include "core/CubeLut.hpp"
 #include "core/FramingMath.hpp"
 #include "core/PathText.hpp"
@@ -165,16 +167,21 @@ public:
         return {};
     }
 
-    /// Mixes the sound for timeline frame `frame` into `out` (interleaved stereo).
+    /// Mixes the sound for timeline frame `frame` into `out` (interleaved
+    /// stereo): music, the clips' own sound and the trailer effects, with the
+    /// music dipping under the effects. Mastering is applied by renderCut.
     std::string mixAudio(std::int64_t frame, std::vector<float>& out) {
         const std::int64_t begin = audioIndexOfFrame(frame), end = audioIndexOfFrame(frame + 1);
         const auto count = static_cast<std::size_t>(end - begin);
         out.assign(count * kAudioChannels, 0.0f);
         scratch_.resize(count * kAudioChannels);
+        musicMix_.assign(count * kAudioChannels, 0.0f);
+        effectsMix_.assign(count * kAudioChannels, 0.0f);
         if (frame != nextAudioFrame_) {
             // Not continuing from the previous call: reposition everything.
             if (music_ && !music_->seek(kAudioRate.indexAt(project_.musicIn) + begin)) return music_->error();
             for (auto& [id, player] : players_) player.audioClip = nullptr;
+            duckLevel_ = 0.0f;
         }
         nextAudioFrame_ = frame + 1;
 
@@ -182,7 +189,15 @@ public:
             const std::size_t got = music_->read(scratch_.data(), count);
             if (!music_->error().empty()) return music_->error();
             const float gain = decibelsToGain(project_.musicGainDb);
-            for (std::size_t i = 0; i < got * kAudioChannels; ++i) out[i] += scratch_[i] * gain;
+            // The music fades over the last second and a half rather than stopping dead.
+            const std::int64_t last = audioIndexOfFrame(cut_->totalFrames());
+            constexpr std::int64_t kFadeOut = 72000;
+            for (std::size_t i = 0; i < got; ++i) {
+                const std::int64_t remaining = last - (begin + static_cast<std::int64_t>(i));
+                const float fade = remaining >= kFadeOut ? 1.0f : std::max(0.0f, static_cast<float>(remaining) / kFadeOut);
+                musicMix_[i * 2] = scratch_[i * 2] * gain * fade * fade;
+                musicMix_[i * 2 + 1] = scratch_[i * 2 + 1] * gain * fade * fade;
+            }
         }
         const Clip* clip = frame < cut_->bodyFrames() ? cut_->clipAt(frame) : nullptr;
         if (clip && !clip->gameAudioMuted) {
@@ -210,14 +225,48 @@ public:
                 }
             }
         }
-        // Mastering (loudness and a true-peak limiter) arrives with the sound
-        // milestone; until then, keep the sum inside the legal range.
-        for (float& sample : out) sample = std::clamp(sample, -1.0f, 1.0f);
+        // Trailer effects: each is placed by its anchor (see SfxKind).
+        for (std::size_t e = 0; e < cut_->soundEffects.size(); ++e) {
+            const SoundEffect& effect = cut_->soundEffects[e];
+            const audio::SfxSound& sound = effectSound(e);
+            const std::int64_t start = audioIndexOfFrame(effect.timelineFrame) - sound.anchor;
+            const std::int64_t from = std::max(begin, start), to = std::min(end, start + sound.frames());
+            const float gain = decibelsToGain(effect.gainDb);
+            for (std::int64_t at = from; at < to; ++at) {
+                const auto in = static_cast<std::size_t>(at - start), o = static_cast<std::size_t>(at - begin);
+                effectsMix_[o * 2] += sound.samples[in * 2] * gain;
+                effectsMix_[o * 2 + 1] += sound.samples[in * 2 + 1] * gain;
+            }
+        }
+        // Ducking: the music drops by up to 6 dB while an effect sounds, fast
+        // down (5 ms) and gently back (300 ms), so impacts cut through.
+        constexpr float kAttack = 1.0f / 240.0f, kRelease = 1.0f / 14400.0f;
+        for (std::size_t i = 0; i < count; ++i) {
+            const float level = std::max(std::fabs(effectsMix_[i * 2]), std::fabs(effectsMix_[i * 2 + 1]));
+            duckLevel_ += (level - duckLevel_) * (level > duckLevel_ ? kAttack : kRelease);
+            const float duck = 1.0f - 0.5f * std::min(1.0f, duckLevel_ / 0.25f);
+            out[i * 2] += musicMix_[i * 2] * duck + effectsMix_[i * 2];
+            out[i * 2 + 1] += musicMix_[i * 2 + 1] * duck + effectsMix_[i * 2 + 1];
+        }
+        // For the preview, which is not mastered: keep the sum in range.
+        // Export replaces this with loudness normalisation and a limiter.
+        for (float& sample : out) sample = std::clamp(sample, -4.0f, 4.0f);
         return {};
     }
 
 private:
     std::int64_t audioIndexOfFrame(std::int64_t frame) const { return kAudioRate.indexAt(project_.frameRate.timeOf(frame)); }
+
+    const audio::SfxSound& effectSound(std::size_t index) {
+        auto it = effectSounds_.find(index);
+        if (it == effectSounds_.end()) {
+            // A different variation per effect, but always the same for the same id.
+            std::uint64_t variation = 0;
+            for (const char c : cut_->soundEffects[index].id) variation = variation * 131 + static_cast<unsigned char>(c);
+            it = effectSounds_.emplace(index, audio::synthesize(cut_->soundEffects[index].kind, variation)).first;
+        }
+        return it->second;
+    }
 
     GpuImage loadLogo(const std::filesystem::path& file, const char* what) {
         if (file.empty()) return {};
@@ -597,6 +646,9 @@ private:
     float unit_ = 1.0f;
     float lastBlockHeight_ = 0;
     std::int64_t nextAudioFrame_ = -1;
+    std::vector<float> musicMix_, effectsMix_;
+    std::map<std::size_t, audio::SfxSound> effectSounds_;
+    float duckLevel_ = 0.0f;
 };
 
 }  // namespace
@@ -653,13 +705,33 @@ std::string renderCut(const Project& project, const BrandConfig& brand, const st
     if (!writer) return error;
     report.videoEncoder = writer->videoEncoderName();
 
+    // Sound first: mix the whole range, then master it as one piece, because
+    // loudness is a property of the whole programme, not of a moment.
+    std::vector<float> mixed, audio;
+    std::vector<std::size_t> offsets;
+    for (std::int64_t frame = first; frame < last; ++frame) {
+        if (error = renderer.mixAudio(frame, audio); !error.empty()) return error;
+        offsets.push_back(mixed.size());
+        mixed.insert(mixed.end(), audio.begin(), audio.end());
+    }
+    offsets.push_back(mixed.size());
+    const audio::LoudnessReport loudness = audio::master(mixed);
+    report.loudnessMeasured = loudness.measured;
+    report.loudnessLufs = loudness.outputLufs;
+    report.truePeakDb = loudness.truePeakDb;
+    if (!loudness.measured) {
+        // Silent, or nearly: nothing to normalise, but still keep it legal.
+        for (float& sample : mixed) sample = std::clamp(sample, -1.0f, 1.0f);
+    }
+
     media::Image picture;
-    std::vector<float> audio;
     for (std::int64_t frame = first; frame < last; ++frame) {
         if (error = renderer.drawFrame(frame, picture); !error.empty()) return error;
         if (!writer->writeVideo(picture)) return writer->error();
-        if (error = renderer.mixAudio(frame, audio); !error.empty()) return error;
-        if (!writer->writeAudio(audio)) return writer->error();
+        const auto index = static_cast<std::size_t>(frame - first);
+        if (!writer->writeAudio(std::span<const float>(mixed).subspan(offsets[index], offsets[index + 1] - offsets[index]))) {
+            return writer->error();
+        }
         if (options.progress && ((frame - first) % 10 == 0 || frame + 1 == last)) {
             if (!options.progress(static_cast<double>(frame + 1 - first) / static_cast<double>(last - first))) return "cancelled";
         }

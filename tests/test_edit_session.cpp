@@ -63,6 +63,25 @@ TEST_CASE("clips stay end to end through every edit", "[edit]") {
     CHECK(validateProject(t.session.project()).empty());
 }
 
+TEST_CASE("a transition is fitted to the shots on both sides of the cut", "[edit]") {
+    Three t;
+    REQUIRE(t.session.setClipTransition(t.b, TransitionType::WhipLeft));
+    CHECK(t.session.cut().clips[1].transition == Transition{TransitionType::WhipLeft, 12});  // 0.2 s at 60 fps
+    REQUIRE(t.session.setClipTransition(t.c, TransitionType::DipToBlack));
+    CHECK(t.session.cut().clips[2].transition.frames == 24);
+    // Shorten the middle clip: a long transition into the next one no longer fits as it was.
+    REQUIRE(t.session.trimClip(t.b, Time{}, 10));
+    REQUIRE(t.session.setClipTransition(t.c, TransitionType::Flash));
+    CHECK(t.session.cut().clips[2].transition == Transition{TransitionType::Flash, 10});
+    // The first clip has nothing to arrive from, and "cut" removes an effect.
+    REQUIRE(t.session.setClipTransition(t.a, TransitionType::Glitch));
+    CHECK(t.session.cut().clips[0].transition == Transition{});
+    REQUIRE(t.session.setClipTransition(t.c, TransitionType::Cut));
+    CHECK(t.session.cut().clips[2].transition == Transition{});
+    CHECK_FALSE(t.session.setClipTransition("nope", TransitionType::Flash));
+    CHECK(validateProject(t.session.project()).empty());
+}
+
 TEST_CASE("undo and redo step through every change exactly", "[edit]") {
     Three t;
     const Project before = t.session.project();

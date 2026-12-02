@@ -34,6 +34,9 @@ struct RenderReport {
     std::int64_t framesWritten = 0;
     std::int64_t audioFramesWritten = 0;
     std::string videoEncoder;
+    bool loudnessMeasured = false;     ///< False when the sound track is silent.
+    double loudnessLufs = 0.0;         ///< Integrated loudness of the finished sound track.
+    double truePeakDb = 0.0;           ///< Its highest inter-sample peak, in dBTP.
     std::vector<std::string> warnings;  ///< Missing logos, characters a font lacks, and the like.
 };
 

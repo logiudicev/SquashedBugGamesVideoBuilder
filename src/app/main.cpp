@@ -305,6 +305,11 @@ int main(int argc, char** argv) {
             std::printf("Wrote %s\n  %lld frames, %lld audio samples, %s, encoder %s, GPU %s\n", renderOutput.c_str(),
                         static_cast<long long>(report.framesWritten), static_cast<long long>(report.audioFramesWritten),
                         renderPreset.c_str(), report.videoEncoder.c_str(), headless.device().rendererName());
+            if (report.loudnessMeasured) {
+                std::printf("  sound: %.1f LUFS, true peak %.1f dBTP\n", report.loudnessLufs, report.truePeakDb);
+            } else {
+                std::printf("  sound: silent\n");
+            }
         }
         return 0;
     }

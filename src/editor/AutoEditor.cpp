@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 
 namespace tbr::editor {
 namespace {
@@ -387,6 +388,94 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
                                " of the shots, so the edit is shorter or some shots run longer. Add more footage.");
     } else if (reusedFootage) {
         result.notes.push_back("Some captures are used more than once (never the same frames). More footage gives more variety.");
+    }
+
+    // --- transitions: hard cuts by default; an effect where the pace changes -------------
+    // A cut where the shots become shorter or longer marks a new section of
+    // the edit. Those few cuts, when they fall on a bar line, get an effect.
+    {
+        std::vector<std::int64_t> barFrames;
+        for (std::size_t beat = first; beat <= last; beat += 4) barFrames.push_back(beatFrame(beat));
+        const auto onBar = [&](std::int64_t f) { return std::binary_search(barFrames.begin(), barFrames.end(), f); };
+        const double fps = rate.perSecond();
+        const auto spacing = static_cast<std::int64_t>(fps * 6.0);  // at least six seconds apart
+        std::int64_t lastEffect = -spacing;
+        std::vector<Clip>& clips = result.cut.clips;
+        constexpr TransitionType kChoices[] = {TransitionType::WhipLeft, TransitionType::WhipRight, TransitionType::ZoomPunch,
+                                               TransitionType::Flash, TransitionType::Glitch};
+        for (std::size_t i = 1; i < clips.size(); ++i) {
+            Clip& clip = clips[i];
+            const Clip& previous = clips[i - 1];
+            // Every candidate consumes a random number, chosen or not, so that
+            // locking one clip does not reshuffle the effects elsewhere.
+            const TransitionType choice = kChoices[random.below(std::size(kChoices))];
+            if (clip.locked) continue;  // a locked clip keeps the transition it has
+            clip.transition = {};
+            const bool paceChange = clip.durationFrames != previous.durationFrames;
+            if (!paceChange || !onBar(clip.timelineFrame) || clip.timelineFrame - lastEffect < spacing) continue;
+            auto frames = static_cast<std::int64_t>(std::llround(defaultTransitionSeconds(choice) * fps));
+            // The effect plays half on each side of the cut and must fit in both shots.
+            frames = std::min(frames, std::min(previous.durationFrames, clip.durationFrames));
+            if (frames < 4) continue;
+            clip.transition = {choice, frames};
+            lastEffect = clip.timelineFrame;
+        }
+    }
+
+    // --- sound effects: a whoosh on each moving transition, an impact on each flash and on
+    //     the end card, a riser into the final montage and into the end card ---------------
+    {
+        if (kept) {
+            for (const SoundEffect& effect : kept->soundEffects) {
+                if (effect.locked) result.cut.soundEffects.push_back(effect);
+            }
+        }
+        int effectNumber = 0;
+        const auto add = [&](SfxKind kind, std::int64_t atFrame, double gainDb) {
+            // Leave alone any moment that already has a locked effect of this kind.
+            for (const SoundEffect& existing : result.cut.soundEffects) {
+                if (existing.kind == kind && existing.timelineFrame == atFrame) return;
+            }
+            SoundEffect effect;
+            do {
+                effect.id = "fx" + std::to_string(++effectNumber);
+            } while (std::any_of(result.cut.soundEffects.begin(), result.cut.soundEffects.end(),
+                                 [&](const SoundEffect& e) { return e.id == effect.id; }));
+            effect.kind = kind;
+            effect.timelineFrame = atFrame;
+            effect.gainDb = gainDb;
+            result.cut.soundEffects.push_back(std::move(effect));
+        };
+        const std::int64_t bodyEnd = result.cut.bodyFrames();
+        const auto riserRoom = static_cast<std::int64_t>(rate.perSecond() * 3.0);
+        std::int64_t lastRiser = -riserRoom;
+        std::int64_t previousDuration = 0;
+        bool montageMarked = false;
+        for (const Clip& clip : result.cut.clips) {
+            switch (clip.transition.type) {
+                case TransitionType::WhipLeft:
+                case TransitionType::WhipRight:
+                case TransitionType::WhipUp:
+                case TransitionType::WhipDown:
+                case TransitionType::ZoomPunch: add(SfxKind::Whoosh, clip.timelineFrame, -4.0); break;
+                case TransitionType::Flash:
+                case TransitionType::Glitch: add(SfxKind::Impact, clip.timelineFrame, -6.0); break;
+                default: break;
+            }
+            // The first one-beat shot after longer ones starts the montage.
+            const std::int64_t beatFrames = beatFrame(first + 1) - beatFrame(first);
+            if (!montageMarked && previousDuration > clip.durationFrames && clip.durationFrames <= beatFrames + 1 &&
+                clip.timelineFrame >= riserRoom && clip.timelineFrame > bodyEnd / 2) {
+                add(SfxKind::Riser, clip.timelineFrame, -8.0);
+                lastRiser = clip.timelineFrame;
+                montageMarked = true;
+            }
+            previousDuration = clip.durationFrames;
+        }
+        if (result.cut.endCard.enabled) {
+            if (bodyEnd - lastRiser >= riserRoom && bodyEnd >= riserRoom) add(SfxKind::Riser, bodyEnd, -8.0);
+            add(SfxKind::Impact, bodyEnd, -2.0);  // the title lands
+        }
     }
 
     // --- callouts: one per section, starting on a bar line, clear of the ends ------------

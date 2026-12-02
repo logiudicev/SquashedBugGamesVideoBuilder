@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <set>
 
@@ -208,6 +209,52 @@ TEST_CASE("callouts start on bar lines, do not overlap and stay inside the edit"
     }
 }
 
+TEST_CASE("transitions are rare, fit their shots, and each has its sound", "[autoedit]") {
+    Setup s;
+    const AutoEditResult result = autoEdit(s.sources, s.options);
+    REQUIRE(result.error.empty());
+    const Cut& cut = result.cut;
+    REQUIRE(validateProject(s.asProject(cut)).empty());
+    int effects = 0;
+    std::int64_t previousEffect = -100000;
+    for (std::size_t i = 0; i < cut.clips.size(); ++i) {
+        const Clip& clip = cut.clips[i];
+        if (clip.transition.type == TransitionType::Cut) {
+            CHECK(clip.transition.frames == 0);
+            continue;
+        }
+        ++effects;
+        REQUIRE(i > 0);
+        CHECK(clip.timelineFrame % 120 == 0);  // on a bar line
+        CHECK(clip.transition.frames >= 4);
+        CHECK(clip.transition.frames <= clip.durationFrames);
+        CHECK(clip.transition.frames <= cut.clips[i - 1].durationFrames);
+        CHECK(clip.timelineFrame - previousEffect >= 360);  // six seconds apart at least
+        previousEffect = clip.timelineFrame;
+        // Its sound sits exactly on the cut.
+        const bool moving = clip.transition.type != TransitionType::Flash && clip.transition.type != TransitionType::Glitch;
+        const auto matches = std::count_if(cut.soundEffects.begin(), cut.soundEffects.end(), [&](const SoundEffect& e) {
+            return e.timelineFrame == clip.timelineFrame && e.kind == (moving ? SfxKind::Whoosh : SfxKind::Impact);
+        });
+        CHECK(matches == 1);
+    }
+    // Most cuts are plain cuts; a minute-long trailer has a handful of effects.
+    CHECK(effects >= 2);
+    CHECK(effects <= 10);
+    CHECK(effects * 4 < static_cast<int>(cut.clips.size()));
+
+    // The title lands with an impact, and a riser leads into it or into the montage.
+    const std::int64_t body = cut.bodyFrames();
+    CHECK(std::count_if(cut.soundEffects.begin(), cut.soundEffects.end(), [&](const SoundEffect& e) {
+              return e.kind == SfxKind::Impact && e.timelineFrame == body;
+          }) == 1);
+    CHECK(std::count_if(cut.soundEffects.begin(), cut.soundEffects.end(), [](const SoundEffect& e) { return e.kind == SfxKind::Riser; }) >= 1);
+    for (const SoundEffect& effect : cut.soundEffects) CHECK(effect.timelineFrame <= body);
+
+    // Same seed, same effects.
+    CHECK(autoEdit(s.sources, s.options).cut == cut);
+}
+
 TEST_CASE("re-rolling keeps locked clips exactly where they are", "[autoedit]") {
     Setup s;
     AutoEditResult first = autoEdit(s.sources, s.options);
@@ -216,6 +263,9 @@ TEST_CASE("re-rolling keeps locked clips exactly where they are", "[autoedit]") 
     cut.clips[3].locked = true;
     cut.clips[10].locked = true;
     cut.overlays[1].locked = true;
+    cut.clips[3].transition = Transition{TransitionType::DipToBlack, 20};
+    cut.soundEffects.front().locked = true;
+    const SoundEffect lockedEffect = cut.soundEffects.front();
     const Clip lockedA = cut.clips[3], lockedB = cut.clips[10];
     const Overlay lockedText = cut.overlays[1];
 
@@ -243,6 +293,7 @@ TEST_CASE("re-rolling keeps locked clips exactly where they are", "[autoedit]") 
         CHECK((clip.sourceIn >= lockedEnd || lockedA.sourceIn >= end));
     }
     CHECK(std::count(rerolled.cut.overlays.begin(), rerolled.cut.overlays.end(), lockedText) == 1);
+    CHECK(std::count(rerolled.cut.soundEffects.begin(), rerolled.cut.soundEffects.end(), lockedEffect) == 1);
 }
 
 TEST_CASE("it copes with no music, little footage and no footage", "[autoedit]") {

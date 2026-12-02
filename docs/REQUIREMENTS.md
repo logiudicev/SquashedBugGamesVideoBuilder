@@ -279,7 +279,7 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 | FR-5.1 | Tracks: video, overlays (text, logos), music with waveform and beat grid, game audio, trailer sound effects, voice-over. | Video and overlay rows done; sound rows with waveforms M4 to M6 |
 | FR-5.2 | Lock any clip, transition, overlay or sound event. "Re-roll unlocked" regenerates everything else around the locked items, keeping cuts on beats. | Done for clips and text overlays |
 | FR-5.3 | Direct editing: trim, slip, move and replace clips; snap to beats or frames; change a transition; edit text in place. | Done through the inspector on a magnetic timeline (clips always end to end); beat snapping M4, transitions M5 |
-| FR-5.4 | Transitions: hard cut, whip pan (four directions), zoom punch, RGB glitch, flash, luma wipe, dip to black. Each has a length in frames and a matching sound. | M5 |
+| FR-5.4 | Transitions: hard cut, whip pan (four directions), zoom punch, RGB glitch, flash, luma wipe, dip to black. Each has a length in frames and a matching sound. | Done, except the luma wipe. Each effect uses only the shot on screen, so it needs no spare footage |
 | FR-5.5 | Speed ramps per clip with a curve. Slow motion repeats frames rather than blending them. | M5 |
 | FR-5.6 | Preview playback with sound, using proxies, at interactive speed. Side-by-side preview of two formats. | Playback with sound done, clocked by the sound card; proxies and side-by-side M7 |
 | FR-5.7 | Undo and redo for every change, including re-rolls (the last 200 steps; a dragged control counts as one). | Done |
@@ -290,11 +290,11 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 
 | Id | Requirement | Status |
 | --- | --- | --- |
-| FR-6.1 | A sound bank in folders by kind: risers, whooshes, impacts, stingers. Your own sounds can be added by dropping files into the folders. | M6 |
-| FR-6.2 | Automatic placement: risers ending on section changes, whooshes centred on whip pans and zoom punches, impacts on title slams and the strongest cuts. Placement is seeded, lockable and editable like everything else. | M6 |
-| FR-6.3 | Four buses: music, game audio, trailer effects, voice-over; each with level, mute and solo. | M6 |
-| FR-6.4 | Automatic ducking of music under impacts and voice-over, with adjustable depth, attack and release. | M6 |
-| FR-6.5 | Mastering: integrated loudness normalised to a target (default -14 LUFS), then a look-ahead limiter holding true peak under -1 dBTP. The written file is measured again and the result recorded in the export report. | M6 |
+| FR-6.1 | A sound bank in folders by kind: risers, whooshes, impacts, stingers. Your own sounds can be added by dropping files into the folders. | Whooshes, impacts and risers are synthesised by the program, so nothing has to be licensed or supplied; loading your own files M7 |
+| FR-6.2 | Automatic placement: risers ending on section changes, whooshes centred on whip pans and zoom punches, impacts on title slams and the strongest cuts. Placement is seeded, lockable and editable like everything else. | Automatic placement and locking done; editing placements in the interface M7 |
+| FR-6.3 | Four buses: music, game audio, trailer effects, voice-over; each with level, mute and solo. | Music and per-clip game levels done; a mixer panel with mute and solo M7 |
+| FR-6.4 | Automatic ducking of music under impacts and voice-over, with adjustable depth, attack and release. | Done with fixed settings (6 dB, 5 ms down, 300 ms back) |
+| FR-6.5 | Mastering: integrated loudness normalised to a target (default -14 LUFS), then a look-ahead limiter holding true peak under -1 dBTP. The written file is measured again and the result recorded in the export report. | Done; the result is printed by `render`. The preview is not mastered, so it is quieter or louder than the export |
 | FR-6.6 | Internal audio format: 48 kHz, 32-bit float, stereo. All inputs are resampled to it. | Done |
 
 ### FR-7 Rendering and export
@@ -359,8 +359,8 @@ Each milestone ends with something you can run and judge.
 | **M2 Compositor** (done) | Offscreen pipeline, scaling filters, reframing modes, LUT grade, text, logos, static end card | A hand-written project renders from the command line in all formats |
 | **M3 Editor** (done as a review-and-adjust editor) | Timeline, proxies, playback with sound, trimming, undo, save, autosave, relink | A trailer can be cut by hand |
 | **M4 Analysis** (done) | Clip scoring, masks, rejection, marks, beat and section detection with manual correction | Scores and beat grid are visible and correctable in the interface |
-| **M5 Auto-editor** (generation, profiles, seeds, locks done; transitions, animated text, speed ramps to do) | Pacing profiles, seeded generation, locks and re-roll, transitions, animated text, speed ramps | One click gives a watchable first cut |
-| **M6 Sound** | Sound bank, automatic placement, buses, ducking, limiter, loudness | Exports meet the loudness target and sound finished |
+| **M5 Auto-editor** (generation, profiles, seeds, locks, transitions done; animated text and speed ramps to do) | Pacing profiles, seeded generation, locks and re-roll, transitions, animated text, speed ramps | One click gives a watchable first cut |
+| **M6 Sound** (done) | Sound bank, automatic placement, buses, ducking, limiter, loudness | Exports meet the loudness target and sound finished |
 | **M7 Delivery** | Batch export, command line, safe zones, tracked reframing, reports, poster frames, packaging | One command produces every deliverable |
 
 ## 10. Open questions

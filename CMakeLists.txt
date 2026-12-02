@@ -173,6 +173,18 @@ target_link_libraries(tbr_graphics
   PRIVATE tbr_warnings Freetype::Freetype harfbuzz::harfbuzz)
 
 # ---------------------------------------------------------------------------
+# tbr_audio: sound output for the preview.
+# ---------------------------------------------------------------------------
+add_library(tbr_audio STATIC
+  src/audio/AudioOutput.cpp
+  src/audio/AudioOutput.hpp
+  src/audio/Mastering.cpp
+  src/audio/Mastering.hpp
+  src/audio/SfxSynth.cpp
+  src/audio/SfxSynth.hpp)
+target_link_libraries(tbr_audio PUBLIC tbr_core PRIVATE tbr_warnings tbr_miniaudio tbr_ebur128)
+
+# ---------------------------------------------------------------------------
 # tbr_render: the GPU device and the offscreen compositor.
 # ---------------------------------------------------------------------------
 add_library(tbr_render STATIC
@@ -184,7 +196,7 @@ add_library(tbr_render STATIC
   src/render/ProjectRenderer.hpp)
 target_link_libraries(tbr_render
   PUBLIC tbr_core tbr_media tbr_graphics bgfx::bgfx bgfx::bx SDL3::SDL3
-  PRIVATE tbr_warnings)
+  PRIVATE tbr_warnings tbr_audio)
 tbr_embed_shaders(tbr_render
   NAME compositor_shaders
   VARYING shaders/compositor/varying.def.sc
@@ -241,14 +253,6 @@ add_library(tbr_autoedit STATIC
   src/editor/AutoEditor.cpp
   src/editor/AutoEditor.hpp)
 target_link_libraries(tbr_autoedit PUBLIC tbr_core tbr_analysis tbr_media PRIVATE tbr_warnings)
-
-# ---------------------------------------------------------------------------
-# tbr_audio: sound output for the preview.
-# ---------------------------------------------------------------------------
-add_library(tbr_audio STATIC
-  src/audio/AudioOutput.cpp
-  src/audio/AudioOutput.hpp)
-target_link_libraries(tbr_audio PUBLIC tbr_core PRIVATE tbr_warnings tbr_miniaudio)
 
 # ---------------------------------------------------------------------------
 # tbr_studio: the application (interface and command line in one program)
@@ -315,6 +319,7 @@ if(TBR_BUILD_TESTS)
     tests/test_media.cpp
     tests/test_output_preset.cpp
     tests/test_project.cpp
+    tests/test_sound_design.cpp
     tests/test_text.cpp
     tests/test_time.cpp)
   target_link_libraries(tbr_tests PRIVATE tbr_core tbr_media tbr_graphics tbr_audio tbr_analysis tbr_autoedit tbr_warnings Catch2::Catch2WithMain)

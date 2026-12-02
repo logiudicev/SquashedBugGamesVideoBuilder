@@ -3,6 +3,7 @@
 #include "core/PathText.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <system_error>
 
@@ -277,6 +278,23 @@ bool EditSession::setClipLocked(const std::string& clipId, bool locked) {
     if (!findClip(clipId)) return false;
     begin(locked ? "Lock clip" : "Unlock clip", false);
     findClip(clipId)->locked = locked;
+    return commit();
+}
+
+bool EditSession::setClipTransition(const std::string& clipId, TransitionType type) {
+    std::vector<Clip>& clips = editCut().clips;
+    const auto it = std::find_if(clips.begin(), clips.end(), [&](const Clip& clip) { return clip.id == clipId; });
+    if (it == clips.end()) return false;
+    const std::size_t index = static_cast<std::size_t>(it - clips.begin());
+    Transition transition;
+    if (type != TransitionType::Cut && index > 0) {
+        auto frames = static_cast<std::int64_t>(std::llround(defaultTransitionSeconds(type) * project_.frameRate.perSecond()));
+        frames = std::min(frames, std::min(clips[index].durationFrames, clips[index - 1].durationFrames));
+        if (frames >= 2) transition = {type, frames};
+    }
+    if (it->transition == transition) return true;
+    begin("Change transition", false);
+    editCut().clips[index].transition = transition;
     return commit();
 }
 

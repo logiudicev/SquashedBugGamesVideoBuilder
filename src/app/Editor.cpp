@@ -321,6 +321,8 @@ void Editor::updatePlayback() {
             pause();
             return;
         }
+        // The preview is not mastered; keep it inside the device's range.
+        for (float& sample : mixBuffer_) sample = std::clamp(sample * 0.7f, -1.0f, 1.0f);
         if (audio_.running() && audio_.push(mixBuffer_) < mixBuffer_.size() / 2) break;
         ++queuedFrame_;
         if (!audio_.running()) break;  // nothing consumes the queue; mix only to stay in step
@@ -545,6 +547,18 @@ void Editor::timelinePanel() {
         draw->AddText(ImVec2(a.x + 5, a.y + 3 + em * 1.2f), IM_COL32(255, 255, 255, 130), detail.c_str());
         draw->PopClipRect();
         if (clicked && mouse.x >= a.x && mouse.x < b.x && mouse.y >= a.y && mouse.y < b.y) clickedClip = clip.id;
+        if (clip.transition.type != TransitionType::Cut) {
+            // A small diamond on the cut marks a transition.
+            const float x = xOf(clip.timelineFrame), y = clipTop + clipHeight - 6.0f;
+            draw->AddQuadFilled(ImVec2(x, y - 5), ImVec2(x + 5, y), ImVec2(x, y + 5), ImVec2(x - 5, y), IM_COL32(255, 200, 80, 255));
+        }
+    }
+    for (const SoundEffect& effect : cut.soundEffects) {
+        // Sound effects: a tick under the ruler, coloured by kind.
+        const float x = xOf(effect.timelineFrame);
+        const ImU32 colour = effect.kind == SfxKind::Impact ? IM_COL32(255, 110, 90, 255)
+                             : effect.kind == SfxKind::Riser ? IM_COL32(150, 220, 120, 255) : IM_COL32(120, 190, 255, 255);
+        draw->AddRectFilled(ImVec2(x - 1.5f, origin.y + rulerHeight - 5.0f), ImVec2(x + 1.5f, origin.y + rulerHeight + 2.0f), colour);
     }
     if (cut.endCard.enabled) {
         const ImVec2 a(xOf(cut.bodyFrames()) + 1, clipTop), b(origin.x + width - 1, clipTop + clipHeight);
@@ -598,6 +612,12 @@ void Editor::clipInspector(const Clip& clip) {
     }
     float speed = static_cast<float>(clip.speed);
     if (ImGui::SliderFloat("Speed", &speed, 0.25f, 2.0f, "%.2fx")) session_.setClipSpeed(clip.id, speed, true);
+
+    int transition = static_cast<int>(clip.transition.type);
+    if (ImGui::Combo("Arrives with", &transition,
+                     "Cut\0Whip pan left\0Whip pan right\0Whip pan up\0Whip pan down\0Zoom punch\0Flash\0Glitch\0Dip to black\0")) {
+        session_.setClipTransition(clip.id, static_cast<TransitionType>(transition));
+    }
 
     ImGui::SeparatorText((std::string("Framing for ") + std::string(aspectLabel(preset().aspect))).c_str());
     Framing framing = clip.framingFor(preset().aspect);

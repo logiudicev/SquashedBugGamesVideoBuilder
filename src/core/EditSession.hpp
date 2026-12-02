@@ -79,6 +79,8 @@ public:
     bool setClipAudio(const std::string& clipId, double gainDb, bool muted, bool coalesce = false);
     bool setClipSpeed(const std::string& clipId, double speed, bool coalesce = false);
     bool setClipLocked(const std::string& clipId, bool locked);
+    /// Sets how the clip arrives. The length is shortened to fit both shots.
+    bool setClipTransition(const std::string& clipId, TransitionType type);
 
     /// Adds a text overlay and returns its id.
     std::string addTextOverlay(const std::string& text, std::int64_t timelineFrame, std::int64_t durationFrames);
