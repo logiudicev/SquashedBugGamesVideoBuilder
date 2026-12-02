@@ -80,15 +80,58 @@ Editor::Editor(const StudioOptions& options, SDL_Window* window) : options_(opti
         const std::string_view id = presets[i].id;
         exportPresets_[i] = id == "16x9-2160p" || id == "9x16-1080p" || id == "1x1-1080p";
     }
+    // Choices remembered from last time. Automated screenshots start from
+    // the defaults so that they always look the same.
+    if (options_.screenshot.empty()) {
+        if (char* folder = SDL_GetPrefPath("Squashed Bug Games", "TBR Trailer Studio")) {
+            preferencesFile_ = pathFromUtf8(folder) / "preferences.json";
+            SDL_free(folder);
+        }
+    }
+    if (!preferencesFile_.empty()) {
+        const Preferences remembered = loadPreferences(preferencesFile_);
+        setInterfaceZoom(static_cast<float>(remembered.interfaceZoom));
+        exportDraft_ = remembered.exportDraft;
+        exportThumbnail_ = remembered.exportThumbnail;
+        if (remembered.exportPresets) {
+            for (std::size_t i = 0; i < presets.size(); ++i) {
+                exportPresets_[i] = std::find(remembered.exportPresets->begin(), remembered.exportPresets->end(), presets[i].id) != remembered.exportPresets->end();
+            }
+        }
+        savedPreferences_ = currentPreferences();
+    }
     audioProblem_ = audio_.start();
     if (!audioProblem_.empty()) log::warn("{}", audioProblem_);
     if (!options_.project.empty()) openProject(options_.project, true);
+}
+
+Preferences Editor::currentPreferences() const {
+    Preferences preferences;
+    preferences.interfaceZoom = static_cast<double>(std::round(interfaceZoom_ * 10.0f)) / 10.0;
+    preferences.exportDraft = exportDraft_;
+    preferences.exportThumbnail = exportThumbnail_;
+    std::vector<std::string> ids;
+    const auto presets = outputPresets();
+    for (std::size_t i = 0; i < presets.size() && i < exportPresets_.size(); ++i) {
+        if (exportPresets_[i]) ids.emplace_back(presets[i].id);
+    }
+    preferences.exportPresets = std::move(ids);
+    return preferences;
+}
+
+void Editor::rememberPreferences() {
+    if (preferencesFile_.empty()) return;
+    const Preferences now = currentPreferences();
+    if (now == savedPreferences_) return;
+    savedPreferences_ = now;
+    if (const auto error = savePreferences(now, preferencesFile_)) log::warn("{}", *error);
 }
 
 Editor::~Editor() {
     autoEdit_.cancel = true;
     if (autoEdit_.worker.joinable()) autoEdit_.worker.join();
     exports_.cancelAll();
+    rememberPreferences();
     audio_.stop();
 }
 
@@ -1646,6 +1689,11 @@ void Editor::frame(const char* rendererName, bool& quit) {
     handleDialogResults();
     finishAutoEdit();
     exports_.update();
+    // Checked a few times a second; written only when something changed.
+    if (SDL_GetTicks() - lastPreferencesTicks_ > 300) {
+        lastPreferencesTicks_ = SDL_GetTicks();
+        if (!ImGui::IsAnyMouseDown()) rememberPreferences();
+    }
     if (SDL_GetTicks() - lastAutosaveTicks_ > 30000) {
         lastAutosaveTicks_ = SDL_GetTicks();
         if (auto error = session_.autosave()) status("Automatic backup failed: " + *error, true);

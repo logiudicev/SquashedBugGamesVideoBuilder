@@ -317,6 +317,7 @@ Seeing better:
 | Play or pause | **Space** |
 | See every shortcut | **F1** |
 
+The text size and the formats ticked in Export are remembered the next time you start.
 Point at a shot that is too narrow to read and a note says what it is.
 The timeline follows the playhead while it plays, and a title can arrive with a
 **Glitch** or **Wipe** as well as a slam, rise or fade (**Arrives** in the Inspector).

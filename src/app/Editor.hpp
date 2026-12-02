@@ -1,6 +1,7 @@
 // The editor: preview with playback, timeline, inspector and export.
 #pragma once
 
+#include "core/Preferences.hpp"
 #include "core/TimelineView.hpp"
 #include "app/Doctor.hpp"
 #include "app/ExportQueue.hpp"
@@ -127,6 +128,11 @@ private:
     float previewZoom_ = 1.0f;                 // 1 = the whole picture
     ImVec2 previewCenter_{0.5f, 0.5f};         // the part of the picture in the middle of the view
     float interfaceZoom_ = 1.0f;
+    std::filesystem::path preferencesFile_;    // empty: nothing is remembered
+    Preferences savedPreferences_;
+    std::uint64_t lastPreferencesTicks_ = 0;
+    [[nodiscard]] Preferences currentPreferences() const;
+    void rememberPreferences();
     void setInterfaceZoom(float zoom) { interfaceZoom_ = std::clamp(std::round(zoom * 10.0f) / 10.0f, 0.7f, 2.0f); }
     std::int64_t frame_ = 0;
     std::int64_t totalFrames_ = 0;
