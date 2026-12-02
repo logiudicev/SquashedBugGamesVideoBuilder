@@ -2,7 +2,9 @@ name: CI
 
 # Runs for every push and pull request. A push to a branch that has a pull
 # request raises both events; they share one concurrency group, so only the
-# latest run for a branch survives.
+# latest waiting run for a branch survives. A run that has started is left to
+# finish: the first Windows run compiles the libraries for well over an hour,
+# and cancelling it would throw that away.
 on:
   push:
   pull_request:
@@ -10,7 +12,7 @@ on:
 
 concurrency:
   group: ci-${{ github.head_ref || github.ref_name }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   # Must equal "builtin-baseline" in vcpkg.json.
