@@ -25,8 +25,8 @@ extern "C" {
 #include <kiss_fft.h>
 #include <miniaudio.h>
 #include <nlohmann/json.hpp>
-#include <spdlog/version.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <numbers>
@@ -106,9 +106,6 @@ void libraryChecks(std::vector<Check>& out) {
         std::to_string(NLOHMANN_JSON_VERSION_MAJOR) + "." + std::to_string(NLOHMANN_JSON_VERSION_MINOR) + "." +
             std::to_string(NLOHMANN_JSON_VERSION_PATCH));
     add(out, group, "CLI11", CheckStatus::Ok, CLI11_VERSION);
-    add(out, group, "spdlog", CheckStatus::Ok,
-        std::to_string(SPDLOG_VER_MAJOR) + "." + std::to_string(SPDLOG_VER_MINOR) + "." +
-            std::to_string(SPDLOG_VER_PATCH));
 }
 
 struct CodecProbe {
@@ -180,11 +177,13 @@ void fontChecks(std::vector<Check>& out, const fs::path& root) {
     FT_Library freetype = nullptr;
     if (FT_Init_FreeType(&freetype) != 0) return;
 
-    int count = 0;
+    std::vector<fs::path> files;
     for (fs::recursive_directory_iterator it(fontDir, ec), end; !ec && it != end; it.increment(ec)) {
-        const fs::path& file = it->path();
-        if (file.extension() != ".ttf" && file.extension() != ".otf") continue;
-        ++count;
+        if (it->path().extension() == ".ttf" || it->path().extension() == ".otf") files.push_back(it->path());
+    }
+    std::sort(files.begin(), files.end());
+
+    for (const fs::path& file : files) {
         const std::string name = pathToUtf8(fs::relative(file, root, ec));
         FT_Face face = nullptr;
         if (FT_New_Face(freetype, pathToUtf8(file).c_str(), 0, &face) != 0) {
@@ -212,7 +211,7 @@ void fontChecks(std::vector<Check>& out, const fs::path& root) {
             shaped ? detail : detail + "; HarfBuzz could not shape text with it");
     }
     FT_Done_FreeType(freetype);
-    if (count == 0) add(out, "Assets", "assets/fonts", CheckStatus::Failed, "no fonts found");
+    if (files.empty()) add(out, "Assets", "assets/fonts", CheckStatus::Failed, "no fonts found");
 }
 
 const char* statusText(CheckStatus status) {

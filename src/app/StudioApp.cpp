@@ -2,6 +2,7 @@
 
 #include "app/Doctor.hpp"
 #include "core/BrandConfig.hpp"
+#include "core/Log.hpp"
 #include "core/OutputPreset.hpp"
 #include "core/PathText.hpp"
 #include "render/GpuDevice.hpp"
@@ -13,9 +14,11 @@
 #include <imgui.h>
 #include <imgui_impl_sdl3.h>
 #include <imgui_internal.h>
-#include <spdlog/spdlog.h>
 
 #include <algorithm>
+#include <cfloat>
+#include <cstdarg>
+#include <cstdlib>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -38,7 +41,7 @@ struct Callbacks : bgfx::CallbackI {
     bool screenshotSaved = false;
 
     void fatal(const char* file, std::uint16_t line, bgfx::Fatal::Enum, const char* message) override {
-        spdlog::critical("bgfx: {} ({}:{})", message, file, line);
+        log::error("bgfx: {} ({}:{})", message, file, line);
         std::abort();
     }
     void traceVargs(const char*, std::uint16_t, const char*, va_list) override {}
@@ -153,9 +156,9 @@ void reloadBrand(Ui& ui) {
     ui.brand = loadBrandConfig(ui.options.brandFile);
     if (ui.brand.ok()) {
         ui.ctaIndex = static_cast<int>(ui.brand.config->defaultCallToAction);
-        for (const std::string& warning : ui.brand.warnings) spdlog::warn("brand profile: {}", warning);
+        for (const std::string& warning : ui.brand.warnings) log::warn("brand profile: {}", warning);
     } else {
-        spdlog::error("brand profile: {}", ui.brand.error);
+        log::error("brand profile: {}", ui.brand.error);
     }
 }
 
@@ -401,7 +404,8 @@ void drawUi(Ui& ui, const GpuDevice& device, bool& quit) {
             ImGui::EndMenu();
         }
         const std::string status = std::string("TBR Trailer Studio ") + kVersionString + "  |  " + device.rendererName();
-        ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::CalcTextSize(status.c_str()).x - ImGui::GetStyle().WindowPadding.x);
+        ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::CalcTextSize(status.c_str()).x -
+                        ImGui::GetStyle().WindowPadding.x * 2.0f);
         ImGui::TextDisabled("%s", status.c_str());
         ImGui::EndMainMenuBar();
     }
@@ -422,13 +426,13 @@ void drawUi(Ui& ui, const GpuDevice& device, bool& quit) {
 
 int runStudio(const StudioOptions& options) {
     if (!SDL_Init(SDL_INIT_VIDEO)) {
-        spdlog::error("SDL could not open a display: {}", SDL_GetError());
+        log::error("SDL could not open a display: {}", SDL_GetError());
         return 1;
     }
     SDL_Window* window = SDL_CreateWindow("TBR Trailer Studio", 1600, 900,
                                           SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (!window) {
-        spdlog::error("SDL could not create a window: {}", SDL_GetError());
+        log::error("SDL could not create a window: {}", SDL_GetError());
         SDL_Quit();
         return 1;
     }
@@ -439,12 +443,12 @@ int runStudio(const StudioOptions& options) {
     {
         GpuDevice device;
         if (const std::string error = device.init(window, options.backend, true, &callbacks); !error.empty()) {
-            spdlog::error("{}", error);
+            log::error("{}", error);
             SDL_DestroyWindow(window);
             SDL_Quit();
             return 1;
         }
-        spdlog::info("GPU backend: {}", device.rendererName());
+        log::info("GPU backend: {}", device.rendererName());
         bgfx::setViewClear(kClearView, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0x101114FF, 1.0f, 0);
 
         IMGUI_CHECKVERSION();
@@ -481,7 +485,7 @@ int runStudio(const StudioOptions& options) {
 
         ImGui_ImplSDL3_InitForOther(window);
         if (!imgui_bgfx::init(kImGuiView)) {
-            spdlog::error("could not create the interface shaders for the {} backend", device.rendererName());
+            log::error("could not create the interface shaders for the {} backend", device.rendererName());
             exitCode = 1;
         }
 
@@ -533,7 +537,7 @@ int runStudio(const StudioOptions& options) {
             bgfx::frame();
         }
         if (!options.screenshot.empty() && !callbacks.screenshotSaved) {
-            spdlog::error("could not save a screenshot to {}", pathToUtf8(options.screenshot));
+            log::error("could not save a screenshot to {}", pathToUtf8(options.screenshot));
             exitCode = 1;
         }
 

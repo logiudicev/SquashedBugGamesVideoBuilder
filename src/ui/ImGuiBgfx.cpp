@@ -39,10 +39,14 @@ const bgfx::Memory* copyRect(const ImTextureData* texture, int x, int y, int wid
 void updateTexture(ImTextureData* texture) {
     if (texture->Status == ImTextureStatus_WantCreate) {
         IM_ASSERT(texture->Format == ImTextureFormat_RGBA32);
+        // A texture created with initial data is immutable in bgfx, and the
+        // font atlas must accept later updates, so create empty and then fill.
         const bgfx::TextureHandle handle = bgfx::createTexture2D(
             static_cast<std::uint16_t>(texture->Width), static_cast<std::uint16_t>(texture->Height), false, 1,
-            bgfx::TextureFormat::RGBA8, BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP,
-            copyRect(texture, 0, 0, texture->Width, texture->Height));
+            bgfx::TextureFormat::RGBA8, BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
+        bgfx::updateTexture2D(handle, 0, 0, 0, 0, static_cast<std::uint16_t>(texture->Width),
+                              static_cast<std::uint16_t>(texture->Height),
+                              copyRect(texture, 0, 0, texture->Width, texture->Height));
         texture->SetTexID(textureId(handle));
         texture->SetStatus(ImTextureStatus_OK);
     } else if (texture->Status == ImTextureStatus_WantUpdates) {

@@ -12,6 +12,8 @@ tested. Importing, editing and exporting video are the following milestones. The
 plan, the technology choices and the open questions are in
 [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
 
+![The application shell: end-card preview, brand profile and system check](docs/images/studio-shell.png)
+
 What you can run today:
 
 | Command | What it does |
@@ -22,9 +24,9 @@ What you can run today:
 | `tbr_studio --list-presets` | Prints the output formats |
 | `tbr_tests` | Unit tests |
 
-**Tested so far:** Ubuntu 24.04, GCC 13, x64. The Windows and macOS instructions below
-use the same manifest and presets but have not been run yet; expect to report a rough
-edge or two on the first build there.
+**Tested so far:** Ubuntu 24.04, GCC 13, x64, by hand. Every push is also built and
+tested on Linux, Windows and macOS by GitHub Actions (`.github/workflows/ci.yml`);
+the badge of truth for the other two systems is the latest run there.
 
 ---
 
@@ -235,6 +237,7 @@ Command-line options:
 | `--root <folder>` | Folder containing `assets/` and `config/`, if it cannot be found automatically. The `TBR_STUDIO_ROOT` environment variable does the same |
 | `--brand <file>` | Use a different brand profile |
 | `--list-presets` | Print the output formats |
+| `--screenshot <file.png>` | Open the interface, save a picture of it and exit (used by the automated build) |
 | `--version`, `--help` | |
 
 ## 6. Build from a terminal
@@ -332,6 +335,7 @@ branch); they refuse to compile against a different version.
 | Library | Used for | Licence |
 | --- | --- | --- |
 | FFmpeg | Reading and writing video and audio | LGPL 2.1+ |
+| dav1d | AV1 decoding (newer OBS and GPU recordings) | BSD 2-clause |
 | x264 | H.264 software encoding (optional, on by default) | GPL 2+ |
 | bgfx, bx, bimg | GPU rendering on Metal, Direct3D, Vulkan, OpenGL | BSD 2-clause |
 | SDL3 | Window and input | zlib |
@@ -341,7 +345,7 @@ branch); they refuse to compile against a different version.
 | libebur128 | Loudness measurement | MIT |
 | miniaudio | Audio preview output | MIT-0 |
 | nlohmann-json | Project and settings files | MIT |
-| CLI11, spdlog | Command line, logging | BSD 3-clause, MIT |
+| CLI11 | Command line | BSD 3-clause |
 | Catch2 | Tests | BSL 1.0 |
 
 `third_party/imgui_backends/` holds Dear ImGui's SDL3 platform files (MIT), kept in
@@ -360,7 +364,8 @@ assets/fonts/                       bundled fonts (SIL Open Font License)
 assets/brand/                       your logos go here
 assets/luts/, assets/sfx/           colour grades and sound bank (empty for now)
 shaders/                            bgfx shader sources
-src/core/                           exact time, output formats, brand profile
+src/core/                           exact time, output formats, brand profile, logging
+.github/workflows/ci.yml            builds and tests on Linux, Windows and macOS
 src/render/                         GPU device
 src/ui/                             Dear ImGui renderer for bgfx
 src/app/                            entry point, system check, application shell

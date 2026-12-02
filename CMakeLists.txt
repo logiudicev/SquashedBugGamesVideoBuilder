@@ -58,12 +58,18 @@ find_package(imgui CONFIG REQUIRED)
 find_package(implot CONFIG REQUIRED)
 find_package(Freetype REQUIRED)
 find_package(harfbuzz CONFIG REQUIRED)
-find_package(kissfft CONFIG REQUIRED)
-find_package(ebur128 CONFIG REQUIRED)
+find_package(kissfft CONFIG REQUIRED COMPONENTS float)
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(CLI11 CONFIG REQUIRED)
-find_package(spdlog CONFIG REQUIRED)
 find_path(MINIAUDIO_INCLUDE_DIR "miniaudio.h" REQUIRED)
+
+# libebur128 ships no CMake package. vcpkg's toolchain makes find_library pick
+# the copy that matches the build type.
+find_path(EBUR128_INCLUDE_DIR "ebur128.h" REQUIRED)
+find_library(EBUR128_LIBRARY NAMES ebur128 REQUIRED)
+add_library(tbr_ebur128 INTERFACE)
+target_include_directories(tbr_ebur128 SYSTEM INTERFACE "${EBUR128_INCLUDE_DIR}")
+target_link_libraries(tbr_ebur128 INTERFACE "${EBUR128_LIBRARY}")
 
 add_library(tbr_ffmpeg INTERFACE)
 target_include_directories(tbr_ffmpeg SYSTEM INTERFACE ${FFMPEG_INCLUDE_DIRS})
@@ -92,6 +98,8 @@ include(cmake/TbrShaders.cmake)
 add_library(tbr_core STATIC
   src/core/BrandConfig.cpp
   src/core/BrandConfig.hpp
+  src/core/Log.cpp
+  src/core/Log.hpp
   src/core/OutputPreset.cpp
   src/core/OutputPreset.hpp
   src/core/PathText.hpp
@@ -153,9 +161,8 @@ target_link_libraries(tbr_studio PRIVATE
   Freetype::Freetype
   harfbuzz::harfbuzz
   kissfft::kissfft
-  ebur128::ebur128
-  CLI11::CLI11
-  spdlog::spdlog)
+  tbr_ebur128
+  CLI11::CLI11)
 
 tbr_embed_shaders(tbr_studio
   NAME imgui_shaders

@@ -10,7 +10,6 @@
 
 #include <CLI/CLI.hpp>
 #include <SDL3/SDL_main.h>
-#include <spdlog/spdlog.h>
 
 #include <cstdio>
 #include <string>

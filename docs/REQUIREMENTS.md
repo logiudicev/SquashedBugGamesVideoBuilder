@@ -73,7 +73,7 @@ Versions are pinned by the manifest's baseline so every machine builds the same 
 | Loudness | libebur128 | MIT | ITU-R BS.1770 loudness and true-peak measurement |
 | Audio output | miniaudio | MIT-0 | Preview playback only |
 | Data files | nlohmann-json | MIT | Brand profile, projects, analysis cache |
-| Command line, logging | CLI11, spdlog | BSD 3-clause, MIT | |
+| Command line | CLI11 | BSD 3-clause | |
 | Tests | Catch2 | BSL 1.0 | |
 
 **Licence note on x264.** Linking x264 makes the built *program* GPL. That matters only

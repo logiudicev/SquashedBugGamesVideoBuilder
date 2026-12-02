@@ -25,6 +25,7 @@
         },
         "avcodec",
         "avformat",
+        "dav1d",
         {
           "name": "nvcodec",
           "platform": "(windows | linux) & x64"
@@ -61,8 +62,7 @@
           "platform": "linux"
         }
       ]
-    },
-    "spdlog"
+    }
   ],
   "default-features": [
     "x264"
