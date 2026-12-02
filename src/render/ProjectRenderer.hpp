@@ -26,6 +26,10 @@ struct RenderOptions {
     std::string encoderName;
     /// Platform interface areas to keep text out of.
     SafeZones safeZones = SafeZones::defaults();
+    /// A folder of recorded sounds to use in place of the built-in effects:
+    /// files whose names start with "whoosh", "impact" or "riser". Empty or
+    /// missing: the built-in ones.
+    std::filesystem::path soundFolder;
     /// Render only frames [firstFrame, firstFrame + frameCount). 0 count means to the end.
     std::int64_t firstFrame = 0;
     std::int64_t frameCount = 0;

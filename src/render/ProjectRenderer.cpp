@@ -272,9 +272,55 @@ private:
             // A different variation per effect, but always the same for the same id.
             std::uint64_t variation = 0;
             for (const char c : cut_->soundEffects[index].id) variation = variation * 131 + static_cast<unsigned char>(c);
-            it = effectSounds_.emplace(index, audio::synthesize(cut_->soundEffects[index].kind, variation)).first;
+            const SfxKind kind = cut_->soundEffects[index].kind;
+            audio::SfxSound sound = recordedEffect(kind, variation);
+            if (sound.samples.empty()) sound = audio::synthesize(kind, variation);
+            it = effectSounds_.emplace(index, std::move(sound)).first;
         }
         return it->second;
+    }
+
+    /// One of the user's own recordings for this kind of effect, or an empty
+    /// sound when there is none (or it cannot be read; that is reported once).
+    audio::SfxSound recordedEffect(SfxKind kind, std::uint64_t variation) {
+        if (options_.soundFolder.empty()) return {};
+        if (!recordedListed_) {
+            recordedListed_ = true;
+            std::error_code ec;
+            for (std::filesystem::directory_iterator it(options_.soundFolder, ec), end; !ec && it != end; it.increment(ec)) {
+                std::string name = pathToUtf8(it->path().filename());
+                for (char& c : name) {
+                    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+                }
+                for (const SfxKind each : {SfxKind::Whoosh, SfxKind::Impact, SfxKind::Riser}) {
+                    if (name.rfind(audio::sfxFilePrefix(each), 0) == 0 && it->is_regular_file(ec)) recordedFiles_[each].push_back(it->path());
+                }
+            }
+            for (auto& [each, files] : recordedFiles_) std::sort(files.begin(), files.end());
+        }
+        const auto found = recordedFiles_.find(kind);
+        if (found == recordedFiles_.end() || found->second.empty()) return {};
+        const std::filesystem::path& file = found->second[variation % found->second.size()];
+        auto cached = recordedSounds_.find(file);
+        if (cached == recordedSounds_.end()) {
+            audio::SfxSound sound;
+            std::string error;
+            const media::ProbeResult probed = media::probe(file);
+            if (!probed.ok()) {
+                error = probed.error;
+            } else if (auto reader = media::AudioReader::open(*probed.info, error)) {
+                // Read at most a little over the ten seconds an effect may last.
+                std::vector<float> samples(static_cast<std::size_t>(48000) * 12 * 2);
+                const std::size_t got = reader->read(samples.data(), samples.size() / 2);
+                samples.resize(got * 2);
+                error = reader->error();
+                if (error.empty()) sound = audio::prepareRecorded(kind, std::move(samples));
+                if (error.empty() && sound.samples.empty()) error = "it is silent";
+            }
+            if (!error.empty()) report_.warnings.push_back("Sound " + pathToUtf8(file.filename()) + " not used: " + error);
+            cached = recordedSounds_.emplace(file, std::move(sound)).first;
+        }
+        return cached->second;
     }
 
     /// `transparent` reports whether the picture has see-through parts. One
@@ -933,6 +979,9 @@ private:
     std::int64_t nextAudioFrame_ = -1;
     std::vector<float> musicMix_, effectsMix_;
     std::map<std::size_t, audio::SfxSound> effectSounds_;
+    bool recordedListed_ = false;
+    std::map<SfxKind, std::vector<std::filesystem::path>> recordedFiles_;
+    std::map<std::filesystem::path, audio::SfxSound> recordedSounds_;
     float duckLevel_ = 0.0f;
 };
 

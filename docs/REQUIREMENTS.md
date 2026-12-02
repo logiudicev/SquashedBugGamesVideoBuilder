@@ -292,7 +292,7 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 
 | Id | Requirement | Status |
 | --- | --- | --- |
-| FR-6.1 | A sound bank in folders by kind: risers, whooshes, impacts, stingers. Your own sounds can be added by dropping files into the folders. | Whooshes, impacts and risers are synthesized by the program, so nothing has to be licensed or supplied; loading your own files M7 |
+| FR-6.1 | A sound bank in folders by kind: risers, whooshes, impacts, stingers. Your own sounds can be added by dropping files into the folders. | Whooshes, impacts and risers are synthesized by the program, so nothing has to be licensed or supplied. Done: files in `assets/sfx/` named `whoosh*`, `impact*` or `riser*` replace them, trimmed, leveled and aligned automatically |
 | FR-6.2 | Automatic placement: risers ending on section changes, whooshes centered on whip pans and zoom punches, impacts on title slams and the strongest cuts. Placement is seeded, lockable and editable like everything else. | Automatic placement and locking done; editing placements in the interface M7 |
 | FR-6.3 | Four buses: music, game audio, trailer effects, voice-over; each with level, mute and solo. | Music and per-clip game levels done; a mixer panel with mute and solo M7 |
 | FR-6.4 | Automatic ducking of music under impacts and voice-over, with adjustable depth, attack and release. | Done with fixed settings (6 dB, 5 ms down, 300 ms back) |

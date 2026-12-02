@@ -453,6 +453,7 @@ int main(int argc, char** argv) {
             if (!zones.warning.empty()) std::fprintf(stderr, "warning: %s\n", zones.warning.c_str());
             options.safeZones = std::move(zones.zones);
         }
+        if (resourceRoot) options.soundFolder = *resourceRoot / "assets" / "sfx";
         options.encoderName = renderEncoder;
         options.firstFrame = renderFirst;
         options.frameCount = renderCount;

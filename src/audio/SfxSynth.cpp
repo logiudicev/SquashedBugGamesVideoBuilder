@@ -118,4 +118,58 @@ SfxSound synthesize(SfxKind kind, std::uint64_t variation) {
     }
 }
 
+SfxSound prepareRecorded(SfxKind kind, std::vector<float> samples) {
+    SfxSound sound;
+    const auto frames = static_cast<std::int64_t>(samples.size() / 2);
+    const auto level = [&](std::int64_t frame) {
+        return std::max(std::abs(samples[static_cast<std::size_t>(frame) * 2]), std::abs(samples[static_cast<std::size_t>(frame) * 2 + 1]));
+    };
+    float peak = 0.0f;
+    for (std::int64_t i = 0; i < frames; ++i) peak = std::max(peak, level(i));
+    if (peak < 1e-4f) return sound;
+
+    // Cut silence: anything more than 50 dB under the peak.
+    const float floor = peak * 0.003f;
+    std::int64_t first = 0, last = frames - 1;
+    while (first < last && level(first) < floor) ++first;
+    while (last > first && level(last) < floor) --last;
+    const std::int64_t maxFrames = 48000 * 10;
+    const std::int64_t count = std::min(last - first + 1, maxFrames);
+
+    // The built-in effects peak at about 0.8 of full scale.
+    const float gain = 0.8f / peak;
+    sound.samples.resize(static_cast<std::size_t>(count) * 2);
+    for (std::int64_t i = 0; i < count; ++i) {
+        // A few milliseconds of fade at both ends, so a hard cut cannot click.
+        const std::int64_t edge = std::min(i, count - 1 - i);
+        const float fade = std::min(1.0f, static_cast<float>(edge) / 96.0f);
+        for (std::size_t c = 0; c < 2; ++c) {
+            sound.samples[static_cast<std::size_t>(i) * 2 + c] = samples[static_cast<std::size_t>(first + i) * 2 + c] * gain * fade;
+        }
+    }
+    switch (kind) {
+        case SfxKind::Impact: sound.anchor = 0; break;
+        case SfxKind::Riser: sound.anchor = count; break;
+        case SfxKind::Whoosh: {
+            std::int64_t loudest = 0;
+            float best = 0.0f;
+            for (std::int64_t i = 0; i < count; ++i) {
+                if (level(first + i) > best) best = level(first + i), loudest = i;
+            }
+            sound.anchor = loudest;
+            break;
+        }
+    }
+    return sound;
+}
+
+const char* sfxFilePrefix(SfxKind kind) {
+    switch (kind) {
+        case SfxKind::Whoosh: return "whoosh";
+        case SfxKind::Impact: return "impact";
+        case SfxKind::Riser: return "riser";
+    }
+    return "";
+}
+
 }  // namespace tbr::audio

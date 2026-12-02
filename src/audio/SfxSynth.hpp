@@ -23,4 +23,16 @@ struct SfxSound {
 /// sound copied. The same arguments always give the same samples.
 [[nodiscard]] SfxSound synthesize(SfxKind kind, std::uint64_t variation = 0);
 
+/// Prepares a recorded sound (interleaved stereo at 48 kHz) for use as an
+/// effect of the given kind: silence is cut from both ends, the level is set
+/// to match the built-in effects, and the anchor is found: the loudest moment
+/// of a whoosh, the start of an impact, the end of a riser. Sounds longer
+/// than ten seconds are cut there with a short fade. Returns an empty sound
+/// if `samples` is silent.
+[[nodiscard]] SfxSound prepareRecorded(SfxKind kind, std::vector<float> samples);
+
+/// "whoosh", "impact" or "riser": what a sound file's name must start with to
+/// be used for that kind of effect.
+[[nodiscard]] const char* sfxFilePrefix(SfxKind kind);
+
 }  // namespace tbr::audio

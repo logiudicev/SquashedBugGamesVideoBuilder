@@ -305,6 +305,7 @@ void Editor::ensureRenderer() {
     RenderOptions options;
     options.cutId = session_.cut().id;
     options.preset = preset();
+    if (!options_.root.empty()) options.soundFolder = options_.root / "assets" / "sfx";
     // The preview is the same picture at a smaller size.
     const double scale = static_cast<double>(kPreviewLongSide) / std::max(options.preset.width, options.preset.height);
     options.preset.width = std::max(2, static_cast<int>(std::lround(options.preset.width * scale / 2.0)) * 2);

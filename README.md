@@ -466,6 +466,26 @@ To finish setting it up:
 4. Run `tbr_studio --doctor` to confirm, or press **Reload from disk** in the
    Brand Profile panel.
 
+### Your own sound effects
+
+The whooshes, impacts and risers are made by the program, so nothing has to be
+supplied. To use your own instead, drop sound files (WAV, MP3, OGG, FLAC, M4A)
+into `assets/sfx/` with names that start with the kind of effect:
+
+```
+assets/sfx/whoosh_fast.wav
+assets/sfx/impact_metal.wav
+assets/sfx/impact_deep.wav
+assets/sfx/riser_long.wav
+```
+
+Nothing else is needed. Silence at the ends is cut off, the level is matched to
+the rest of the mix, and each sound is lined up for its job: a whoosh's loudest
+moment lands on the cut, an impact starts on it, and a riser ends on it. With
+several files of one kind, the edit varies between them. A kind with no files
+keeps the built-in sound, and a file that cannot be read is skipped with a
+warning in the export report. Only use sounds you have the rights to.
+
 The bundled fonts and their licenses are described in
 [`assets/fonts/README.md`](assets/fonts/README.md). All are under the SIL Open Font
 License, which permits commercial use in trailers and advertising.
@@ -548,7 +568,7 @@ config/brand_config.json            global brand profile
 assets/fonts/                       bundled fonts (SIL Open Font License)
 assets/brand/                       your logos go here
 assets/luts/                        color grades (.cube): Arcade Punch, Gritty Metal; add your own
-assets/sfx/                         sound bank (empty for now)
+assets/sfx/                         your own sound effects (optional)
 shaders/                            bgfx shader sources
 src/core/                           exact time, output formats, brand profile, logging
 .github/workflows/ci.yml            builds and tests on Linux, Windows and macOS

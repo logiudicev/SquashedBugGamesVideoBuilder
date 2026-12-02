@@ -128,3 +128,37 @@ TEST_CASE("synthesized effects have the right shape and are repeatable", "[sound
     CHECK(synthesize(SfxKind::Impact, 1).samples == impact.samples);
     CHECK(synthesize(SfxKind::Impact, 2).samples != impact.samples);
 }
+
+TEST_CASE("a recorded sound is trimmed, leveled and anchored for its kind", "[sound]") {
+    // Half a second of silence, a burst that swells to its loudest at 0.3 s
+    // and dies away by 0.5 s, then more silence.
+    std::vector<float> recorded(static_cast<std::size_t>(48000) * 2 * 2, 0.0f);
+    const int start = 24000, length = 24000, loudest = 14400;
+    for (int i = 0; i < length; ++i) {
+        const double envelope = i < loudest ? static_cast<double>(i) / loudest : 1.0 - static_cast<double>(i - loudest) / (length - loudest);
+        const auto v = static_cast<float>(0.25 * envelope * std::sin(2.0 * std::numbers::pi * 440.0 * i / 48000.0));
+        recorded[static_cast<std::size_t>(start + i) * 2] = v;
+        recorded[static_cast<std::size_t>(start + i) * 2 + 1] = v;
+    }
+
+    const SfxSound whoosh = prepareRecorded(SfxKind::Whoosh, recorded);
+    const auto frames = static_cast<std::int64_t>(whoosh.samples.size() / 2);
+    // The silence is gone, give or take the quiet head and tail of the burst.
+    CHECK(frames > 20000);
+    CHECK(frames <= length);
+    float peak = 0.0f;
+    for (const float v : whoosh.samples) peak = std::max(peak, std::abs(v));
+    CHECK(peak == Approx(0.8f).margin(0.01f));
+    // The whoosh lands on its loudest moment, 0.3 s into the burst.
+    CHECK(std::abs(whoosh.anchor - (loudest - (length - frames) / 2)) < 2400);
+    CHECK(whoosh.samples.front() == 0.0f);
+
+    CHECK(prepareRecorded(SfxKind::Impact, recorded).anchor == 0);
+    const SfxSound riser = prepareRecorded(SfxKind::Riser, recorded);
+    CHECK(riser.anchor == static_cast<std::int64_t>(riser.samples.size() / 2));
+
+    // Silence is no sound at all; a very long recording is cut at ten seconds.
+    CHECK(prepareRecorded(SfxKind::Impact, std::vector<float>(96000, 0.0f)).samples.empty());
+    CHECK(prepareRecorded(SfxKind::Impact, std::vector<float>(static_cast<std::size_t>(48000) * 2 * 15, 0.5f)).samples.size() ==
+          static_cast<std::size_t>(48000) * 2 * 10);
+}
