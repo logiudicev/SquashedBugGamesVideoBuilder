@@ -824,6 +824,15 @@ void Editor::projectInspector() {
         ImGui::TextWrapped("%s", fileLabel(project.music).c_str());
     }
     if (ImGui::Button("Choose...")) showDialog(DialogKind::ChooseMusic);
+    {
+        // The other two faders of the mix; the music's own is below.
+        float game = static_cast<float>(project.gameSoundGainDb), effects = static_cast<float>(project.effectsGainDb);
+        bool changed = ImGui::SliderFloat("Game sound", &game, -40.0f, 12.0f, "%+.1f dB");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Raises or lowers the captures' own sound in every shot at once.\nEach shot also has its own level.");
+        changed |= ImGui::SliderFloat("Effects", &effects, -40.0f, 12.0f, "%+.1f dB");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Raises or lowers all whooshes, impacts and risers at once.\nThe finished mix is still brought to -14 LUFS on export.");
+        if (changed) session_.setMix(game, effects, true);
+    }
     if (!project.music.empty()) {
         ImGui::SameLine();
         if (ImGui::Button("Remove##music")) session_.setMusic({}, project.musicGainDb, Time{});

@@ -199,6 +199,10 @@ struct Project {
     std::uint64_t seed = 1;
     std::filesystem::path music;     ///< May be empty.
     double musicGainDb = 0.0;
+    /// Overall levels on top of each clip's and each effect's own: the game's
+    /// sound from the captures, and the trailer effects (whooshes, impacts).
+    double gameSoundGainDb = 0.0;
+    double effectsGainDb = 0.0;
     Time musicIn{};                  ///< Where in the track the edit starts.
     MusicCredit musicCredit;
     std::vector<ProjectSource> sources;

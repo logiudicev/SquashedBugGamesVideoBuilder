@@ -393,6 +393,13 @@ bool EditSession::setEndCard(const EndCard& endCard, bool coalesce) {
     return commit();
 }
 
+bool EditSession::setMix(double gameSoundGainDb, double effectsGainDb, bool coalesce) {
+    begin("Change levels", coalesce);
+    project_.gameSoundGainDb = gameSoundGainDb;
+    project_.effectsGainDb = effectsGainDb;
+    return commit();
+}
+
 bool EditSession::setMusic(const fs::path& file, double gainDb, Time musicIn, bool coalesce) {
     begin("Change music", coalesce);
     project_.music = file;

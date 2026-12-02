@@ -210,6 +210,12 @@ Project readProject(const Node& root, const fs::path& baseDir) {
         if (!seed.raw().is_number_unsigned()) seed.fail("must be a whole number of 0 or more");
         project.seed = seed.raw().get<std::uint64_t>();
     }
+    if (root.has("mix")) {
+        const Node mix = root.at("mix");
+        mix.requireObject();
+        project.gameSoundGainDb = mix.number("game_sound_gain_db", -96.0, 24.0, 0.0);
+        project.effectsGainDb = mix.number("effects_gain_db", -96.0, 24.0, 0.0);
+    }
     if (root.has("music")) {
         const Node music = root.at("music");
         music.requireObject();
@@ -340,6 +346,9 @@ const Cut* Project::findCut(const std::string& id) const {
 
 std::string validateProject(const Project& project) {
     if (!project.frameRate.exact()) return "frame_rate is not a supported frame rate";
+    for (const double level : {project.gameSoundGainDb, project.effectsGainDb}) {
+        if (!(level >= -96.0 && level <= 24.0)) return "mix levels must be between -96 and 24 dB";
+    }
     std::set<std::string> sourceIds;
     for (std::size_t i = 0; i < project.sources.size(); ++i) {
         const ProjectSource& source = project.sources[i];
@@ -472,6 +481,7 @@ std::string projectToJson(const Project& project, const fs::path& baseDir) {
     root["name"] = project.name;
     root["frame_rate"] = {project.frameRate.num, project.frameRate.den};
     root["seed"] = project.seed;
+    root["mix"] = {{"game_sound_gain_db", project.gameSoundGainDb}, {"effects_gain_db", project.effectsGainDb}};
     root["music"] = {{"file", relativeTo(project.music, baseDir)},
                      {"gain_db", project.musicGainDb},
                      {"in_ticks", project.musicIn.ticks()},

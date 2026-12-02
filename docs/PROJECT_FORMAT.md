@@ -25,6 +25,7 @@ example `cuts[0].clips[1] starts at frame 5, before the previous clip ends at fr
   "name": "Launch trailer",
   "frame_rate": [60, 1],
   "seed": 1,
+  "mix": { "game_sound_gain_db": 0, "effects_gain_db": 0 },
   "music": { "file": "music/theme.wav", "gain_db": 0, "in_ticks": 0 },
   "sources": [
     { "id": "boss", "file": "captures/boss.mp4", "pixel_art": true, "hud_crop": 1.05 }
@@ -70,6 +71,7 @@ tbr_studio render trailer.tbrproj frame.png --preset 16x9-2160p --still 45
 | `name` | Shown in the interface | `"Untitled"` |
 | `frame_rate` | `[numerator, denominator]`: `[60, 1]`, `[30, 1]`, `[60000, 1001]`, ... | `[60, 1]` |
 | `seed` | Seed for the automatic editor | `1` |
+| `mix` | `game_sound_gain_db` and `effects_gain_db` (-96 to 24): overall levels for the captures' own sound and for the trailer effects, on top of each clip's and each effect's own level | `0` each |
 | `music` | `file`, `gain_db`, `in_ticks` (where in the track the edit starts), and `credit`: `{"show", "title", "artist", "album"}`, shown in the bottom-left corner for five seconds near the start | none |
 | `sources` | The capture files | |
 | `cuts` | The edits. A project can hold several, for example a trailer and a short loop | |

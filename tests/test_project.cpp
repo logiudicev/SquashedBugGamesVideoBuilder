@@ -19,6 +19,8 @@ Project sample(const fs::path& dir) {
     project.seed = 18446744073709551615ull;  // the largest seed must survive a round trip
     project.music = dir / "music" / "theme.wav";
     project.musicGainDb = -3.5;
+    project.gameSoundGainDb = -6.0;
+    project.effectsGainDb = 2.5;
     project.musicIn = Time{123456789};
     project.musicCredit = {true, "We're Comin' For Ya", "Vincent Renzo LoGiudice", "Titans: Blood Rage OST"};
     project.sources.push_back({"boss", dir / "captures" / "boss fight.mp4", true, 1.08, ColorOverride::BT601, RangeOverride::Full, {}, {}});

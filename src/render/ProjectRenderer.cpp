@@ -222,7 +222,7 @@ public:
                 }
                 const std::size_t got = player.audio->read(scratch_.data(), count);
                 if (!player.audio->error().empty()) return player.audio->error();
-                const float gain = decibelsToGain(clip->gameAudioGainDb);
+                const float gain = decibelsToGain(clip->gameAudioGainDb + project_.gameSoundGainDb);
                 // A 5 ms fade at each end of the clip prevents clicks at cuts.
                 constexpr std::int64_t kFade = 240;
                 for (std::size_t i = 0; i < got; ++i) {
@@ -240,7 +240,7 @@ public:
             const audio::SfxSound& sound = effectSound(e);
             const std::int64_t start = audioIndexOfFrame(effect.timelineFrame) - sound.anchor;
             const std::int64_t from = std::max(begin, start), to = std::min(end, start + sound.frames());
-            const float gain = decibelsToGain(effect.gainDb);
+            const float gain = decibelsToGain(effect.gainDb + project_.effectsGainDb);
             for (std::int64_t at = from; at < to; ++at) {
                 const auto in = static_cast<std::size_t>(at - start), o = static_cast<std::size_t>(at - begin);
                 effectsMix_[o * 2] += sound.samples[in * 2] * gain;

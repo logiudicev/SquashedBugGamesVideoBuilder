@@ -227,3 +227,15 @@ TEST_CASE("saving, the modified flag and autosave recovery", "[edit]") {
     CHECK(other.open(dir / "missing.tbrproj"));
     fs::remove_all(dir);
 }
+
+TEST_CASE("overall mix levels are edited, undone and range-checked", "[session]") {
+    EditSession session;
+    REQUIRE(session.setMix(-6.0, 3.0));
+    CHECK(session.project().gameSoundGainDb == -6.0);
+    CHECK(session.project().effectsGainDb == 3.0);
+    CHECK_FALSE(session.setMix(40.0, 0.0));           // out of range: refused, nothing changes
+    CHECK(session.project().gameSoundGainDb == -6.0);
+    session.undo();
+    CHECK(session.project().gameSoundGainDb == 0.0);
+    CHECK(session.project().effectsGainDb == 0.0);
+}
