@@ -29,7 +29,7 @@ public:
     [[nodiscard]] const std::string& error() const { return error_; }
     [[nodiscard]] const MediaInfo& info() const { return info_; }
 
-    /// How frames of this file should be interpreted for colour.
+    /// How frames of this file should be interpreted for color.
     [[nodiscard]] ColorMatrix matrix() const { return info_.video->matrix; }
     [[nodiscard]] ColorRange range() const { return info_.video->range; }
 

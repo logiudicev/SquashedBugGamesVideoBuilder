@@ -12,7 +12,7 @@ namespace {
 constexpr double kRate = 48000.0;
 constexpr double kTwoPi = 2.0 * std::numbers::pi;
 
-/// A resonant band-pass filter whose centre can move every sample.
+/// A resonant band-pass filter whose center can move every sample.
 struct BandPass {
     double low = 0, band = 0;
     double process(double in, double frequency, double resonance) {

@@ -20,7 +20,7 @@ struct LoudnessReport {
 /// Returns false for silence.
 [[nodiscard]] bool measureLoudness(std::span<const float> stereo, double& lufs, double& truePeakDb);
 
-/// Normalises to `targetLufs` and limits to `ceilingDbtp`, in place.
+/// Normalizes to `targetLufs` and limits to `ceilingDbtp`, in place.
 /// Streaming platforms play at about -14 LUFS; -1 dBTP leaves room for
 /// their re-encoding.
 [[nodiscard]] LoudnessReport master(std::vector<float>& stereo, double targetLufs = -14.0, double ceilingDbtp = -1.0);

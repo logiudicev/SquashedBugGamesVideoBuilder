@@ -29,26 +29,26 @@ AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
     }
 
     // Footage takes nearly all the time, so it gets 85 % of the progress bar.
-    std::vector<std::unique_ptr<analysis::FootageAnalysis>> analyses;
+    std::vector<std::unique_ptr<analysis::FootageAnalysis>> analyzes;
     std::vector<AutoEditSource> sources;
     const auto count = static_cast<double>(project.sources.size());
     for (std::size_t i = 0; i < project.sources.size(); ++i) {
         const ProjectSource& source = project.sources[i];
         const std::string stage = "Watching " + pathToUtf8(source.file.filename());
         if (!report(0.85 * static_cast<double>(i) / count, stage)) {
-            result.error = "cancelled";
+            result.error = "canceled";
             return result;
         }
         analysis::AnalyzeOptions analyze;
         analyze.masks = options.masks;
         analyze.progress = [&](double p) { return report(0.85 * (static_cast<double>(i) + p) / count, stage); };
-        analysis::AnalyzeResult analysed = analysis::analyzeFootageCached(source.file, options.cacheDir, analyze);
-        if (!analysed.ok()) {
-            result.error = analysed.error;
+        analysis::AnalyzeResult analyzed = analysis::analyzeFootageCached(source.file, options.cacheDir, analyze);
+        if (!analyzed.ok()) {
+            result.error = analyzed.error;
             return result;
         }
-        analyses.push_back(std::make_unique<analysis::FootageAnalysis>(std::move(*analysed.analysis)));
-        sources.push_back({source.id, analyses.back().get()});
+        analyzes.push_back(std::make_unique<analysis::FootageAnalysis>(std::move(*analyzed.analysis)));
+        sources.push_back({source.id, analyzes.back().get()});
     }
 
     AutoEditOptions edit;
@@ -64,7 +64,7 @@ AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
 
     if (!project.music.empty()) {
         if (!report(0.86, "Listening to the music")) {
-            result.error = "cancelled";
+            result.error = "canceled";
             return result;
         }
         const media::ProbeResult probed = media::probe(project.music);
@@ -102,7 +102,7 @@ AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
         }
     }
     if (!report(0.95, "Cutting")) {
-        result.error = "cancelled";
+        result.error = "canceled";
         return result;
     }
     AutoEditResult edited = autoEdit(sources, edit);

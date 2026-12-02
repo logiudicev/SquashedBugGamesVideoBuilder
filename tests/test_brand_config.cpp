@@ -14,7 +14,7 @@ namespace {
 const fs::path kRepo = TBR_SOURCE_DIR;
 }
 
-TEST_CASE("hex colours", "[brand]") {
+TEST_CASE("hex colors", "[brand]") {
     CHECK(parseHexColor("#C8102E") == Color{0xC8, 0x10, 0x2E, 0xFF});
     CHECK(parseHexColor("#c8102e80") == Color{0xC8, 0x10, 0x2E, 0x80});
     CHECK_FALSE(parseHexColor("C8102E"));

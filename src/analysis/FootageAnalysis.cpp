@@ -186,7 +186,7 @@ AnalyzeResult analyzeFootage(const fs::path& file, const AnalyzeOptions& options
         ++decoded;
         if (options.progress && decoded % 60 == 0 && duration > Time{}) {
             if (!options.progress(std::clamp(pts.seconds() / duration.seconds(), 0.0, 1.0) * 0.9)) {
-                result.error = "cancelled";
+                result.error = "canceled";
                 return result;
             }
         }

@@ -175,7 +175,7 @@ std::string MediaInfo::describe() const {
                             v.variableFrameRate ? std::format(" (variable; container says {:.3f})",
                                                               v.nominalRate.perSecond())
                                                 : std::string{});
-        text += std::format("  colour:    {}{}, {} range{}{}\n", name(v.matrix), v.matrixGuessed ? " (assumed)" : "",
+        text += std::format("  color:    {}{}, {} range{}{}\n", name(v.matrix), v.matrixGuessed ? " (assumed)" : "",
                             name(v.range), v.rangeGuessed ? " (assumed)" : "", v.hdr ? ", HDR" : "");
         if (v.rotationDegrees != 0) text += std::format("  rotation:  {} degrees\n", v.rotationDegrees);
         if (v.interlaced) text += "  interlaced\n";

@@ -1,4 +1,4 @@
-// The whole automatic-edit pipeline for a project: analyse every capture
+// The whole automatic-edit pipeline for a project: analyze every capture
 // (using the cache), find the music's beats, and build the cut. Runs without
 // touching the GPU, so it can be called from a worker thread or the command line.
 #pragma once
@@ -18,7 +18,7 @@ struct AutoEditJobOptions {
     Project project;                      ///< A copy: the caller may keep editing.
     std::size_t cutIndex = 0;             ///< Which cut locked items are kept from.
     bool keepLocked = true;
-    std::filesystem::path cacheDir;       ///< Where footage analyses are stored.
+    std::filesystem::path cacheDir;       ///< Where footage analyzes are stored.
     PacingProfile profile = PacingProfile::Trailer;
     std::uint64_t seed = 1;
     double bodySeconds = 0.0;

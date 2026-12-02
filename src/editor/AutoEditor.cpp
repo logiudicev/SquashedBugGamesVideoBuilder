@@ -265,7 +265,7 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
             std::sort(remaining.begin(), remaining.end(), [](const Slot& a, const Slot& b) { return a.start < b.start; });
             slots = std::move(remaining);
         }
-        // A sliver left beside a locked clip is too short to read: give it to a neighbour.
+        // A sliver left beside a locked clip is too short to read: give it to a neighbor.
         const std::int64_t shortest = std::max<std::int64_t>(1, rate.indexAt(Time::fromSecondsRounded(0.2)));
         for (std::size_t i = 0; i < slots.size();) {
             Slot& slot = slots[i];
@@ -358,7 +358,7 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
                 Time in;
                 if (!placeAround(footage, used, candidate.source, candidate.peak, length, in)) continue;
                 double cost = std::fabs(candidate.score - want[index]);
-                // Avoid the same capture twice in a row: neighbours on the timeline.
+                // Avoid the same capture twice in a row: neighbors on the timeline.
                 if (index > 0 && slotSource[index - 1] == static_cast<int>(candidate.source)) cost += 0.2;
                 if (index + 1 < slots.size() && slotSource[index + 1] == static_cast<int>(candidate.source)) cost += 0.2;
                 cost += random.range(0.0, 0.12);  // the seed's say in the matter
@@ -393,7 +393,7 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
         for (const char* shape : {"9:16", "1:1", "4:5"}) clip.framing[shape] = framing;
     }
 
-    // --- assemble: clips end to end; an unfilled slot is absorbed by its neighbour --------
+    // --- assemble: clips end to end; an unfilled slot is absorbed by its neighbor --------
     int number = 0;
     for (std::size_t i = 0; i < slots.size(); ++i) {
         const Slot& slot = slots[i];

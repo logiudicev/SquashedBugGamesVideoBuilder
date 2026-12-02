@@ -104,7 +104,7 @@ TEST_CASE("the limiter never lets a sample past the ceiling and leaves quiet sou
     CHECK(audio[2000] == original[2000]);
 }
 
-TEST_CASE("synthesised effects have the right shape and are repeatable", "[sound]") {
+TEST_CASE("synthesized effects have the right shape and are repeatable", "[sound]") {
     const SfxSound whoosh = synthesize(SfxKind::Whoosh, 1), impact = synthesize(SfxKind::Impact, 1), riser = synthesize(SfxKind::Riser, 1);
     for (const SfxSound* sound : {&whoosh, &impact, &riser}) {
         REQUIRE(sound->frames() > 4800);

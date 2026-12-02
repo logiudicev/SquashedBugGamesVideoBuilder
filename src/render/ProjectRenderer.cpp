@@ -129,7 +129,7 @@ public:
             if (lut.ok()) {
                 compositor_.setGrade(*lut.lut);
             } else {
-                report_.warnings.push_back("Colour grade not applied: " + lut.error);
+                report_.warnings.push_back("Color grade not applied: " + lut.error);
             }
         }
         studioLogo_ = loadLogo(brand_.studioLogo, "Studio logo", studioLogoTransparent_);
@@ -256,7 +256,7 @@ public:
             out[i * 2 + 1] += musicMix_[i * 2 + 1] * duck + effectsMix_[i * 2 + 1];
         }
         // For the preview, which is not mastered: keep the sum in range.
-        // Export replaces this with loudness normalisation and a limiter.
+        // Export replaces this with loudness normalization and a limiter.
         for (float& sample : out) sample = std::clamp(sample, -4.0f, 4.0f);
         return {};
     }
@@ -463,7 +463,7 @@ private:
         // A wide, soft shadow lifts text off busy footage without a hard edge.
         style.text.shadowBlur = size * (title || callout ? 0.22f : 0.30f);
         style.text.shadowOffsetY = size * 0.035f;
-        style.text.align = graphics::TextAlign::Centre;
+        style.text.align = graphics::TextAlign::Center;
         style.fill = toRgba(brand_.text);
         style.outline = toRgba(brand_.shadow, 0.0f);
         style.shadow = toRgba(brand_.shadow, 0.9f);
@@ -521,9 +521,9 @@ private:
         y = static_cast<float>(py);
     }
 
-    /// `scale` enlarges the finished text about its centre and `offsetY`
+    /// `scale` enlarges the finished text about its center and `offsetY`
     /// moves it; both are for animation and are 1 and 0 at rest.
-    void drawTextBlock(const std::string& content, Style style, float centreX, float top, float opacity, bool fitWidth,
+    void drawTextBlock(const std::string& content, Style style, float centerX, float top, float opacity, bool fitWidth,
                        float scale = 1.0f, float offsetY = 0.0f) {
         // Shrink a line that would not fit between the safe margins.
         if (fitWidth) {
@@ -545,7 +545,7 @@ private:
         }
         const TextEntry* entry = text(content, style);
         if (!entry) return;
-        const float x = std::round(centreX - entry->metrics.blockWidth / 2.0f) + static_cast<float>(entry->metrics.offsetX);
+        const float x = std::round(centerX - entry->metrics.blockWidth / 2.0f) + static_cast<float>(entry->metrics.offsetX);
         const float y = std::round(top + offsetY) + static_cast<float>(entry->metrics.offsetY);
         compositor_.drawText(entry->gpu, x, y, style.fill, style.outline, style.shadow, opacity, scale);
         lastBlockHeight_ = entry->metrics.blockHeight;
@@ -706,11 +706,11 @@ private:
         }
         drawTextBlock(overlay.text, style, x + metrics->blockWidth / 2.0f, y, alpha, false, scale, offsetY);
         if (overlay.style == "callout") {
-            // An accent bar wipes out from the centre beneath the words.
+            // An accent bar wipes out from the center beneath the words.
             const float grow = easeOut((local - fps * 0.08f) / (fps * 0.30f));
             const float barWidth = metrics->blockWidth * 0.62f * grow, barHeight = std::max(2.0f, std::round(7.0f * unit_ * static_cast<float>(overlay.scale)));
-            const float centre = x + metrics->blockWidth / 2.0f;
-            compositor_.drawFill({std::round(centre - barWidth / 2.0f), std::round(y + metrics->blockHeight + 6.0f * unit_), barWidth, barHeight},
+            const float center = x + metrics->blockWidth / 2.0f;
+            compositor_.drawFill({std::round(center - barWidth / 2.0f), std::round(y + metrics->blockHeight + 6.0f * unit_), barWidth, barHeight},
                                  toRgba(brand_.primary, leaving));
         }
     }
@@ -777,10 +777,10 @@ private:
                                  toRgba(brand_.primary, 0.38f * t * t * appear));
         }
 
-        const float centreX = w / 2.0f;
+        const float centerX = w / 2.0f;
         // --- the title: the logo if there is one, otherwise set in type ----
         // Measure the stack (title, rule, button) first, shrink the title if
-        // the frame is too short for it, and centre the stack in the space
+        // the frame is too short for it, and center the stack in the space
         // above the studio line.
         const float bottom = static_cast<float>(safe.y + safe.height);
         const float footer = 110.0f * unit_;  // kept clear for the studio line
@@ -824,11 +824,11 @@ private:
         if (gameLogo_.valid()) {
             const float sw = logoWidth * slam, sh = logoHeight * slam;
             compositor_.drawImage(gameLogo_, {0, 0, static_cast<float>(gameLogo_.width), static_cast<float>(gameLogo_.height)},
-                                  {centreX - sw / 2, y + (logoHeight - sh) / 2, sw, sh}, ImageFilter::Smooth, appear);
+                                  {centerX - sw / 2, y + (logoHeight - sh) / 2, sw, sh}, ImageFilter::Smooth, appear);
             y += logoHeight;
             titleWidth = logoWidth;
         } else {
-            drawTextBlock(title, styleFor("title", titleScale), centreX, y, appear, false, slam);
+            drawTextBlock(title, styleFor("title", titleScale), centerX, y, appear, false, slam);
             y += lastBlockHeight_;
             titleWidth = lastBlockWidth_;
         }
@@ -837,7 +837,7 @@ private:
         y += 26.0f * unit_;
         const float rule = easeOut((static_cast<float>(cardFrame) - fps * 0.15f) / (fps * 0.45f));
         const float ruleWidth = std::min(titleWidth * 0.8f, safeWidth) * rule, ruleHeight = std::max(2.0f, std::round(6.0f * unit_));
-        compositor_.drawFill({std::round(centreX - ruleWidth / 2), std::round(y), ruleWidth, ruleHeight}, toRgba(brand_.primary));
+        compositor_.drawFill({std::round(centerX - ruleWidth / 2), std::round(y), ruleWidth, ruleHeight}, toRgba(brand_.primary));
         y += ruleHeight + 44.0f * unit_;
 
         // --- the call to action: dark type on a solid slab, like a button ----
@@ -865,11 +865,11 @@ private:
                 const float padX = cta.text.size * 0.85f, padY = cta.text.size * 0.55f;
                 const float slabWidth = textWidth + padX * 2, slabHeight = cta.text.size * 1.25f + padY * 2;
                 const float rise = (1.0f - arrive) * 30.0f * unit_;
-                compositor_.drawFill({std::round(centreX - slabWidth / 2), std::round(y + rise), std::round(slabWidth), std::round(slabHeight)},
+                compositor_.drawFill({std::round(centerX - slabWidth / 2), std::round(y + rise), std::round(slabWidth), std::round(slabHeight)},
                                      toRgba(brand_.secondary, std::min(1.0f, arrive * 1.5f)));
                 if (const TextEntry* entry = text(words, cta)) {
                     const float textTop = y + rise + (slabHeight - entry->metrics.blockHeight) / 2.0f;
-                    drawTextBlock(words, cta, centreX, textTop, std::min(1.0f, arrive * 1.5f), false);
+                    drawTextBlock(words, cta, centerX, textTop, std::min(1.0f, arrive * 1.5f), false);
                 }
             }
         }
@@ -880,18 +880,18 @@ private:
             const float markHeight = 100.0f * unit_;
             const float markWidth = markHeight * static_cast<float>(studioLogo_.width) / static_cast<float>(studioLogo_.height);
             compositor_.drawImage(studioLogo_, {0, 0, static_cast<float>(studioLogo_.width), static_cast<float>(studioLogo_.height)},
-                                  {std::round(centreX - markWidth / 2), std::round(bottom - markHeight), markWidth, markHeight},
+                                  {std::round(centerX - markWidth / 2), std::round(bottom - markHeight), markWidth, markHeight},
                                   ImageFilter::Smooth, late);
         } else if (!brand_.studioName.empty()) {
             Style studio = styleFor("small", 0.85);
             studio.text.tracking = 320.0f;
             studio.fill.a *= 0.85f;
-            drawTextBlock(upper(brand_.studioName), studio, centreX, bottom - 40.0f * unit_, late, true);
+            drawTextBlock(upper(brand_.studioName), studio, centerX, bottom - 40.0f * unit_, late, true);
         }
         if (!brand_.legalLine.empty()) {
             Style legal = styleFor("small", 0.6);
             legal.fill.a *= 0.6f;
-            drawTextBlock(brand_.legalLine, legal, centreX, bottom + 8.0f * unit_, late, true);
+            drawTextBlock(brand_.legalLine, legal, centerX, bottom + 8.0f * unit_, late, true);
         }
     }
 
@@ -973,7 +973,7 @@ std::string renderCut(const Project& project, const BrandConfig& brand, const st
     report.videoEncoder = writer->videoEncoderName();
 
     // Sound first: mix the whole range, then master it as one piece, because
-    // loudness is a property of the whole programme, not of a moment.
+    // loudness is a property of the whole program, not of a moment.
     std::vector<float> mixed, audio;
     std::vector<std::size_t> offsets;
     for (std::int64_t frame = first; frame < last; ++frame) {
@@ -987,7 +987,7 @@ std::string renderCut(const Project& project, const BrandConfig& brand, const st
     report.loudnessLufs = loudness.outputLufs;
     report.truePeakDb = loudness.truePeakDb;
     if (!loudness.measured) {
-        // Silent, or nearly: nothing to normalise, but still keep it legal.
+        // Silent, or nearly: nothing to normalize, but still keep it legal.
         for (float& sample : mixed) sample = std::clamp(sample, -1.0f, 1.0f);
     }
 
@@ -1000,7 +1000,7 @@ std::string renderCut(const Project& project, const BrandConfig& brand, const st
             return writer->error();
         }
         if (options.progress && ((frame - first) % 10 == 0 || frame + 1 == last)) {
-            if (!options.progress(static_cast<double>(frame + 1 - first) / static_cast<double>(last - first))) return "cancelled";
+            if (!options.progress(static_cast<double>(frame + 1 - first) / static_cast<double>(last - first))) return "canceled";
         }
     }
     if (!writer->finish()) return writer->error();

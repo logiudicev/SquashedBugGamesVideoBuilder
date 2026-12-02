@@ -30,12 +30,12 @@ void fill(Image& image, int x0, int y0, int x1, int y1, int r, int g, int b) {
 
 void drawTestPattern(Image& image, std::int64_t frameIndex, Rate rate) {
     const int w = image.width, h = image.height;
-    // Top 60 %: 75 % colour bars.
+    // Top 60 %: 75 % color bars.
     constexpr int bars[7][3] = {{191, 191, 191}, {191, 191, 0}, {0, 191, 191}, {0, 191, 0},
                                 {191, 0, 191},   {191, 0, 0},   {0, 0, 191}};
     const int barsBottom = h * 6 / 10;
     for (int i = 0; i < 7; ++i) fill(image, i * w / 7, 0, (i + 1) * w / 7, barsBottom, bars[i][0], bars[i][1], bars[i][2]);
-    // Next 15 %: a grey ramp from black to white.
+    // Next 15 %: a gray ramp from black to white.
     const int rampBottom = h * 75 / 100;
     for (int y = barsBottom; y < rampBottom; ++y) {
         std::uint8_t* p = image.row(y);

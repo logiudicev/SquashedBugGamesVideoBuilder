@@ -108,7 +108,7 @@ const char* GpuDevice::backendNames() { return "auto, vulkan, metal, d3d11, d3d1
 
 std::string GpuDevice::init(SDL_Window* window, const std::string& backend, bool vsync,
                             bgfx::CallbackI* callbacks) {
-    if (ready_) return "the GPU device is already initialised";
+    if (ready_) return "the GPU device is already initialized";
 
     bgfx::Init init;
     init.callback = callbacks ? callbacks : &g_quietCallbacks;
@@ -226,11 +226,11 @@ OffscreenProbe probeOffscreen4k() {
         if (frame < readyFrame) {
             probe.detail = "the read-back never completed";
         } else {
-            const std::size_t centre = (static_cast<std::size_t>(kHeight / 2) * kWidth + kWidth / 2) * 4;
+            const std::size_t center = (static_cast<std::size_t>(kHeight / 2) * kWidth + kWidth / 2) * 4;
             const std::size_t last = pixels.size() - 4;
             const float expected[4] = {0.2f, 0.4f, 0.6f, 1.0f};
             bool match = true;
-            for (const std::size_t at : {std::size_t{0}, centre, last}) {
+            for (const std::size_t at : {std::size_t{0}, center, last}) {
                 for (int c = 0; c < 4; ++c) {
                     if (std::fabs(halfToFloat(pixels[at + c]) - expected[c]) > 0.004f) match = false;
                 }

@@ -1,6 +1,6 @@
 // Trailer sound effects made from scratch: whooshes, impacts and risers.
 // Synthesising them means the studio ships with a usable sound bank that
-// needs no licence and sounds the same on every machine.
+// needs no license and sounds the same on every machine.
 #pragma once
 
 #include "core/Project.hpp"

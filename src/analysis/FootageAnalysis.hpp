@@ -50,7 +50,7 @@ struct FootageAnalysis {
 
 /// A good place to cut to: a peak of excitement.
 struct Moment {
-    Time peak{};        ///< Centre of the most intense window.
+    Time peak{};        ///< Center of the most intense window.
     double score = 0;   ///< Intensity around the peak, 0 to 1.
 };
 
@@ -72,9 +72,9 @@ struct AnalyzeResult {
 /// Decodes the whole file once. Takes roughly a tenth of its playing time.
 [[nodiscard]] AnalyzeResult analyzeFootage(const std::filesystem::path& file, const AnalyzeOptions& options = {});
 
-/// Loads a cached analysis of `file` from `cacheDir`, or analyses it and
+/// Loads a cached analysis of `file` from `cacheDir`, or analyzes it and
 /// stores the result there. The cache entry is tied to the file's size and
-/// modification time and to the masks, so changing either re-analyses.
+/// modification time and to the masks, so changing either re-analyzes.
 [[nodiscard]] AnalyzeResult analyzeFootageCached(const std::filesystem::path& file, const std::filesystem::path& cacheDir,
                                                  const AnalyzeOptions& options = {});
 

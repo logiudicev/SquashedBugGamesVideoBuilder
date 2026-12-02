@@ -119,8 +119,8 @@ CubeLutResult parseCubeLut(std::string_view text) {
         } else {
             double value[3];
             if (readNumbers(line, value) != 3) return fail("expected three numbers");
-            if (lut.size == 0) return fail("colour values appear before LUT_3D_SIZE");
-            if (lut.values.size() >= expected) return fail("more colour values than LUT_3D_SIZE allows");
+            if (lut.size == 0) return fail("color values appear before LUT_3D_SIZE");
+            if (lut.values.size() >= expected) return fail("more color values than LUT_3D_SIZE allows");
             for (const double v : value) lut.values.push_back(static_cast<float>(v));
         }
     }
@@ -129,7 +129,7 @@ CubeLutResult parseCubeLut(std::string_view text) {
         return result;
     }
     if (lut.values.size() != expected) {
-        result.error = "expected " + std::to_string(expected / 3) + " colour rows for size " + std::to_string(lut.size) +
+        result.error = "expected " + std::to_string(expected / 3) + " color rows for size " + std::to_string(lut.size) +
                        ", found " + std::to_string(lut.values.size() / 3);
         return result;
     }

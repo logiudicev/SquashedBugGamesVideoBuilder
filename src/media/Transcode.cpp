@@ -87,7 +87,7 @@ std::string transcode(const TranscodeOptions& options, TranscodeReport& report) 
         }
         if (options.progress && (index % 15 == 0 || index + 1 == frameCount)) {
             if (!options.progress(static_cast<double>(index + 1) / static_cast<double>(frameCount))) {
-                return "cancelled";
+                return "canceled";
             }
         }
     }

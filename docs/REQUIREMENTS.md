@@ -20,7 +20,7 @@ code and this document disagree, one of them is a bug.
 ## 1. Purpose and scope
 
 A standalone desktop program for Windows, macOS and Linux. You give it raw gameplay
-captures, a music track and a brand profile. It analyses the footage and the music,
+captures, a music track and a brand profile. It analyzes the footage and the music,
 proposes a beat-synced edit, lets you adjust anything you disagree with, and exports
 finished masters for every common aspect ratio, at up to 4K, with mixed and mastered sound.
 
@@ -43,32 +43,32 @@ enforces. Each one is something an experienced trailer editor does by hand.
 | No repeated or near-identical shots | The editor never uses overlapping source ranges twice and spreads shots across source files. |
 | Transitions are rare and motivated | Hard cuts are the default. Whip pans, glitches and flashes are reserved for section changes and are limited per video. |
 | Motion is eased | Text, logos and camera moves use easing curves and sub-pixel positions. Nothing moves linearly or jumps by whole pixels. |
-| Type is restrained | Two typefaces, a fixed size scale, brand colours only, consistent margins inside the title-safe area of each format. |
-| One colour grade | The whole video shares one look (LUT, contrast, optional grain and vignette), so clips from different sessions match. |
+| Type is restrained | Two typefaces, a fixed size scale, brand colors only, consistent margins inside the title-safe area of each format. |
+| One color grade | The whole video shares one look (LUT, contrast, optional grain and vignette), so clips from different sessions match. |
 | Pixel art stays sharp | Sources flagged as pixel art are scaled with an integer-aware filter, never blurred by plain bilinear scaling. |
-| Blacks are black | Colour range and matrix are converted explicitly and written into the output file's tags. |
+| Blacks are black | Color range and matrix are converted explicitly and written into the output file's tags. |
 | No banding | 16-bit float compositing, with dithering when reducing to 8-bit for the encoder. |
-| Sound is finished | Music ducks under impacts, transitions have sound, the mix is loudness-normalised and true-peak limited. |
+| Sound is finished | Music ducks under impacts, transitions have sound, the mix is loudness-normalized and true-peak limited. |
 | It ends properly | The end card holds over the music's tail; music fades or ends on a bar line, never mid-phrase. |
 | Nothing is cut off by the app | Text is kept out of each platform's interface overlay zones. |
-| The file is clean | Constant frame rate, correct colour tags, audio and video the same length to the sample, "fast start" for web playback. |
+| The file is clean | Constant frame rate, correct color tags, audio and video the same length to the sample, "fast start" for web playback. |
 
 ## 3. Technology stack
 
 All dependencies are free, open source, and fetched by vcpkg from `vcpkg.json`.
 Versions are pinned by the manifest's baseline so every machine builds the same code.
 
-| Area | Choice | Licence | Role |
+| Area | Choice | License | Role |
 | --- | --- | --- | --- |
 | Language | C++20 | | |
 | Build | CMake 3.25 or newer, presets, Ninja | | One build description for all three systems and for CLion |
 | Packages | vcpkg, manifest mode | MIT | Third-party libraries, pinned |
 | Decode, encode, containers | FFmpeg (libavformat, libavcodec, libswscale, libswresample) | LGPL 2.1+ | Reading every capture format; writing MP4 and MOV |
-| H.264 software encoder | x264, through FFmpeg | GPL 2+ | Best quality per bit for masters. See the licence note below |
+| H.264 software encoder | x264, through FFmpeg | GPL 2+ | Best quality per bit for masters. See the license note below |
 | GPU rendering | bgfx | BSD 2-clause | Compositing and effects on Metal, Direct3D, Vulkan or OpenGL from one shader source |
 | Window, input | SDL3 | zlib | Window, events, clipboard, file dialogs |
 | Interface | Dear ImGui (docking), ImPlot | MIT | Editor panels, timeline, waveforms |
-| Fonts | FreeType + HarfBuzz | FTL, MIT | Glyph rasterising at exact output size; kerning and shaping |
+| Fonts | FreeType + HarfBuzz | FTL, MIT | Glyph rasterizing at exact output size; kerning and shaping |
 | FFT | KissFFT | BSD 3-clause | Spectral analysis for beat detection |
 | Loudness | libebur128 | MIT | ITU-R BS.1770 loudness and true-peak measurement |
 | Audio output | miniaudio | MIT-0 | Preview playback only |
@@ -76,7 +76,7 @@ Versions are pinned by the manifest's baseline so every machine builds the same 
 | Command line | CLI11 | BSD 3-clause | |
 | Tests | Catch2 | BSL 1.0 | |
 
-**Licence note on x264.** Linking x264 makes the built *program* GPL. That matters only
+**License note on x264.** Linking x264 makes the built *program* GPL. That matters only
 if the program itself is distributed to others: then its source must be offered too.
 It places no condition whatsoever on the videos the program produces. For an in-house
 tool this is the normal choice. To build without it, see the README; exports then use
@@ -100,7 +100,7 @@ Each of these is a deliberate departure from the first draft of the specificatio
 
 2. **msdfgen removed; HarfBuzz added.** Distance-field fonts solve real-time scaling
    in games. An offline renderer knows the exact output size, so glyphs are
-   rasterised by FreeType at that size, with outlines made by FreeType's stroker.
+   rasterized by FreeType at that size, with outlines made by FreeType's stroker.
    That is sharper than a distance field at 4K. HarfBuzz adds correct kerning,
    which is the visible difference between amateur and professional title text.
 
@@ -230,9 +230,9 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 | --- | --- | --- |
 | FR-1.1 | Built-in formats: 16:9 (3840x2160, 1920x1080), 9:16 (2160x3840, 1080x1920), 1:1 (2160x2160, 1080x1080), 4:5 (2160x2700, 1080x1350). All dimensions even. | Done |
 | FR-1.2 | Custom formats can be added in a data file (for example a Steam capsule animation or a 21:9 banner). | M7 |
-| FR-1.3 | Reframing per clip and per format, one of: **Fill** (crop to fill, position adjustable), **Fit with blurred background** (whole frame centred over a blurred, darkened, enlarged copy of itself), **Tracked** (crop follows the action). | Fill and Fit done; Tracked in M7 |
-| FR-1.4 | Tracked framing follows the centre of on-screen activity, smoothed by a critically damped spring with a speed limit, so the crop never jitters and never whips. The path is stored in the project and can be overridden with keyframes. | M7 |
-| FR-1.5 | Scaling filter per source: **Smooth** (Lanczos-quality) or **Pixel-sharp** (nearest-neighbour to the nearest whole multiple, then a small smooth step to the final size, which avoids uneven pixel widths). | Done (Catmull-Rom; anti-aliased nearest neighbour) |
+| FR-1.3 | Reframing per clip and per format, one of: **Fill** (crop to fill, position adjustable), **Fit with blurred background** (whole frame centered over a blurred, darkened, enlarged copy of itself), **Tracked** (crop follows the action). | Fill and Fit done; Tracked in M7 |
+| FR-1.4 | Tracked framing follows the center of on-screen activity, smoothed by a critically damped spring with a speed limit, so the crop never jitters and never whips. The path is stored in the project and can be overridden with keyframes. | M7 |
+| FR-1.5 | Scaling filter per source: **Smooth** (Lanczos-quality) or **Pixel-sharp** (nearest-neighbor to the nearest whole multiple, then a small smooth step to the final size, which avoids uneven pixel widths). | Done (Catmull-Rom; anti-aliased nearest neighbor) |
 | FR-1.6 | Safe-zone guides in the preview for each platform, loaded from `config/safe_zones.json`. Text layouts keep inside them automatically. | M7 |
 | FR-1.7 | Text and logo layouts are defined once with anchors and may be overridden per format, because a 16:9 layout does not survive a 9:16 crop. | Anchors and per-shape safe areas done; per-format overrides M3 |
 
@@ -240,7 +240,7 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 
 | Id | Requirement | Status |
 | --- | --- | --- |
-| FR-2.1 | A global brand profile, `config/brand_config.json`: studio and game names and logos, calls to action, feature callouts, platform badges, colours, fonts, default LUT, end-card settings. Paths are relative to the file. | Done |
+| FR-2.1 | A global brand profile, `config/brand_config.json`: studio and game names and logos, calls to action, feature callouts, platform badges, colors, fonts, default LUT, end-card settings. Paths are relative to the file. | Done |
 | FR-2.2 | The profile is validated on load. Errors name the offending key. Missing logos are warnings, not failures. | Done |
 | FR-2.3 | The profile is editable in the interface and saved atomically. | Save and reload done; editing in the interface M7 (edit the JSON until then) |
 | FR-2.4 | A project may override any brand value without changing the global profile. | M3 |
@@ -254,12 +254,12 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 
 | Id | Requirement | Status |
 | --- | --- | --- |
-| FR-3.1 | Each source is analysed once at low resolution. For every quarter second: motion amount, flash intensity (sudden brightness change), audio transient strength, and where in the frame the activity is. | Done |
-| FR-3.2 | Ignore masks: rectangles excluded from analysis so that health bars, timers and counters do not register as action. Presets (none, top and bottom bars, corners) and a mask editor. Masks are stored per source and can be saved as a named preset for the game. | Analysis honours masks; presets (bars, corners) done; mask editor M7 |
+| FR-3.1 | Each source is analyzed once at low resolution. For every quarter second: motion amount, flash intensity (sudden brightness change), audio transient strength, and where in the frame the activity is. | Done |
+| FR-3.2 | Ignore masks: rectangles excluded from analysis so that health bars, timers and counters do not register as action. Presets (none, top and bottom bars, corners) and a mask editor. Masks are stored per source and can be saved as a named preset for the game. | Analysis honors masks; presets (bars, corners) done; mask editor M7 |
 | FR-3.3 | Optional HUD crop: enlarge 100 % to 115 % on export to push edge-of-screen interface or debug text out of frame. | Done |
 | FR-3.4 | Rejection of unusable footage: static screens, near-black frames, fades, very low activity. Rejected ranges are shown on the source and can be re-enabled. | Rejection done, with a quarter-second margin around each rejected stretch; display and override M7 |
 | FR-3.5 | Manual marks: you can mark any range of a source as "must use", "never use", or tag it (for example "gore", "boss", "finisher"). Marks outrank scores. | M7 (locking a shot covers "must use" today) |
-| FR-3.6 | Results are cached beside the project. Changing a mask re-scores without decoding again where possible. | Cache done; a mask change re-analyses |
+| FR-3.6 | Results are cached beside the project. Changing a mask re-scores without decoding again where possible. | Cache done; a mask change re-analyzes |
 
 ### FR-4 Music analysis and automatic editing
 
@@ -290,11 +290,11 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 
 | Id | Requirement | Status |
 | --- | --- | --- |
-| FR-6.1 | A sound bank in folders by kind: risers, whooshes, impacts, stingers. Your own sounds can be added by dropping files into the folders. | Whooshes, impacts and risers are synthesised by the program, so nothing has to be licensed or supplied; loading your own files M7 |
-| FR-6.2 | Automatic placement: risers ending on section changes, whooshes centred on whip pans and zoom punches, impacts on title slams and the strongest cuts. Placement is seeded, lockable and editable like everything else. | Automatic placement and locking done; editing placements in the interface M7 |
+| FR-6.1 | A sound bank in folders by kind: risers, whooshes, impacts, stingers. Your own sounds can be added by dropping files into the folders. | Whooshes, impacts and risers are synthesized by the program, so nothing has to be licensed or supplied; loading your own files M7 |
+| FR-6.2 | Automatic placement: risers ending on section changes, whooshes centered on whip pans and zoom punches, impacts on title slams and the strongest cuts. Placement is seeded, lockable and editable like everything else. | Automatic placement and locking done; editing placements in the interface M7 |
 | FR-6.3 | Four buses: music, game audio, trailer effects, voice-over; each with level, mute and solo. | Music and per-clip game levels done; a mixer panel with mute and solo M7 |
 | FR-6.4 | Automatic ducking of music under impacts and voice-over, with adjustable depth, attack and release. | Done with fixed settings (6 dB, 5 ms down, 300 ms back) |
-| FR-6.5 | Mastering: integrated loudness normalised to a target (default -14 LUFS), then a look-ahead limiter holding true peak under -1 dBTP. The written file is measured again and the result recorded in the export report. | Done; the result is printed by `render`. The preview is not mastered, so it is quieter or louder than the export |
+| FR-6.5 | Mastering: integrated loudness normalized to a target (default -14 LUFS), then a look-ahead limiter holding true peak under -1 dBTP. The written file is measured again and the result recorded in the export report. | Done; the result is printed by `render`. The preview is not mastered, so it is quieter or louder than the export |
 | FR-6.6 | Internal audio format: 48 kHz, 32-bit float, stereo. All inputs are resampled to it. | Done |
 
 ### FR-7 Rendering and export
@@ -302,7 +302,7 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 | Id | Requirement | Status |
 | --- | --- | --- |
 | FR-7.1 | Rendering is offscreen at the exact output size, in 16-bit float, whatever the monitor. | Done |
-| FR-7.2 | Colour: sources are converted from their tagged matrix and range (BT.709 or BT.601, limited or full) with untagged files guessed by a stated rule and overridable per source. Output is BT.709, limited range, correctly tagged. | Done (per-source override: M3) |
+| FR-7.2 | Color: sources are converted from their tagged matrix and range (BT.709 or BT.601, limited or full) with untagged files guessed by a stated rule and overridable per source. Output is BT.709, limited range, correctly tagged. | Done (per-source override: M3) |
 | FR-7.3 | Master format: MP4, H.264 High profile, 4:2:0 8-bit, constant frame rate, AAC 48 kHz at 320 kb/s, index at the front of the file. Quality-targeted encoding with a bit-rate ceiling suited to the platform. | Done |
 | FR-7.4 | Optional archive format: MOV, ProRes 422 HQ, PCM audio, for handing to an editor or re-encoding later. | Done |
 | FR-7.5 | Batch export: any set of cuts and formats queued in one go, with progress, time remaining and cancel. A failed item does not stop the queue. | Done: each export is a separate background process |
@@ -321,7 +321,7 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 | FR-8.3 | A log file per session with enough detail to diagnose a failed export without reproducing it. | Logger done; session file M3 |
 | FR-8.6 | `tbr_studio new` creates a project from files and `tbr_studio autoedit` builds its edit, so a folder of captures becomes a trailer without opening the window. | Done |
 | FR-8.5 | `tbr_studio render <project> <output>` renders a cut to a movie, or with `--still N` one frame to a PNG, in any output format. | Done |
-| FR-8.4 | `tbr_studio probe <file>` describes a media file as the studio sees it. `tbr_studio testpattern` writes a reference movie (bars, ramp, moving marker, beep and flash) for checking colour and sync through any player or upload. `tbr_studio transcode` converts one capture to one output format. | Done |
+| FR-8.4 | `tbr_studio probe <file>` describes a media file as the studio sees it. `tbr_studio testpattern` writes a reference movie (bars, ramp, moving marker, beep and flash) for checking color and sync through any player or upload. `tbr_studio transcode` converts one capture to one output format. | Done |
 
 ## 7. Quality requirements
 
@@ -329,7 +329,7 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 | --- | --- |
 | Q-1 | **Sync.** Audio and video in any export differ in length by less than one audio sample period times the frame count rounding, and never drift: a click placed on frame N is on frame N at the end of a ten-minute timeline. Verified by an automated test. |
 | Q-2 | **Constant frame rate.** Variable-rate captures (OBS, ShadowPlay, ReLive, macOS screen recording) are conformed on decode. Output frame timestamps are exactly regular. |
-| Q-3 | **Colour.** A test pattern passed through import and export returns the same values within one 8-bit code value. |
+| Q-3 | **Color.** A test pattern passed through import and export returns the same values within one 8-bit code value. |
 | Q-4 | **Memory.** Peak memory is bounded and independent of source length. Target: under 4 GB of RAM and under 2 GB of video memory for a 4K export. |
 | Q-5 | **Responsiveness.** The interface never blocks on decoding, analysis or export. Scrubbing shows a frame within 100 ms using proxies. |
 | Q-6 | **Reproducibility.** Same project, seed and build give an identical edit everywhere, and identical pixels on the same graphics backend. Video encoded with x264 is byte-identical on the same machine. |
@@ -355,7 +355,7 @@ Each milestone ends with something you can run and judge.
 | Milestone | Deliverable | Proof |
 | --- | --- | --- |
 | **M0 Foundation** (done) | Build system, pinned dependencies, system check, exact time, formats, brand profile, application shell | Builds from CLion; tests pass; `--doctor --gpu` passes |
-| **M1 Media in and out** (done) | Probe, decode with frame-rate conform and colour handling, audio decode and resample, H.264 and ProRes export | A capture goes in and comes out in every format with correct colour and sample-exact sync |
+| **M1 Media in and out** (done) | Probe, decode with frame-rate conform and color handling, audio decode and resample, H.264 and ProRes export | A capture goes in and comes out in every format with correct color and sample-exact sync |
 | **M2 Compositor** (done) | Offscreen pipeline, scaling filters, reframing modes, LUT grade, text, logos, static end card | A hand-written project renders from the command line in all formats |
 | **M3 Editor** (done as a review-and-adjust editor) | Timeline, proxies, playback with sound, trimming, undo, save, autosave, relink | A trailer can be cut by hand |
 | **M4 Analysis** (done) | Clip scoring, masks, rejection, marks, beat and section detection with manual correction | Scores and beat grid are visible and correctable in the interface |
@@ -414,4 +414,4 @@ None of these block milestone 1. Each has a default that will be used until you 
     library, or should a set of CC0 sounds be assembled and bundled?
 17. **Logos.** Please add `studio_logo.png` and `game_logo.png` (see
     `assets/brand/README.md`). Is there an animated logo sting?
-18. **Brand colours.** The profile ships with placeholder red and amber. What are the real ones?
+18. **Brand colors.** The profile ships with placeholder red and amber. What are the real ones?

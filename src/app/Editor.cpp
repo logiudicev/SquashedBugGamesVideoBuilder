@@ -158,7 +158,7 @@ void Editor::handleDialogResults() {
         results.swap(dialogResults_);
     }
     for (const DialogResult& result : results) {
-        if (result.paths.empty()) continue;  // cancelled
+        if (result.paths.empty()) continue;  // canceled
         switch (result.kind) {
             case DialogKind::OpenProject: openProject(pathFromUtf8(result.paths.front()), true); break;
             case DialogKind::SaveProject: {
@@ -560,11 +560,11 @@ void Editor::timelinePanel() {
         }
     }
     for (const SoundEffect& effect : cut.soundEffects) {
-        // Sound effects: a tick under the ruler, coloured by kind.
+        // Sound effects: a tick under the ruler, colored by kind.
         const float x = xOf(effect.timelineFrame);
-        const ImU32 colour = effect.kind == SfxKind::Impact ? IM_COL32(255, 110, 90, 255)
+        const ImU32 color = effect.kind == SfxKind::Impact ? IM_COL32(255, 110, 90, 255)
                              : effect.kind == SfxKind::Riser ? IM_COL32(150, 220, 120, 255) : IM_COL32(120, 190, 255, 255);
-        draw->AddRectFilled(ImVec2(x - 1.5f, origin.y + rulerHeight - 5.0f), ImVec2(x + 1.5f, origin.y + rulerHeight + 2.0f), colour);
+        draw->AddRectFilled(ImVec2(x - 1.5f, origin.y + rulerHeight - 5.0f), ImVec2(x + 1.5f, origin.y + rulerHeight + 2.0f), color);
     }
     if (cut.endCard.enabled) {
         const ImVec2 a(xOf(cut.bodyFrames()) + 1, clipTop), b(origin.x + width - 1, clipTop + clipHeight);
@@ -687,7 +687,7 @@ void Editor::overlayInspector(const Overlay& original) {
         changed = true;
     }
     int anchor = static_cast<int>(overlay.anchor);
-    if (ImGui::Combo("Position", &anchor, "Top left\0Top\0Top right\0Left\0Centre\0Right\0Bottom left\0Bottom\0Bottom right\0")) {
+    if (ImGui::Combo("Position", &anchor, "Top left\0Top\0Top right\0Left\0Center\0Right\0Bottom left\0Bottom\0Bottom right\0")) {
         overlay.anchor = static_cast<Anchor>(anchor);
         changed = true;
     }
@@ -863,7 +863,7 @@ void Editor::exportPanel() {
             case ExportJob::State::Running: ImGui::TextDisabled("%d %%", static_cast<int>(job.progress * 100.0)); break;
             case ExportJob::State::Done: ImGui::TextColored(kOkColor, "done"); break;
             case ExportJob::State::Failed: ImGui::TextColored(kErrorColor, "failed"); break;
-            case ExportJob::State::Cancelled: ImGui::TextColored(kWarnColor, "cancelled"); break;
+            case ExportJob::State::Canceled: ImGui::TextColored(kWarnColor, "canceled"); break;
         }
         if (job.state == ExportJob::State::Running) ImGui::ProgressBar(static_cast<float>(job.progress), ImVec2(-FLT_MIN, ImGui::GetFontSize() * 0.5f), "");
         ImGui::TextDisabled("%s", fileLabel(job.output).c_str());
@@ -898,7 +898,7 @@ void Editor::startAutoEdit(bool newSeed) {
     autoEdit_.seed = newSeed ? (SDL_GetPerformanceCounter() ^ (session_.project().seed * 0x9E3779B97F4A7C15ull)) % 1000000u + 1u
                              : session_.project().seed;
     options.seed = autoEdit_.seed;
-    // Analyses are kept beside the project, or in the temporary folder for an unsaved one.
+    // Analyzes are kept beside the project, or in the temporary folder for an unsaved one.
     options.cacheDir = session_.file().empty() ? fs::temp_directory_path() / "tbr_trailer_studio_cache"
                                                : session_.file().parent_path() / ".tbr_cache";
     options.progress = [this](double progress, const std::string& stage) {
@@ -926,7 +926,7 @@ void Editor::finishAutoEdit() {
     autoEdit_.running = false;
     const editor::AutoEditJobResult& result = autoEdit_.result;
     if (!result.error.empty()) {
-        if (result.error != "cancelled") status(result.error, true);
+        if (result.error != "canceled") status(result.error, true);
         return;
     }
     if (session_.revision() != autoEdit_.revisionAtStart) {
@@ -1122,7 +1122,7 @@ void Editor::popups(bool& quit) {
     }
     if (confirmQuit_) ImGui::OpenPopup("Quit?");
     if (ImGui::BeginPopupModal("Quit?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        if (exports_.busy()) ImGui::TextUnformatted("An export is still running and will be cancelled.");
+        if (exports_.busy()) ImGui::TextUnformatted("An export is still running and will be canceled.");
         if (session_.modified()) ImGui::TextUnformatted("The project has changes that are not saved.");
         ImGui::Spacing();
         if (session_.modified() && !session_.file().empty() && ImGui::Button("Save and quit")) {
@@ -1196,12 +1196,12 @@ void Editor::frame(const char* rendererName, bool& quit) {
         ImGui::DockBuilderRemoveNode(dockspace);
         ImGui::DockBuilderAddNode(dockspace, ImGuiDockNodeFlags_DockSpace);
         ImGui::DockBuilderSetNodeSize(dockspace, ImGui::GetMainViewport()->WorkSize);
-        ImGuiID centre = dockspace;
-        const ImGuiID right = ImGui::DockBuilderSplitNode(centre, ImGuiDir_Right, 0.26f, nullptr, &centre);
-        const ImGuiID bottom = ImGui::DockBuilderSplitNode(centre, ImGuiDir_Down, 0.24f, nullptr, &centre);
+        ImGuiID center = dockspace;
+        const ImGuiID right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.26f, nullptr, &center);
+        const ImGuiID bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.24f, nullptr, &center);
         ImGuiID rightTop = right;
         const ImGuiID rightBottom = ImGui::DockBuilderSplitNode(rightTop, ImGuiDir_Down, 0.36f, nullptr, &rightTop);
-        ImGui::DockBuilderDockWindow("Preview", centre);
+        ImGui::DockBuilderDockWindow("Preview", center);
         ImGui::DockBuilderDockWindow("Timeline", bottom);
         ImGui::DockBuilderDockWindow("Auto Edit", rightTop);
         ImGui::DockBuilderDockWindow("Inspector", rightTop);

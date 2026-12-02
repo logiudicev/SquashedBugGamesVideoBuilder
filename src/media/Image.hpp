@@ -36,7 +36,7 @@ struct Image {
 
 enum class ScaleFilter {
     Smooth,      ///< Lanczos: for ordinary footage.
-    PixelSharp,  ///< Nearest neighbour: for pixel art.
+    PixelSharp,  ///< Nearest neighbor: for pixel art.
 };
 
 /// How a source frame should be interpreted. Filled from MediaInfo, so that
@@ -67,7 +67,7 @@ private:
 };
 
 /// The largest rectangle with the source's shape that fits inside the target,
-/// centred. Sizes are rounded to even numbers so that it stays centred exactly.
+/// centered. Sizes are rounded to even numbers so that it stays centered exactly.
 struct FitRect {
     int x = 0, y = 0, width = 0, height = 0;
 };

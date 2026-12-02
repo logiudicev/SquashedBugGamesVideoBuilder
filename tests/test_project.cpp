@@ -49,7 +49,7 @@ Project sample(const fs::path& dir) {
     text.id = "t1";
     text.text = "BRUTAL 2.5D COMBAT\nNO MERCY";
     text.style = "title";
-    text.anchor = Anchor::Centre;
+    text.anchor = Anchor::Center;
     text.animation = TextAnimation::Slam;
     text.timelineFrame = 30;
     text.durationFrames = 60;

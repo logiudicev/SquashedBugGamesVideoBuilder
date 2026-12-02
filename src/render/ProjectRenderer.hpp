@@ -43,7 +43,7 @@ struct RenderReport {
 /// Draws frames and mixes sound of one cut on demand, in any order. This is
 /// what the interface's preview uses; renderCut and renderStill are built on
 /// it. It keeps its own copy of the project, so the caller may go on editing.
-/// Requires an initialised GpuDevice on the calling thread.
+/// Requires an initialized GpuDevice on the calling thread.
 class CutRenderer {
 public:
     CutRenderer(const Project& project, const BrandConfig& brand, const RenderOptions& options);
@@ -68,7 +68,7 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-/// Requires an initialised GpuDevice on the calling thread. Returns an empty
+/// Requires an initialized GpuDevice on the calling thread. Returns an empty
 /// string on success. On failure or cancellation no output file remains.
 [[nodiscard]] std::string renderCut(const Project& project, const BrandConfig& brand,
                                     const std::filesystem::path& output, const RenderOptions& options,

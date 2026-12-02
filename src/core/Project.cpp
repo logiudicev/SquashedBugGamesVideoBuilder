@@ -39,7 +39,7 @@ constexpr Name<OverlayKind> kOverlayKinds[] = {
     {OverlayKind::StudioCard, "studio_card"}};
 constexpr Name<Anchor> kAnchors[] = {
     {Anchor::TopLeft, "top_left"},       {Anchor::Top, "top"},       {Anchor::TopRight, "top_right"},
-    {Anchor::Left, "left"},              {Anchor::Centre, "centre"}, {Anchor::Right, "right"},
+    {Anchor::Left, "left"},              {Anchor::Center, "center"}, {Anchor::Right, "right"},
     {Anchor::BottomLeft, "bottom_left"}, {Anchor::Bottom, "bottom"}, {Anchor::BottomRight, "bottom_right"}};
 constexpr Name<TransitionType> kTransitions[] = {
     {TransitionType::Cut, "cut"},           {TransitionType::WhipLeft, "whip_left"},   {TransitionType::WhipRight, "whip_right"},
@@ -364,7 +364,7 @@ std::string validateProject(const Project& project) {
                 }
                 if (!(framing.zoom >= 1.0 && framing.zoom <= 8.0)) return where + ".framing." + key + ".zoom must be between 1 and 8";
                 if (!(framing.centerX >= 0.0 && framing.centerX <= 1.0 && framing.centerY >= 0.0 && framing.centerY <= 1.0)) {
-                    return where + ".framing." + key + " centre must be between 0 and 1";
+                    return where + ".framing." + key + " center must be between 0 and 1";
                 }
             }
         }

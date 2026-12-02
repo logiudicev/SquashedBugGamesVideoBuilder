@@ -57,14 +57,14 @@ TEST_CASE("cube files parse, with red varying fastest", "[lut]") {
 
 TEST_CASE("broken cube files are explained", "[lut]") {
     CHECK_THAT(parseCubeLut("").error, ContainsSubstring("LUT_3D_SIZE is missing"));
-    CHECK_THAT(parseCubeLut("LUT_3D_SIZE 2\n0 0 0\n").error, ContainsSubstring("expected 8 colour rows for size 2, found 1"));
-    CHECK_THAT(parseCubeLut("0 0 0\n").error, ContainsSubstring("line 1: colour values appear before"));
+    CHECK_THAT(parseCubeLut("LUT_3D_SIZE 2\n0 0 0\n").error, ContainsSubstring("expected 8 color rows for size 2, found 1"));
+    CHECK_THAT(parseCubeLut("0 0 0\n").error, ContainsSubstring("line 1: color values appear before"));
     CHECK_THAT(parseCubeLut("LUT_3D_SIZE 2\n0 0 zero\n").error, ContainsSubstring("line 2: expected three numbers"));
     CHECK_THAT(parseCubeLut("LUT_3D_SIZE 1\n").error, ContainsSubstring("between 2 and 129"));
     CHECK_THAT(parseCubeLut("LUT_1D_SIZE 16\n").error, ContainsSubstring("1D table"));
     CHECK_THAT(parseCubeLut("LUT_3D_SIZE 2\nDOMAIN_MAX 2 2 2\n").error, ContainsSubstring("range 0 to 1"));
     CHECK_THAT(parseCubeLut("LUT_3D_SIZE 2\n0 0 0\n0 0 0\n0 0 0\n0 0 0\n0 0 0\n0 0 0\n0 0 0\n0 0 0\n0 0 0\n").error,
-               ContainsSubstring("more colour values"));
+               ContainsSubstring("more color values"));
     CHECK_THAT(loadCubeLut("/no/such.cube").error, ContainsSubstring("cannot open"));
 }
 

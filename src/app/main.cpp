@@ -68,7 +68,7 @@ int main(int argc, char** argv) {
         ->capture_default_str();
     transcodeCommand->add_flag("--prores", transcodeProRes, "Write ProRes 422 HQ with PCM sound instead of H.264");
     transcodeCommand->add_flag("--draft", transcodeDraft, "Encode fast instead of at master quality");
-    transcodeCommand->add_flag("--pixel-sharp", transcodePixelSharp, "Scale with nearest neighbour, for pixel art");
+    transcodeCommand->add_flag("--pixel-sharp", transcodePixelSharp, "Scale with nearest neighbor, for pixel art");
     transcodeCommand->add_option("--quality", transcodeQuality, "H.264 quality level, lower is better (default 15)");
     transcodeCommand->add_option("--encoder", transcodeEncoder, "Force an H.264 encoder, e.g. h264_nvenc");
 
@@ -77,7 +77,7 @@ int main(int argc, char** argv) {
     int patternSeconds = 10, patternFps = 60;
     bool patternDraft = false;
     CLI::App* patternCommand = cli.add_subcommand(
-        "testpattern", "Write a reference movie (colour bars, grey ramp, moving marker, beep and flash each second)");
+        "testpattern", "Write a reference movie (color bars, gray ramp, moving marker, beep and flash each second)");
     patternCommand->add_option("output", patternOutput, "File to write (.mp4)")->required();
     patternCommand->add_option("--preset", patternPreset, "Output format id; see --list-presets")->capture_default_str();
     patternCommand->add_option("--seconds", patternSeconds, "Length")->capture_default_str();

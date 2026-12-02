@@ -1,4 +1,4 @@
-// The automatic editor: turns analysed footage and music into a cut.
+// The automatic editor: turns analyzed footage and music into a cut.
 //
 // Cuts fall on beats, shots get shorter as the music gets louder and the
 // trailer builds, the most exciting moments go where the music peaks, no

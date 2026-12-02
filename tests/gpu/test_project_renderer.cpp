@@ -45,7 +45,7 @@ struct Fixture {
         text.id = "t1";
         text.text = "RAGE";
         text.style = "title";
-        text.anchor = Anchor::Centre;
+        text.anchor = Anchor::Center;
         text.timelineFrame = 20;
         text.durationFrames = 30;
         cut.overlays.push_back(text);
@@ -79,19 +79,19 @@ TEST_CASE("a clip fills a frame of its own shape", "[render]") {
     INFO(error);
     REQUIRE(error.empty());
     REQUIRE(out.width == 1920);
-    // The first and last colour bars, sampled well inside them.
+    // The first and last color bars, sampled well inside them.
     CHECK(near(out.at(100, 300), 191, 191, 191));
     CHECK(near(out.at(1800, 300), 0, 0, 191));
     CHECK(near(out.at(960, 300), 0, 191, 0));
 }
 
-TEST_CASE("blurred fit in a vertical frame: sharp picture in the middle, soft colour above and below", "[render]") {
+TEST_CASE("blurred fit in a vertical frame: sharp picture in the middle, soft color above and below", "[render]") {
     Fixture f;
     media::Image out;
     RenderReport report;
     REQUIRE(renderStill(f.project, f.brand, f.options("9x16-1080p"), 5, out, report).empty());
     REQUIRE(out.height == 1920);
-    // The picture is 1080 x 607.5, centred: its bars are sharp...
+    // The picture is 1080 x 607.5, centered: its bars are sharp...
     CHECK(near(out.at(60, 800), 191, 191, 191));
     CHECK(near(out.at(1020, 800), 0, 0, 191));
     // ...and the area above it is neither black nor a sharp copy.
@@ -119,9 +119,9 @@ TEST_CASE("overlays appear only during their time, and the end card follows the 
     CHECK(whitePixels(without, 700, 440, 1220, 640) == 0);
     CHECK(whitePixels(with, 700, 440, 1220, 640) > 5000);
     // End card: a dark backdrop made from the footage, the game title in the
-    // brand's text colour, and the call to action as a slab of the secondary colour.
+    // brand's text color, and the call to action as a slab of the secondary color.
     const std::uint8_t* corner = card.at(40, 40);
-    CHECK(corner[0] + corner[1] + corner[2] < 300);  // well below mid-grey, whatever the footage
+    CHECK(corner[0] + corner[1] + corner[2] < 300);  // well below mid-gray, whatever the footage
     CHECK(whitePixels(card, 300, 250, 1620, 560) > 5000);
     int amber = 0;
     for (int y = 500; y < 860; ++y) {

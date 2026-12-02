@@ -1,4 +1,4 @@
-// Colour look-up tables in the common ".cube" text format: the one grade
+// Color look-up tables in the common ".cube" text format: the one grade
 // applied to a whole video so clips from different sessions match.
 #pragma once
 
@@ -20,11 +20,11 @@ struct CubeLut {
     [[nodiscard]] bool valid() const {
         return size >= 2 && values.size() == static_cast<std::size_t>(size) * size * size * 3;
     }
-    /// The colour stored for lattice point (r, g, b).
+    /// The color stored for lattice point (r, g, b).
     [[nodiscard]] const float* at(int r, int g, int b) const {
         return values.data() + (static_cast<std::size_t>(b) * size * size + static_cast<std::size_t>(g) * size + r) * 3;
     }
-    /// Looks a colour up with trilinear interpolation, as the GPU does.
+    /// Looks a color up with trilinear interpolation, as the GPU does.
     void apply(const float in[3], float out[3]) const;
 
     /// A table that changes nothing.

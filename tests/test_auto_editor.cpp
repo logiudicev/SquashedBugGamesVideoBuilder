@@ -47,12 +47,12 @@ BeatGrid music(double seconds, double bpm = 120.0) {
 }
 
 struct Setup {
-    std::vector<FootageAnalysis> analyses;
+    std::vector<FootageAnalysis> analyzes;
     std::vector<AutoEditSource> sources;
     AutoEditOptions options;
     Setup(int count = 5, double seconds = 90.0) {
-        for (int i = 0; i < count; ++i) analyses.push_back(footage(seconds, static_cast<std::uint64_t>(i + 1)));
-        for (int i = 0; i < count; ++i) sources.push_back({"s" + std::to_string(i + 1), &analyses[static_cast<std::size_t>(i)]});
+        for (int i = 0; i < count; ++i) analyzes.push_back(footage(seconds, static_cast<std::uint64_t>(i + 1)));
+        for (int i = 0; i < count; ++i) sources.push_back({"s" + std::to_string(i + 1), &analyzes[static_cast<std::size_t>(i)]});
         options.beats = music(120.0);
         options.callouts = {"BRUTAL COMBAT", "GORE SYSTEM", "METAL SOUNDTRACK"};
     }
@@ -134,7 +134,7 @@ TEST_CASE("footage is never repeated, never unusable, and the best is kept for t
     for (const Clip& clip : result.cut.clips) {
         const Time length = frame * clip.durationFrames;
         const std::size_t index = static_cast<std::size_t>(std::stoi(clip.source.substr(1)) - 1);
-        const FootageAnalysis& a = s.analyses[index];
+        const FootageAnalysis& a = s.analyzes[index];
         INFO(clip.id << " from " << clip.source << " at " << clip.sourceIn.seconds());
         REQUIRE(a.usableOver(clip.sourceIn, length));
         for (const Range& other : ranges) {
@@ -153,7 +153,7 @@ TEST_CASE("footage is never repeated, never unusable, and the best is kept for t
     }
     CHECK(lateIntensity / lateCount > earlyIntensity / earlyCount + 0.1);
 
-    // Neighbouring shots mostly come from different captures.
+    // Neighboring shots mostly come from different captures.
     int sameAsPrevious = 0;
     for (std::size_t i = 1; i < result.cut.clips.size(); ++i) {
         sameAsPrevious += result.cut.clips[i].source == result.cut.clips[i - 1].source;
@@ -357,7 +357,7 @@ TEST_CASE("it copes with no music, little footage and no footage", "[autoedit]")
     CHECK(validateProject(little.asProject(stretched.cut)).empty());
 
     Setup still(1, 10.0);
-    for (FootageWindow& w : still.analyses[0].windows) w.usable = false;
+    for (FootageWindow& w : still.analyzes[0].windows) w.usable = false;
     CHECK_THAT(autoEdit(still.sources, still.options).error, Catch::Matchers::ContainsSubstring("no usable footage"));
     CHECK_THAT(autoEdit({}, s.options).error, Catch::Matchers::ContainsSubstring("add some footage"));
 }

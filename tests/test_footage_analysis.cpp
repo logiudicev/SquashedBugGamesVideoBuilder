@@ -171,7 +171,7 @@ TEST_CASE("without a mask, a flickering counter makes a menu look alive", "[foot
 
     AnalyzeOptions cancel;
     cancel.progress = [](double) { return false; };
-    CHECK(analyzeFootage(file, cancel).error == "cancelled");
+    CHECK(analyzeFootage(file, cancel).error == "canceled");
 }
 
 TEST_CASE("analysis is cached per file and per mask, and the cache round-trips exactly", "[footage]") {

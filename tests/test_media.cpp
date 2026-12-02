@@ -39,7 +39,7 @@ constexpr int kPatchCount = 8;
 constexpr int kIdBits = 12;
 
 /// A picture that identifies itself: the top band holds the frame number in
-/// binary as black or white blocks, the rest holds flat colour patches.
+/// binary as black or white blocks, the rest holds flat color patches.
 Image testPicture(int index, int width = kWidth, int height = kHeight) {
     Image image(width, height);
     const int band = height / 3;
@@ -74,7 +74,7 @@ int readIndex(const Image& image, int left = 0, int top = 0, int width = -1, int
     return index;
 }
 
-/// Largest difference from the expected colour at the centre of any patch.
+/// Largest difference from the expected color at the center of any patch.
 int worstPatchError(const Image& image) {
     int worst = 0;
     for (int i = 0; i < kPatchCount; ++i) {
@@ -172,7 +172,7 @@ Image toImage(AVFrame* frame, const VideoReader& reader, FrameConverter& convert
 
 }  // namespace
 
-TEST_CASE("fitInside keeps the shape and centres", "[media]") {
+TEST_CASE("fitInside keeps the shape and centers", "[media]") {
     CHECK(fitInside(1920, 1080, 3840, 2160).width == 3840);
     CHECK(fitInside(1920, 1080, 3840, 2160).height == 2160);
     const FitRect vertical = fitInside(1920, 1080, 1080, 1920);
@@ -187,7 +187,7 @@ TEST_CASE("fitInside keeps the shape and centres", "[media]") {
     CHECK(fitInside(0, 0, 100, 100).width == 0);
 }
 
-TEST_CASE("H.264 MP4 round trip: every frame, in order, on time, in colour", "[media]") {
+TEST_CASE("H.264 MP4 round trip: every frame, in order, on time, in color", "[media]") {
     TempDir dir;
     const fs::path file = dir.path / "h264.mp4";
     const int frames = 90;
@@ -230,9 +230,9 @@ TEST_CASE("H.264 MP4 round trip: every frame, in order, on time, in colour", "[m
     }
     CHECK(reader->error().empty());
     CHECK(count == frames);
-    // Lossy, but flat colours must come back within two code values, and in
+    // Lossy, but flat colors must come back within two code values, and in
     // particular black must not be lifted and white must not be dimmed.
-    INFO("worst colour error: " << worst);
+    INFO("worst color error: " << worst);
     CHECK(worst <= 2);
 
     // The tone must start on the first sample of frame 30. AAC smears an
@@ -293,7 +293,7 @@ TEST_CASE("ProRes MOV round trip: 24-bit sound is bit-exact", "[media]") {
         ++count;
     }
     CHECK(count == 30);
-    INFO("worst colour error: " << worst);
+    INFO("worst color error: " << worst);
     CHECK(worst <= 1);
 
     // Seeking the sound lands on the exact sample.
@@ -457,16 +457,16 @@ TEST_CASE("failures leave no file behind and say why", "[media]") {
     CHECK_FALSE(fs::exists(abandoned));
     CHECK_FALSE(fs::exists(part));
 
-    // A cancelled transcode does the same.
+    // A canceled transcode does the same.
     const fs::path source = dir.path / "source.mp4";
     writeMovie(source, smallMovie(MovieFormat::H264Mp4, rates::fps60), 30, 5);
     TranscodeOptions options;
     options.input = source;
-    options.output = dir.path / "cancelled.mp4";
+    options.output = dir.path / "canceled.mp4";
     options.movie = smallMovie(MovieFormat::H264Mp4, rates::fps60);
     options.progress = [](double) { return false; };
     TranscodeReport report;
-    CHECK(transcode(options, report) == "cancelled");
+    CHECK(transcode(options, report) == "canceled");
     CHECK_FALSE(fs::exists(options.output));
     part = options.output;
     part += ".part";

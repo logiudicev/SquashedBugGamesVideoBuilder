@@ -8,7 +8,7 @@ $input v_texcoord0
 
 SAMPLER2D(s_tex, 0);
 
-uniform vec4 u_textFill;    // display-encoded colour, straight alpha
+uniform vec4 u_textFill;    // display-encoded color, straight alpha
 uniform vec4 u_textOutline;
 uniform vec4 u_textShadow;
 uniform vec4 u_imageParams; // x: opacity
@@ -18,10 +18,10 @@ vec4 over(vec4 top, vec4 bottom)
 	return top + bottom * (1.0 - top.a);
 }
 
-vec4 layer(vec4 colour, float coverage)
+vec4 layer(vec4 color, float coverage)
 {
-	float alpha = colour.a * coverage;
-	return vec4(toLinear(colour.rgb) * alpha, alpha);
+	float alpha = color.a * coverage;
+	return vec4(toLinear(color.rgb) * alpha, alpha);
 }
 
 void main()

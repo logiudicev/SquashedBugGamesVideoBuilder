@@ -181,10 +181,10 @@ void Compositor::setGrade(const CubeLut& lut, float strength) {
     for (int g = 0; g < n; ++g) {
         for (int b = 0; b < n; ++b) {
             for (int r = 0; r < n; ++r) {
-                const float* colour = lut.at(r, g, b);
-                *out++ = toHalf(colour[0]);
-                *out++ = toHalf(colour[1]);
-                *out++ = toHalf(colour[2]);
+                const float* color = lut.at(r, g, b);
+                *out++ = toHalf(color[0]);
+                *out++ = toHalf(color[1]);
+                *out++ = toHalf(color[2]);
                 *out++ = toHalf(1.0f);
             }
         }
@@ -351,20 +351,20 @@ void Compositor::drawText(const GpuImage& text, float x, float y, RgbaF fill, Rg
     bgfx::setUniform(textFill_, &fill.r);
     bgfx::setUniform(textOutline_, &outline.r);
     bgfx::setUniform(textShadow_, &shadow.r);
-    // Text is rasterised for this exact size: at rest it is drawn pixel for
+    // Text is rasterized for this exact size: at rest it is drawn pixel for
     // pixel. Only while it is being scaled by an animation is it filtered.
     bgfx::setTexture(0, sampler_, text.texture, kClamp | (exact ? BGFX_SAMPLER_POINT : 0u));
     bgfx::setState(kBlendOver);
     bgfx::submit(kViewScene, textProgram_);
 }
 
-void Compositor::drawFill(RectF target, RgbaF colour) {
+void Compositor::drawFill(RectF target, RgbaF color) {
     quad(target, 0.0f, 0.0f, 1.0f, 1.0f);
     const RgbaF none{0, 0, 0, 0};
     const float params[4] = {1.0f, 1.0f, 0.0f, 0.0f};
     bgfx::setUniform(imageParams_, params);
     // The 1x1 white texture reads as full coverage of the "fill" mask.
-    bgfx::setUniform(textFill_, &colour.r);
+    bgfx::setUniform(textFill_, &color.r);
     bgfx::setUniform(textOutline_, &none.r);
     bgfx::setUniform(textShadow_, &none.r);
     bgfx::setTexture(0, sampler_, white_, kClamp | BGFX_SAMPLER_POINT);

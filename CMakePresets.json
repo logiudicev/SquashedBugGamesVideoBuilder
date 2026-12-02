@@ -15,14 +15,14 @@
     {
       "name": "debug",
       "displayName": "Debug",
-      "description": "Unoptimised build with assertions, for development.",
+      "description": "Unoptimized build with assertions, for development.",
       "inherits": "base",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
     },
     {
       "name": "release",
       "displayName": "Release",
-      "description": "Optimised build with debug symbols. Use this to render.",
+      "description": "Optimized build with debug symbols. Use this to render.",
       "inherits": "base",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo" }
     }

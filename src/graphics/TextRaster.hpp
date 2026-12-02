@@ -1,6 +1,6 @@
 // Turns a line or block of text into coverage masks at an exact pixel size.
 //
-// Text is rasterised for the output resolution it will be shown at, so a 4K
+// Text is rasterized for the output resolution it will be shown at, so a 4K
 // export gets glyphs drawn for 4K rather than scaled-up ones. HarfBuzz does
 // shaping and kerning; FreeType draws the outlines without hinting, so the
 // same text keeps the same shape at every size.
@@ -15,7 +15,7 @@
 
 namespace tbr::graphics {
 
-enum class TextAlign { Left, Centre, Right };
+enum class TextAlign { Left, Center, Right };
 
 struct TextStyle {
     std::filesystem::path font;
@@ -27,7 +27,7 @@ struct TextStyle {
     float shadowOffsetX = 0.0f;  ///< Pixels to the right.
     float shadowOffsetY = 0.0f;  ///< Pixels down.
     int weight = 0;              ///< For variable fonts: 100 to 900. 0 keeps the font's default.
-    TextAlign align = TextAlign::Centre;
+    TextAlign align = TextAlign::Center;
 };
 
 /// Three single-channel masks of identical size. A pixel's value is how much
@@ -51,7 +51,7 @@ struct TextBitmap {
     [[nodiscard]] bool empty() const { return width == 0 || height == 0; }
 };
 
-/// Loads fonts and rasterises text. Keeps fonts open between calls; one
+/// Loads fonts and rasterizes text. Keeps fonts open between calls; one
 /// instance per thread.
 class TextRasterizer {
 public:

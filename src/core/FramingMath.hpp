@@ -17,11 +17,11 @@ struct FramingResult {
     Box backgroundSource;     ///< The part of the source that the blurred copy shows.
 };
 
-/// The source picture after the HUD crop: a centred rectangle 1/hudCrop the size.
+/// The source picture after the HUD crop: a centered rectangle 1/hudCrop the size.
 [[nodiscard]] Box usableSource(int sourceWidth, int sourceHeight, double hudCrop);
 
 /// The largest box of the output's shape inside `bounds`, shrunk by `zoom`
-/// and centred on (centerX, centerY) given as fractions of `bounds`, then
+/// and centered on (centerX, centerY) given as fractions of `bounds`, then
 /// pushed back inside `bounds` if it sticks out.
 [[nodiscard]] Box cropToShape(const Box& bounds, double shapeWidth, double shapeHeight, double zoom, double centerX,
                               double centerY);

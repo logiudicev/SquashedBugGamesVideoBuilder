@@ -13,7 +13,7 @@
 using namespace tbr;
 namespace fs = std::filesystem;
 
-TEST_CASE("exports run in the background, report progress and can be cancelled", "[export]") {
+TEST_CASE("exports run in the background, report progress and can be canceled", "[export]") {
     const fs::path dir = fs::temp_directory_path() / ("tbr_export_test_" + std::to_string(std::rand()));
     fs::create_directories(dir);
     media::MovieSettings source;
@@ -77,7 +77,7 @@ TEST_CASE("exports run in the background, report progress and can be cancelled",
         SDL_Delay(5);
     }
     queue.cancelAll();
-    CHECK(queue.jobs().back().state == ExportJob::State::Cancelled);
+    CHECK(queue.jobs().back().state == ExportJob::State::Canceled);
     CHECK_FALSE(queue.busy());
     CHECK_FALSE(fs::exists(queue.jobs().back().output));
     fs::path part = queue.jobs().back().output;

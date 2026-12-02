@@ -29,7 +29,7 @@ vec4 sampleMotion(vec2 uv)
 	return sum / 16.0;
 }
 
-// Digital glitch: horizontal bands jump sideways and the colour channels separate.
+// Digital glitch: horizontal bands jump sideways and the color channels separate.
 vec4 sampleGlitch(vec2 uv)
 {
 	float amount = u_imageEffect.z;
@@ -37,14 +37,14 @@ vec4 sampleGlitch(vec2 uv)
 	float jump = hash11(band) > 0.55 ? (hash11(band + 31.0) - 0.5) * 0.25 * amount : 0.0;
 	vec2 p = vec2(uv.x + jump, uv.y);
 	float split = 0.012 * amount;
-	vec4 centre = texture2DLod(s_tex, p, 0.0);
+	vec4 center = texture2DLod(s_tex, p, 0.0);
 	float red  = texture2DLod(s_tex, p + vec2(split, 0.0), 0.0).r;
 	float blue = texture2DLod(s_tex, p - vec2(split, 0.0), 0.0).b;
-	return vec4(red, centre.g, blue, centre.a);
+	return vec4(red, center.g, blue, center.a);
 }
 
 // Catmull-Rom filtering in nine bilinear fetches (after Jimenez and Pettineo).
-// Sharper than bilinear when enlarging and free of its diamond artefacts.
+// Sharper than bilinear when enlarging and free of its diamond artifacts.
 vec4 sampleCatmullRom(vec2 uv)
 {
 	vec2 samplePos = uv * u_imageSize.xy;
@@ -76,7 +76,7 @@ vec4 sampleCatmullRom(vec2 uv)
 	return clamp(result, 0.0, 1.0);
 }
 
-// Nearest-neighbour look with anti-aliased pixel edges: every source pixel
+// Nearest-neighbor look with anti-aliased pixel edges: every source pixel
 // stays a flat square, and only the one-output-pixel border between two
 // squares is blended, so uneven scale factors do not shimmer.
 vec4 samplePixelSharp(vec2 uv)

@@ -68,7 +68,7 @@ struct OffscreenProbe {
     std::string detail;
 };
 
-/// Requires an initialised GpuDevice. Renders a known colour into a 4K
+/// Requires an initialized GpuDevice. Renders a known color into a 4K
 /// RGBA16F target, reads the pixels back and compares.
 [[nodiscard]] OffscreenProbe probeOffscreen4k();
 

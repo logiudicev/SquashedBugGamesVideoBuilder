@@ -1,5 +1,5 @@
-// Generates a reference movie: colour bars, a grey ramp, a moving marker and
-// a beep with a flash once a second. Useful for checking colour, sync and
+// Generates a reference movie: color bars, a gray ramp, a moving marker and
+// a beep with a flash once a second. Useful for checking color, sync and
 // smoothness through any player or upload pipeline.
 #pragma once
 

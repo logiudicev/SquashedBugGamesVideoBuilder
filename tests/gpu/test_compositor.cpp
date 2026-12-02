@@ -95,7 +95,7 @@ TEST_CASE("an empty frame is opaque black", "[compositor]") {
 }
 
 TEST_CASE("pixel-sharp scaling keeps every source pixel a flat square", "[compositor]") {
-    // A checkerboard of single pixels in saturated colours, enlarged 4x.
+    // A checkerboard of single pixels in saturated colors, enlarged 4x.
     Image source(16, 16);
     for (int y = 0; y < 16; ++y) {
         for (int x = 0; x < 16; ++x) {
@@ -122,17 +122,17 @@ TEST_CASE("pixel-sharp scaling keeps every source pixel a flat square", "[compos
     CHECK(worst <= 1);
 
     // At an uneven factor (2.5x) squares differ in width by one output pixel
-    // at most, and their interiors are still the pure source colours.
+    // at most, and their interiors are still the pure source colors.
     const Image uneven = render(40, 40, [&](Compositor& c) {
         c.drawImage(gpu, {0, 0, 16, 16}, {0, 0, 40, 40}, ImageFilter::PixelSharp);
     });
-    const std::uint8_t* centre = uneven.at(6, 6);  // well inside source pixel (2, 2)
-    CHECK(std::abs(centre[0] - source.at(2, 2)[0]) <= 1);
-    CHECK(std::abs(centre[1] - source.at(2, 2)[1]) <= 1);
+    const std::uint8_t* center = uneven.at(6, 6);  // well inside source pixel (2, 2)
+    CHECK(std::abs(center[0] - source.at(2, 2)[0]) <= 1);
+    CHECK(std::abs(center[1] - source.at(2, 2)[1]) <= 1);
     g_compositor->destroy(gpu);
 }
 
-TEST_CASE("smooth scaling of a flat colour stays flat and overshoot is clamped", "[compositor]") {
+TEST_CASE("smooth scaling of a flat color stays flat and overshoot is clamped", "[compositor]") {
     Image flat(32, 32);
     for (std::size_t i = 0; i < flat.pixels.size(); i += 4) {
         flat.pixels[i] = 200;
@@ -187,7 +187,7 @@ TEST_CASE("blurred background: fills the frame, is soft, darker, and the right w
     CHECK(top > 150);
     CHECK(top < 200);  // 0.5 brightness in linear light is about 188 in display values
     CHECK(bottom < 20);
-    // Soft: no step larger than a few values between vertical neighbours in the bar area.
+    // Soft: no step larger than a few values between vertical neighbors in the bar area.
     for (int y = 1; y < 100; ++y) REQUIRE(std::abs(out.at(20, y)[1] - out.at(20, y - 1)[1]) <= 6);
     // The sharp picture sits on top: full white in its upper half.
     CHECK(out.at(90, 120)[1] > 250);
@@ -195,7 +195,7 @@ TEST_CASE("blurred background: fills the frame, is soft, darker, and the right w
     g_compositor->destroy(gpu);
 }
 
-TEST_CASE("text is drawn at the requested place in the requested colours", "[compositor]") {
+TEST_CASE("text is drawn at the requested place in the requested colors", "[compositor]") {
     graphics::TextRasterizer rasterizer;
     graphics::TextStyle style;
     style.font = std::filesystem::path(TBR_SOURCE_DIR) / "assets" / "fonts" / "Anton" / "Anton-Regular.ttf";
@@ -271,7 +271,7 @@ TEST_CASE("dither moves values by at most one step and removes banding", "[compo
     g_compositor->destroy(gpu);
 }
 
-TEST_CASE("the colour grade matches the table, and its strength blends", "[compositor]") {
+TEST_CASE("the color grade matches the table, and its strength blends", "[compositor]") {
     const Image source = asymmetric(256, 144);
     GpuImage gpu = upload(source);
     const RectF whole{0, 0, 256, 144};
@@ -290,9 +290,9 @@ TEST_CASE("the colour grade matches the table, and its strength blends", "[compo
     for (int y = 0; y < 144; y += 7) {
         for (int x = 0; x < 256; x += 5) {
             const std::uint8_t* in = source.at(x, y);
-            const float colour[3] = {in[0] / 255.0f, in[1] / 255.0f, in[2] / 255.0f};
+            const float color[3] = {in[0] / 255.0f, in[1] / 255.0f, in[2] / 255.0f};
             float expected[3];
-            invert.apply(colour, expected);
+            invert.apply(color, expected);
             for (int ch = 0; ch < 3; ++ch) {
                 worst = std::max(worst, std::abs(inverted.at(x, y)[ch] - static_cast<int>(std::lround(expected[ch] * 255.0f))));
             }
@@ -300,7 +300,7 @@ TEST_CASE("the colour grade matches the table, and its strength blends", "[compo
     }
     CHECK(worst <= 1);
 
-    // Half strength lands halfway between the original and the graded colour.
+    // Half strength lands halfway between the original and the graded color.
     g_compositor->setGrade(invert, 0.5f);
     const Image half = render(256, 144, draw);
     CHECK(std::abs(half.at(200, 20)[0] - 128) <= 2);

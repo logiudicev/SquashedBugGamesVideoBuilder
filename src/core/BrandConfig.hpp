@@ -1,4 +1,4 @@
-// The global brand profile: logos, calls to action, colours and fonts that
+// The global brand profile: logos, calls to action, colors and fonts that
 // every project inherits. Stored as JSON (see config/brand_config.json).
 #pragma once
 
@@ -11,7 +11,7 @@
 
 namespace tbr {
 
-/// 8-bit sRGB colour with straight (non-premultiplied) alpha.
+/// 8-bit sRGB color with straight (non-premultiplied) alpha.
 struct Color {
     std::uint8_t r = 255, g = 255, b = 255, a = 255;
     constexpr bool operator==(const Color&) const = default;
@@ -20,7 +20,7 @@ struct Color {
 /// Parses "#RRGGBB" or "#RRGGBBAA" (the leading '#' is required).
 [[nodiscard]] std::optional<Color> parseHexColor(std::string_view text);
 
-/// Formats as "#RRGGBB", or "#RRGGBBAA" when the colour is not opaque.
+/// Formats as "#RRGGBB", or "#RRGGBBAA" when the color is not opaque.
 [[nodiscard]] std::string toHexColor(Color color);
 
 struct PlatformBadge {

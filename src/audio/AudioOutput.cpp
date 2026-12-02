@@ -11,7 +11,7 @@ namespace tbr::audio {
 
 struct AudioOutput::Device {
     ma_device device{};
-    bool initialised = false;
+    bool initialized = false;
 };
 
 namespace {
@@ -37,10 +37,10 @@ std::string AudioOutput::start() {
     if (ma_device_init(nullptr, &config, &device_->device) != MA_SUCCESS) {
         return "no sound output device could be opened; the preview will be silent";
     }
-    device_->initialised = true;
+    device_->initialized = true;
     if (ma_device_start(&device_->device) != MA_SUCCESS) {
         ma_device_uninit(&device_->device);
-        device_->initialised = false;
+        device_->initialized = false;
         return "the sound output device could not be started; the preview will be silent";
     }
     running_ = true;
@@ -48,9 +48,9 @@ std::string AudioOutput::start() {
 }
 
 void AudioOutput::stop() {
-    if (device_->initialised) {
+    if (device_->initialized) {
         ma_device_uninit(&device_->device);
-        device_->initialised = false;
+        device_->initialized = false;
     }
     running_ = false;
 }

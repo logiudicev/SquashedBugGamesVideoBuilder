@@ -101,14 +101,14 @@ Clips must be in timeline order and must not overlap. Gaps are black.
 | `game_audio_muted` | | `false` |
 | `locked` | Kept when the automatic editor re-rolls | `false` |
 | `transition` | `{"type": ..., "frames": ...}`: how the clip arrives. Types: `cut`, `whip_left`, `whip_right`, `whip_up`, `whip_down`, `zoom_punch`, `flash`, `glitch`, `dip_to_black`. `frames` is the whole length across the cut and must be 0 for `cut` | cut |
-| `framing` | Per output shape: keys `"16:9"`, `"9:16"`, `"1:1"`, `"4:5"` | fill, centred |
+| `framing` | Per output shape: keys `"16:9"`, `"9:16"`, `"1:1"`, `"4:5"` | fill, centered |
 
 Framing:
 
 | Key | Meaning | Default |
 | --- | --- | --- |
 | `mode` | `fill` (crop to fill), `blur_fit` (whole picture over a blurred copy), `fit` (whole picture over black) | `fill` |
-| `center_x`, `center_y` | 0 to 1: which part of the picture the crop is centred on | `0.5` |
+| `center_x`, `center_y` | 0 to 1: which part of the picture the crop is centered on | `0.5` |
 | `zoom` | 1 to 8: crop further in | `1.0` |
 
 A source within 0.2 % of the project's frame rate (59.94 fps in a 60 fps project) is
@@ -122,30 +122,30 @@ played frame for frame, so no frame is repeated.
 | `kind` | `text`, `game_logo`, `studio_logo` | `text` |
 | `text` | For `text`. `\n` starts a new line | |
 | `style` | `title` (display font, outlined), `callout`, `small` | `callout` |
-| `anchor` | `top_left`, `top`, `top_right`, `left`, `centre`, `right`, `bottom_left`, `bottom`, `bottom_right` | `bottom` |
+| `anchor` | `top_left`, `top`, `top_right`, `left`, `center`, `right`, `bottom_left`, `bottom`, `bottom_right` | `bottom` |
 | `scale` | Multiplier on the style's size | `1.0` |
 | `animation` | `auto` (titles slam, callouts rise, small text fades), `fade`, `slam`, `rise` | `auto` |
 | `timeline_frame`, `duration_frames` | Required | |
 | `locked` | | `false` |
 
-Fonts and colours come from the brand profile. Sizes are relative to the frame's
+Fonts and colors come from the brand profile. Sizes are relative to the frame's
 shorter side, so a layout is the same in every format and at every resolution. Text
 that is wider than the safe area is shrunk to fit. Overlays fade in and out over
 0.15 s. A logo overlay whose image is missing falls back to the name as text.
 
 ### Sound effect
 
-Listed under `sound_effects` in a cut. The sounds are synthesised by the program.
+Listed under `sound_effects` in a cut. The sounds are synthesized by the program.
 
 | Key | Meaning | Default |
 | --- | --- | --- |
 | `id` | Required, unique within the cut | |
-| `kind` | `whoosh` (centred on its frame), `impact` (starts on its frame), `riser` (ends on its frame) | `impact` |
+| `kind` | `whoosh` (centered on its frame), `impact` (starts on its frame), `riser` (ends on its frame) | `impact` |
 | `timeline_frame` | The moment the effect is aimed at. Required | |
 | `gain_db` | Level | `0` |
 | `locked` | Kept when the automatic editor re-rolls | `false` |
 
-On export the whole sound track (music, clip sound, effects) is normalised to
+On export the whole sound track (music, clip sound, effects) is normalized to
 -14 LUFS with a true-peak ceiling of -1 dBTP. Music dips by up to 6 dB under effects
 and fades over the last second and a half.
 

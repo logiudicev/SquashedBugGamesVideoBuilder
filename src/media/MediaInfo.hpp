@@ -70,7 +70,7 @@ struct ProbeResult {
 /// Opens the file and reads its headers. Does not decode frames.
 [[nodiscard]] ProbeResult probe(const std::filesystem::path& file);
 
-/// The rule for files that do not tag their colour: BT.709 at 720 lines and
+/// The rule for files that do not tag their color: BT.709 at 720 lines and
 /// above, BT.601 below; limited range unless the pixel format is a full-range one.
 [[nodiscard]] ColorMatrix guessMatrix(int height);
 

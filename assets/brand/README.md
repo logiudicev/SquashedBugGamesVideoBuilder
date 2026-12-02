@@ -12,7 +12,7 @@ Requirements, so the logos stay sharp in 4K masters:
 
 - PNG with a transparent background (straight, not premultiplied, alpha).
 - At least 2160 px on the longer side; larger is fine.
-- sRGB colour.
+- sRGB color.
 
 Until these files exist the studio draws the title in the brand's display
 font instead, and `tbr_studio --doctor` lists each missing logo as a warning.

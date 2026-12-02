@@ -22,8 +22,8 @@ namespace tbr {
 /// How a 16:9 capture is placed into an output of a different shape.
 enum class FramingMode {
     Fill,     ///< Crop to fill the frame. `centerX/centerY` choose which part is kept.
-    BlurFit,  ///< Whole picture centred over a blurred, darkened copy of itself.
-    Fit,      ///< Whole picture centred over black.
+    BlurFit,  ///< Whole picture centered over a blurred, darkened copy of itself.
+    Fit,      ///< Whole picture centered over black.
 };
 
 struct Framing {
@@ -73,7 +73,7 @@ struct Clip {
     bool locked = false;             ///< Kept as is when the automatic editor re-rolls.
     Transition transition;           ///< How this clip arrives from the one before.
     /// Framing per output shape, keyed "16:9", "9:16", "1:1", "4:5". A shape
-    /// without an entry uses the default: Fill, centred.
+    /// without an entry uses the default: Fill, centered.
     std::map<std::string, Framing> framing;
 
     [[nodiscard]] std::int64_t endFrame() const { return timelineFrame + durationFrames; }
@@ -89,7 +89,7 @@ enum class OverlayKind {
 };
 
 /// Where an overlay is pinned inside the title-safe area.
-enum class Anchor { TopLeft, Top, TopRight, Left, Centre, Right, BottomLeft, Bottom, BottomRight };
+enum class Anchor { TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight };
 
 /// How a text overlay arrives. Auto picks by style: titles slam, callouts rise.
 enum class TextAnimation { Auto, Fade, Slam, Rise };
@@ -110,7 +110,7 @@ struct Overlay {
 };
 
 enum class SfxKind {
-    Whoosh,  ///< Centred on its frame: for whip pans and zoom punches.
+    Whoosh,  ///< Centered on its frame: for whip pans and zoom punches.
     Impact,  ///< Starts on its frame: for flashes, title slams and hard hits.
     Riser,   ///< Ends on its frame: builds into a drop or the end card.
 };
@@ -191,7 +191,7 @@ struct ProjectLoadResult {
 /// empty string when valid, otherwise the first problem found.
 [[nodiscard]] std::string validateProject(const Project& project);
 
-/// Serialises with file paths relative to `baseDir` where possible.
+/// Serializes with file paths relative to `baseDir` where possible.
 [[nodiscard]] std::string projectToJson(const Project& project, const std::filesystem::path& baseDir);
 
 /// Writes atomically (temporary file, then rename). Returns an error or nothing.

@@ -4,7 +4,7 @@ name: CI
 # request raises both events; they share one concurrency group, so only the
 # latest waiting run for a branch survives. A run that has started is left to
 # finish: the first Windows run compiles the libraries for well over an hour,
-# and cancelling it would throw that away.
+# and canceling it would throw that away.
 on:
   push:
   pull_request:

@@ -9,10 +9,10 @@ Standalone C++20 program for Windows, macOS and Linux, built with CMake and vcpk
 **Status: milestones 0 to 6 of 7.** In place and tested: the build system and every
 third-party library, the exact timebase, output formats, the brand profile, the
 application shell, and the media layer (reading any capture with frame-rate conform
-and correct colour, sample-exact sound, writing H.264/AAC MP4 and ProRes/PCM MOV), and
+and correct color, sample-exact sound, writing H.264/AAC MP4 and ProRes/PCM MOV), and
 the GPU compositor (a project file rendered offscreen at any size up to 4K, with
 pixel-sharp or smooth scaling, fill or blurred-fit framing per output shape, kerned
-text with outline and shadow, logos, a colour grade from a `.cube` table, and the
+text with outline and shadow, logos, a color grade from a `.cube` table, and the
 end card), the editor (preview with sound in any format, adjust anything with undo,
 export every format in the background), music and footage analysis, and the automatic
 editor: **drop in captures and a music track, press Generate, and get a beat-synced
@@ -20,7 +20,7 @@ cut** whose shots shorten as the music builds, with the most intense moments at 
 peak, menus and black frames left out, and vertical crops aimed at the action.
 
 It also places transitions (whip pans, zoom punches, flashes, glitches; plain cuts
-are the rule and effects the exception), adds sound effects it synthesises itself
+are the rule and effects the exception), adds sound effects it synthesizes itself
 (a whoosh on each moving transition, an impact where the title lands, a riser into
 the montage), dips the music under them, and masters the finished sound to
 streaming loudness with a true-peak ceiling.
@@ -31,7 +31,7 @@ slides into the corner at the start, music-video style.
 
 Still to come: speed ramps, crops that follow the action within a shot, platform
 safe-zone guides, a HUD mask editor, your own sound files in place of the
-synthesised ones, and installers. The plan, the technology choices and the open
+synthesized ones, and installers. The plan, the technology choices and the open
 questions are in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
 
 **Tried on real material once:** four captures of the game and one track from its
@@ -51,10 +51,10 @@ What you can run today:
 | `tbr_studio --doctor` | Checks every library, encoder, decoder, bundled font and the brand profile |
 | `tbr_studio --doctor --gpu` | Also starts the GPU backend and renders a 3840x2160 16-bit frame offscreen, the path 4K export will use |
 | `tbr_studio --list-presets` | Prints the output formats |
-| `tbr_studio probe <file>` | Describes a capture: codec, size, frame rate (and whether it is variable), colour, sound |
+| `tbr_studio probe <file>` | Describes a capture: codec, size, frame rate (and whether it is variable), color, sound |
 | `tbr_studio transcode <in> <out.mp4> --preset 9x16-1080p` | Converts one capture to one output format: constant 60 fps, picture fitted, sound in sync. Add `--prores` (with a `.mov` name), `--draft`, `--pixel-sharp`, `--fps` |
 | `tbr_studio render <project.tbrproj> <out.mp4> --preset 9x16-2160p` | Renders a cut of a project. `--still 120` with a `.png` name renders one frame instead. See [docs/PROJECT_FORMAT.md](docs/PROJECT_FORMAT.md) |
-| `tbr_studio testpattern <out.mp4> --preset 16x9-2160p` | Writes a reference movie (bars, ramp, moving marker, beep and flash each second) for checking colour and sync through a player or an upload |
+| `tbr_studio testpattern <out.mp4> --preset 16x9-2160p` | Writes a reference movie (bars, ramp, moving marker, beep and flash each second) for checking color and sync through a player or an upload |
 | `tbr_tests` | Unit tests |
 | `tbr_gpu_tests` | Compositor and renderer tests (need a display; set `TBR_TEST_BACKEND` to choose the backend) |
 
@@ -287,7 +287,7 @@ Adjusting by hand:
 - **Choose a format** above the preview: every output shape keeps its own framing.
 - **Click a shot** to change it in the Inspector: where it starts in the footage, its
   length, speed, the transition it arrives with, framing, sound, and whether the
-  footage is pixel art. On the timeline a diamond marks a transition and a coloured
+  footage is pixel art. On the timeline a diamond marks a transition and a colored
   tick marks a sound effect (blue whoosh, red impact, green riser).
 - **Add text** puts a callout at the playhead; click it to edit the words, style,
   position and timing. With nothing selected the Inspector shows the project: name,
@@ -352,7 +352,7 @@ cmake --build --preset debug
 ctest --preset debug
 ```
 
-Use `release` in place of `debug` for an optimised build. On Windows run these from
+Use `release` in place of `debug` for an optimized build. On Windows run these from
 the **x64 Native Tools Command Prompt for VS 2022** so that the compiler is on the path.
 
 Build options, passed as `-D<name>=<value>` when configuring:
@@ -368,7 +368,7 @@ Build options, passed as `-D<name>=<value>` when configuring:
 
 The global brand profile is [`config/brand_config.json`](config/brand_config.json).
 It holds the studio and game names, logo paths, calls to action, feature callouts,
-platform badges, colours, fonts and end-card settings. Paths in it are relative to
+platform badges, colors, fonts and end-card settings. Paths in it are relative to
 the file. The program validates it on load and names the exact key when something
 is wrong.
 
@@ -376,12 +376,12 @@ To finish setting it up:
 
 1. Put `studio_logo.png` and `game_logo.png` in `assets/brand/`
    (requirements are in [`assets/brand/README.md`](assets/brand/README.md)).
-2. Replace the placeholder colours under `"colors"` with the real brand colours.
+2. Replace the placeholder colors under `"colors"` with the real brand colors.
 3. Edit `"calls_to_action"` and `"feature_callouts"` to taste.
 4. Run `tbr_studio --doctor` to confirm, or press **Reload from disk** in the
    Brand Profile panel.
 
-The bundled fonts and their licences are described in
+The bundled fonts and their licenses are described in
 [`assets/fonts/README.md`](assets/fonts/README.md). All are under the SIL Open Font
 License, which permits commercial use in trailers and advertising.
 
@@ -432,7 +432,7 @@ branch); they refuse to compile against a different version.
 
 ## 9. Third-party libraries
 
-| Library | Used for | Licence |
+| Library | Used for | License |
 | --- | --- | --- |
 | FFmpeg | Reading and writing video and audio | LGPL 2.1+ |
 | dav1d | AV1 decoding (newer OBS and GPU recordings) | BSD 2-clause |
@@ -440,7 +440,7 @@ branch); they refuse to compile against a different version.
 | bgfx, bx, bimg | GPU rendering on Metal, Direct3D, Vulkan, OpenGL | BSD 2-clause |
 | SDL3 | Window and input | zlib |
 | Dear ImGui, ImPlot | Interface | MIT |
-| FreeType, HarfBuzz | Text rendering and shaping | FreeType Licence, MIT |
+| FreeType, HarfBuzz | Text rendering and shaping | FreeType License, MIT |
 | KissFFT | Spectral analysis | BSD 3-clause |
 | libebur128 | Loudness measurement | MIT |
 | miniaudio | Audio preview output | MIT-0 |
@@ -462,13 +462,13 @@ docs/REQUIREMENTS.md                requirements, design decisions, milestones, 
 config/brand_config.json            global brand profile
 assets/fonts/                       bundled fonts (SIL Open Font License)
 assets/brand/                       your logos go here
-assets/luts/                        colour grades (.cube): Arcade Punch, Gritty Metal; add your own
+assets/luts/                        color grades (.cube): Arcade Punch, Gritty Metal; add your own
 assets/sfx/                         sound bank (empty for now)
 shaders/                            bgfx shader sources
 src/core/                           exact time, output formats, brand profile, logging
 .github/workflows/ci.yml            builds and tests on Linux, Windows and macOS
 src/media/                          FFmpeg: probe, decode, conform, encode, transcode
-src/graphics/                       text rasterising (FreeType + HarfBuzz)
+src/graphics/                       text rasterizing (FreeType + HarfBuzz)
 src/render/                         GPU device, compositor, project renderer
 src/ui/                             Dear ImGui renderer for bgfx
 src/audio/                          preview sound output

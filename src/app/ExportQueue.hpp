@@ -1,6 +1,6 @@
 // Exports run as separate tbr_studio processes, one at a time. The window
 // stays responsive, a crash in an export cannot take the editor down, and
-// cancelling is immediate.
+// canceling is immediate.
 #pragma once
 
 #include "core/OutputPreset.hpp"
@@ -15,7 +15,7 @@ struct SDL_Process;
 namespace tbr {
 
 struct ExportJob {
-    enum class State { Waiting, Running, Done, Failed, Cancelled };
+    enum class State { Waiting, Running, Done, Failed, Canceled };
     std::string label;                 ///< "9:16 Vertical 4K"
     std::string presetId;
     std::filesystem::path output;

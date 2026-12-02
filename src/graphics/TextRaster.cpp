@@ -252,7 +252,7 @@ TextBitmap TextRasterizer::rasterize(std::string_view text, const TextStyle& sty
     for (std::size_t lineIndex = 0; lineIndex < lines.size(); ++lineIndex) {
         const Line& line = lines[lineIndex];
         float left = 0;
-        if (style.align == TextAlign::Centre) left = (out.blockWidth - line.width) * 0.5f;
+        if (style.align == TextAlign::Center) left = (out.blockWidth - line.width) * 0.5f;
         if (style.align == TextAlign::Right) left = out.blockWidth - line.width;
         // Baselines sit on whole pixel rows so horizontal strokes stay crisp.
         const int baseline = pad + static_cast<int>(std::lround(ascent + lineHeight * static_cast<float>(lineIndex)));

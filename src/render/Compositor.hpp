@@ -34,7 +34,7 @@ struct GpuImage {
 };
 
 struct RgbaF {
-    float r = 1, g = 1, b = 1, a = 1;  ///< Display-encoded colour, straight alpha, 0 to 1.
+    float r = 1, g = 1, b = 1, a = 1;  ///< Display-encoded color, straight alpha, 0 to 1.
 };
 
 /// Optional effects for drawImage, used by transitions.
@@ -51,7 +51,7 @@ public:
     Compositor(const Compositor&) = delete;
     Compositor& operator=(const Compositor&) = delete;
 
-    /// Requires an initialised GpuDevice. Returns an empty string or the reason.
+    /// Requires an initialized GpuDevice. Returns an empty string or the reason.
     [[nodiscard]] std::string init();
     void shutdown();
 
@@ -64,7 +64,7 @@ public:
     [[nodiscard]] GpuImage createText(const graphics::TextBitmap& bitmap);
     void destroy(GpuImage& image);
 
-    // --- colour grade ---------------------------------------------------------
+    // --- color grade ---------------------------------------------------------
     /// Applies `lut` to every following frame, blended by `strength` (0 to 1).
     /// The grade acts on the finished picture, text and logos included.
     void setGrade(const CubeLut& lut, float strength = 1.0f);
@@ -85,13 +85,13 @@ public:
     void drawBlurredBackground(const GpuImage& image, RectF source, float brightness);
 
     /// Draws text made by createText with its top-left corner at (x, y).
-    /// `scale` enlarges or shrinks it about its centre, for animation; at 1
-    /// the text is drawn pixel for pixel as it was rasterised.
+    /// `scale` enlarges or shrinks it about its center, for animation; at 1
+    /// the text is drawn pixel for pixel as it was rasterized.
     void drawText(const GpuImage& text, float x, float y, RgbaF fill, RgbaF outline, RgbaF shadow,
                   float opacity = 1.0f, float scale = 1.0f);
 
-    /// Fills a rectangle with a colour (for bars, fades and the end card).
-    void drawFill(RectF target, RgbaF colour);
+    /// Fills a rectangle with a color (for bars, fades and the end card).
+    void drawFill(RectF target, RgbaF color);
 
     /// Finishes the frame and reads it back as 8-bit RGBA. `dither` should be
     /// on except in tests that compare exact values. `frameSeed` varies the

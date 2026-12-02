@@ -183,7 +183,7 @@ void ExportQueue::cancelAll() {
         SDL_DestroyProcess(process_);
         process_ = nullptr;
         ExportJob& job = jobs_[running_];
-        finish(job, ExportJob::State::Cancelled, "cancelled");
+        finish(job, ExportJob::State::Canceled, "canceled");
         // The killed process could not tidy up after itself.
         std::error_code ec;
         fs::path part = job.output;
@@ -191,7 +191,7 @@ void ExportQueue::cancelAll() {
         fs::remove(part, ec);
     }
     for (ExportJob& job : jobs_) {
-        if (job.state == ExportJob::State::Waiting) finish(job, ExportJob::State::Cancelled, "cancelled");
+        if (job.state == ExportJob::State::Waiting) finish(job, ExportJob::State::Canceled, "canceled");
     }
 }
 

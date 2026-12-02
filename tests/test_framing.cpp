@@ -17,7 +17,7 @@ TEST_CASE("fill: same shape shows everything", "[framing]") {
     CHECK_FALSE(r.background);
 }
 
-TEST_CASE("fill: landscape into vertical crops the sides around the chosen centre", "[framing]") {
+TEST_CASE("fill: landscape into vertical crops the sides around the chosen center", "[framing]") {
     Framing framing;
     FramingResult r = computeFraming(1920, 1080, 1.0, framing, 1080, 1920);
     CHECK(r.source.height == 1080);
@@ -28,7 +28,7 @@ TEST_CASE("fill: landscape into vertical crops the sides around the chosen centr
     r = computeFraming(1920, 1080, 1.0, framing, 1080, 1920);
     CHECK(r.source.x == Approx(1440 - 303.75));
 
-    // A centre at the very edge is pushed back so nothing outside the picture shows.
+    // A center at the very edge is pushed back so nothing outside the picture shows.
     framing.centerX = 1.0;
     r = computeFraming(1920, 1080, 1.0, framing, 1080, 1920);
     CHECK(r.source.x + r.source.width == Approx(1920));
@@ -59,7 +59,7 @@ TEST_CASE("the HUD crop removes an equal margin on every side", "[framing]") {
     CHECK(usableSource(1920, 1080, 0.5).width == 1920);
 }
 
-TEST_CASE("fit: the whole picture, centred, with or without a blurred background", "[framing]") {
+TEST_CASE("fit: the whole picture, centered, with or without a blurred background", "[framing]") {
     Framing framing;
     framing.mode = FramingMode::Fit;
     FramingResult r = computeFraming(1920, 1080, 1.0, framing, 1080, 1920);
