@@ -15,6 +15,7 @@ struct StudioOptions {
     /// Used by automated checks; leave empty for normal use.
     std::filesystem::path screenshot;
     int screenshotFrame = 8;          ///< Which interface frame to capture.
+    std::string screenshotPanel;      ///< Bring this panel to the front first, e.g. "Auto Edit".
     bool autoPlay = false;            ///< Start playback at once (automated checks).
 };
 

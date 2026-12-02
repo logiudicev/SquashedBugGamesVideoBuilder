@@ -319,8 +319,12 @@ Adjusting by hand:
   For a read-out too far in from the edge to trim, **Add a blur patch** and place it over it.
 - **Moved files:** if footage or music was moved after the project was saved, the editor looks
   beside the project by itself; otherwise use **Footage > Find missing files** and choose the folder.
-- If cuts feel off the beat, set **Tempo** in Auto Edit by hand. If health bars or
-  timers are being mistaken for action, set **Ignore HUD**.
+- If cuts feel off the beat, fix the tempo in Auto Edit: play the music and click
+  **Tap** on each beat (four or more times), or press **Half** or **Double** if the
+  edit feels twice too busy or too slow. If cuts are on the beat but the title and
+  section changes land on the wrong beat of the bar, change **Bars start**. Then
+  press **Generate again**.
+- If health bars or timers are being mistaken for action, set **Ignore HUD**.
 
 The same from a terminal, for scripts:
 

@@ -144,6 +144,8 @@ private:
     float autoLength_ = 0.0f;   // 0 = the profile's own length
     int autoMask_ = 0;
     float autoBpm_ = 0.0f;
+    int autoBarShift_ = 0;            // 0 to 3 beats
+    std::vector<double> tempoTaps_;   // times of recent taps, in seconds
     bool autoStudioCard_ = true;
     std::vector<std::string> autoNotes_;
     double autoFoundBpm_ = 0.0;

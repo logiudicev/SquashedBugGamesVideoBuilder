@@ -226,6 +226,7 @@ int runStudio(const StudioOptions& options) {
             ImGui_ImplSDL3_NewFrame();
             ImGui::NewFrame();
             editor.frame(device.rendererName(), quit);
+            if (frames == 3 && !options.screenshotPanel.empty()) ImGui::SetWindowFocus(options.screenshotPanel.c_str());
             if (const std::string title = editor.windowTitle(); title != lastTitle) {
                 SDL_SetWindowTitle(window, title.c_str());
                 lastTitle = title;

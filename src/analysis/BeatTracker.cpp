@@ -314,4 +314,20 @@ BeatGrid regularGrid(double bpm, Time firstDownbeat, Time length) {
     return grid;
 }
 
+double tempoFromTaps(const std::vector<double>& tapSeconds) {
+    if (tapSeconds.size() < 4) return 0.0;
+    std::vector<double> gaps;
+    for (std::size_t i = 1; i < tapSeconds.size(); ++i) gaps.push_back(tapSeconds[i] - tapSeconds[i - 1]);
+    std::sort(gaps.begin(), gaps.end());
+    const std::size_t middle = gaps.size() / 2;
+    const double gap = gaps.size() % 2 == 1 ? gaps[middle] : 0.5 * (gaps[middle - 1] + gaps[middle]);
+    if (gap <= 0.0) return 0.0;
+    const double bpm = 60.0 / gap;
+    return bpm >= 30.0 && bpm <= 300.0 ? bpm : 0.0;
+}
+
+void shiftDownbeat(BeatGrid& grid, int beats) {
+    grid.firstDownbeat = ((grid.firstDownbeat + beats) % 4 + 4) % 4;
+}
+
 }  // namespace tbr::analysis

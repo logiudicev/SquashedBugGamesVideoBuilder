@@ -41,6 +41,17 @@ struct BeatOptions {
 
 /// A grid with perfectly regular beats, for when the user supplies the tempo
 /// and the position of the first downbeat by hand.
+/// The tempo someone is tapping, from the times of their taps in seconds
+/// (oldest first). Uses the middle value of the gaps between taps, so one
+/// clumsy tap does not spoil it. Returns 0 until there are four taps, or if
+/// the result is outside 30 to 300 BPM.
+[[nodiscard]] double tempoFromTaps(const std::vector<double>& tapSeconds);
+
+/// Moves the bar lines of `grid` later by `beats` (0 to 3) without touching
+/// the beats themselves: for when the tempo is right but the edit treats the
+/// wrong beat as "one".
+void shiftDownbeat(BeatGrid& grid, int beats);
+
 [[nodiscard]] BeatGrid regularGrid(double bpm, Time firstDownbeat, Time length);
 
 /// The onset-strength curve the tracker works from: one value per 10 ms,

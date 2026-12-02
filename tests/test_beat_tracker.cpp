@@ -154,3 +154,28 @@ TEST_CASE("a regular grid is exact and never drifts", "[beat]") {
     CHECK_FALSE(grid.isDownbeat(3));
     CHECK(regularGrid(0.0, Time{}, Time::fromSeconds(10)).beats.empty());
 }
+
+TEST_CASE("tapping gives the tempo, even with one clumsy tap", "[beat]") {
+    // 140 BPM: a tap every 0.4286 s. The fifth tap is 80 ms late.
+    std::vector<double> taps;
+    for (int i = 0; i < 9; ++i) taps.push_back(10.0 + i * 60.0 / 140.0 + (i == 4 ? 0.08 : 0.0));
+    CHECK(tempoFromTaps(taps) == Approx(140.0).epsilon(0.005));
+    // Too few taps, or nonsense, is no answer.
+    CHECK(tempoFromTaps({1.0, 1.5, 2.0}) == 0.0);
+    CHECK(tempoFromTaps({1.0, 1.01, 1.02, 1.03, 1.04}) == 0.0);
+    CHECK(tempoFromTaps({1.0, 11.0, 21.0, 31.0}) == 0.0);
+    CHECK(tempoFromTaps({}) == 0.0);
+}
+
+TEST_CASE("the bar lines can be moved without moving the beats", "[beat]") {
+    BeatGrid grid = regularGrid(120.0, Time::fromSecondsRounded(0.0), Time::fromSeconds(20));
+    const auto beats = grid.beats;
+    REQUIRE(grid.isDownbeat(0));
+    shiftDownbeat(grid, 1);
+    CHECK(grid.beats == beats);
+    CHECK_FALSE(grid.isDownbeat(0));
+    CHECK(grid.isDownbeat(1));
+    CHECK(grid.isDownbeat(5));
+    shiftDownbeat(grid, 3);
+    CHECK(grid.isDownbeat(0));
+}

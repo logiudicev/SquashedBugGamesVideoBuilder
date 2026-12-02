@@ -50,10 +50,12 @@ int main(int argc, char** argv) {
     std::string projectText;
     cli.add_option("project-file", projectText, "A .tbrproj file to open in the editor");
     int screenshotFrame = 8;
+    std::string screenshotPanel;
     bool autoPlay = false;
     cli.add_option("--screenshot-frame", screenshotFrame, "With --screenshot: which interface frame to capture")
         ->group("Diagnostics");
     cli.add_flag("--play", autoPlay, "Start playing as soon as the project is open")->group("Diagnostics");
+    cli.add_option("--screenshot-panel", screenshotPanel, "With --screenshot: bring this panel to the front first")->group("");
     cli.add_option("--screenshot", screenshotText, "Open the interface, save a PNG of it to this file and exit")
         ->group("Diagnostics");
 
@@ -119,6 +121,7 @@ int main(int argc, char** argv) {
     std::string autoProject, autoOutput, autoProfileText = "trailer", autoHud = "none";
     unsigned long long autoSeed = 0;
     double autoLength = 0.0, autoBpm = 0.0;
+    int autoBarShift = 0, makeBarShift = 0;
     CLI::App* autoCommand = cli.add_subcommand("autoedit", "Build the edit of a project automatically from its footage and music");
     autoCommand->add_option("project", autoProject, "The .tbrproj file")->required();
     autoCommand->add_option("-o,--output", autoOutput, "Write the result here instead of back to the project");
@@ -126,6 +129,8 @@ int main(int argc, char** argv) {
     autoCommand->add_option("--seed", autoSeed, "Which version to make (default: the project's seed)");
     autoCommand->add_option("--length", autoLength, "Length of the clips part in seconds (default: the profile's)");
     autoCommand->add_option("--bpm", autoBpm, "Use this tempo instead of detecting it");
+    autoCommand->add_option("--bar-shift", autoBarShift, "Start the bars 1, 2 or 3 beats later, if the big moments land off the \"one\"")
+        ->check(CLI::Range(0, 3));
     bool autoNoCard = false;
     autoCommand->add_flag("--no-studio-card", autoNoCard, "Do not open a trailer with the studio's logo card");
     autoCommand->add_option("--hud", autoHud, "Screen areas to ignore: none, bars or corners")->capture_default_str();
@@ -169,6 +174,7 @@ int main(int argc, char** argv) {
         ->check(CLI::Range(1, 20));
     makeCommand->add_option("--length", makeLength, "Length of the clips part in seconds (default: the profile's)");
     makeCommand->add_option("--bpm", makeBpm, "Use this tempo instead of detecting it");
+    makeCommand->add_option("--bar-shift", makeBarShift, "Start the bars 1, 2 or 3 beats later")->check(CLI::Range(0, 3));
     makeCommand->add_option("--hud", makeHud, "Screen areas to ignore when judging footage: none, bars or corners");
     makeCommand->add_flag("--no-studio-card", makeNoCard, "Do not open with the studio's logo card");
 
@@ -299,6 +305,7 @@ int main(int argc, char** argv) {
         job.seed = autoSeed != 0 ? autoSeed : session.project().seed;
         job.bodySeconds = autoLength;
         job.forcedBpm = autoBpm;
+        job.downbeatShift = autoBarShift;
         if (autoProfileText == "teaser") {
             job.profile = tbr::editor::PacingProfile::Teaser;
         } else if (autoProfileText == "loop") {
@@ -374,6 +381,7 @@ int main(int argc, char** argv) {
         make.seed = makeSeed;
         pass(make.autoArgs, "--length", number(makeLength));
         pass(make.autoArgs, "--bpm", number(makeBpm));
+        if (makeBarShift > 0) pass(make.autoArgs, "--bar-shift", std::to_string(makeBarShift));
         pass(make.autoArgs, "--hud", makeHud);
         if (makeNoCard) make.autoArgs.emplace_back("--no-studio-card");
         pass(make.commonArgs, "--root", rootText);
@@ -655,6 +663,7 @@ int main(int argc, char** argv) {
     options.screenshot = tbr::pathFromUtf8(screenshotText);
     options.project = tbr::pathFromUtf8(projectText);
     options.screenshotFrame = screenshotFrame;
+    options.screenshotPanel = screenshotPanel;
     options.autoPlay = autoPlay;
     return tbr::runStudio(options);
 }

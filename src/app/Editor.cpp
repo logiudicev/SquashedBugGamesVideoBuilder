@@ -1,5 +1,6 @@
 #include "app/Editor.hpp"
 
+#include "analysis/BeatTracker.hpp"
 #include "analysis/HudDetect.hpp"
 
 #include "core/Log.hpp"
@@ -825,26 +826,26 @@ void Editor::projectInspector() {
         ImGui::TextWrapped("%s", fileLabel(project.music).c_str());
     }
     if (ImGui::Button("Choose...")) showDialog(DialogKind::ChooseMusic);
-    {
-        // The other two faders of the mix; the music's own is below.
-        float game = static_cast<float>(project.gameSoundGainDb), effects = static_cast<float>(project.effectsGainDb);
-        bool changed = ImGui::SliderFloat("Game sound", &game, -40.0f, 12.0f, "%+.1f dB");
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Raises or lowers the captures' own sound in every shot at once.\nEach shot also has its own level.");
-        changed |= ImGui::SliderFloat("Effects", &effects, -40.0f, 12.0f, "%+.1f dB");
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Raises or lowers all whooshes, impacts and risers at once.\nThe finished mix is still brought to -14 LUFS on export.");
-        if (changed) session_.setMix(game, effects, true);
-    }
     if (!project.music.empty()) {
         ImGui::SameLine();
         if (ImGui::Button("Remove##music")) session_.setMusic({}, project.musicGainDb, Time{});
         float gain = static_cast<float>(project.musicGainDb);
-        if (ImGui::SliderFloat("Level##music", &gain, -40.0f, 6.0f, "%.1f dB")) {
+        if (ImGui::SliderFloat("Music level##music", &gain, -40.0f, 6.0f, "%.1f dB")) {
             session_.setMusic(project.music, gain, project.musicIn, true);
         }
         float start = static_cast<float>(project.musicIn.seconds());
         if (ImGui::SliderFloat("Starts at##music", &start, 0.0f, 600.0f, "%.1f s into the track")) {
             session_.setMusic(project.music, project.musicGainDb, Time::fromSecondsRounded(start), true);
         }
+    }
+    {
+        // The other two faders of the mix; the music's own is above.
+        float game = static_cast<float>(project.gameSoundGainDb), effects = static_cast<float>(project.effectsGainDb);
+        bool changed = ImGui::SliderFloat("Game sound", &game, -40.0f, 12.0f, "%+.1f dB");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Raises or lowers the captures' own sound in every shot at once.\nEach shot also has its own level.");
+        changed |= ImGui::SliderFloat("Effects", &effects, -40.0f, 12.0f, "%+.1f dB");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Raises or lowers all whooshes, impacts and risers at once.\nThe finished mix is still brought to -14 LUFS on export.");
+        if (changed) session_.setMix(game, effects, true);
     }
 
     if (!project.music.empty()) {
@@ -1009,6 +1010,7 @@ void Editor::startAutoEdit(bool newSeed) {
     options.profile = static_cast<editor::PacingProfile>(autoProfile_);
     options.bodySeconds = autoLength_;
     options.forcedBpm = autoBpm_;
+    options.downbeatShift = autoBarShift_;
     options.masks = editor::maskPreset(static_cast<editor::MaskPreset>(autoMask_));
     if (const BrandConfig* b = brand()) {
         options.callouts = b->featureCallouts;
@@ -1081,6 +1083,34 @@ void Editor::autoEditPanel() {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Trailers start with the studio's logo for about two seconds, cutting to gameplay on the beat.");
     ImGui::SliderFloat("Tempo", &autoBpm_, 0.0f, 220.0f, autoBpm_ <= 0.0f ? "detect from the music" : "%.1f BPM");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Leave on \"detect\" unless cuts land off the beat. Ctrl+click to type a value.");
+    // Tap along with the music to set the tempo; halve or double what is there.
+    if (ImGui::Button("Tap")) {
+        const double now = static_cast<double>(SDL_GetTicksNS()) / 1e9;
+        // A pause of more than two seconds starts a new count.
+        if (!tempoTaps_.empty() && now - tempoTaps_.back() > 2.0) tempoTaps_.clear();
+        tempoTaps_.push_back(now);
+        if (tempoTaps_.size() > 12) tempoTaps_.erase(tempoTaps_.begin());
+        if (const double tapped = analysis::tempoFromTaps(tempoTaps_); tapped > 0.0) autoBpm_ = static_cast<float>(std::clamp(tapped, 30.0, 220.0));
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Play the music and click here on each beat, four times or more.");
+    const double shownBpm = autoBpm_ > 0.0f ? static_cast<double>(autoBpm_) : autoFoundBpm_;
+    ImGui::SameLine();
+    ImGui::BeginDisabled(shownBpm < 60.0);
+    if (ImGui::Button("Half")) autoBpm_ = static_cast<float>(shownBpm / 2.0);
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Half the tempo: fewer, longer shots.");
+    ImGui::SameLine();
+    ImGui::BeginDisabled(shownBpm <= 0.0 || shownBpm > 110.0);
+    if (ImGui::Button("Double")) autoBpm_ = static_cast<float>(shownBpm * 2.0);
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Twice the tempo: more, shorter shots.");
+    if (autoBpm_ > 0.0f) {
+        ImGui::SameLine();
+        if (ImGui::Button("Detect")) autoBpm_ = 0.0f, tempoTaps_.clear();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Go back to finding the tempo from the music.");
+    }
+    ImGui::Combo("Bars start", &autoBarShift_, "Where the program hears them\0One beat later\0Two beats later\0Three beats later\0");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Change this if cuts are on the beat but the big moments\n(the title, section changes) land on the wrong beat of the bar.");
     ImGui::EndDisabled();
 
     if (running) {

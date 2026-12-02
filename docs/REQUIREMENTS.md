@@ -268,7 +268,7 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 | Id | Requirement | Status |
 | --- | --- | --- |
 | FR-4.1 | From the music: tempo, beat times, bar lines, and an energy curve with section boundaries. | Tempo, beats, bar lines and per-beat energy done; explicit section boundaries not needed so far |
-| FR-4.2 | Every detected value can be corrected by hand: tempo (typed or tapped), first-downbeat position, half or double time, section boundaries. Heavy music defeats automatic tempo detection often enough that this is required, not optional. | Tempo override done; tap tempo and downbeat nudge M7 |
+| FR-4.2 | Every detected value can be corrected by hand: tempo (typed or tapped), first-downbeat position, half or double time, section boundaries. Heavy music defeats automatic tempo detection often enough that this is required, not optional. | Done except section boundaries: tempo typed or tapped, half and double, and the bar start moved by one to three beats (`--bpm`, `--bar-shift`) |
 | FR-4.3 | Pacing profiles, stored as data: **Teaser** (15 to 30 s), **Gameplay trailer** (60 to 90 s, three acts), **Social loop** (10 to 15 s, last frame cuts cleanly to the first). | Done as built-in profiles |
 | FR-4.4 | Generation is controlled by a 64-bit seed. Same inputs and seed give the same edit on every system. | Done |
 | FR-4.5 | The music is edited to length when the video is shorter than the track: the editor chooses a start bar and an ending (natural end, or a cut on a bar line with a tail). | Starts on the first bar line and ends on a bar line; choosing the best passage of a long track M6 |
@@ -286,7 +286,7 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 | FR-5.6 | Preview playback with sound, using proxies, at interactive speed. Side-by-side preview of two formats. | Playback with sound done, clocked by the sound card; proxies and side-by-side M7 |
 | FR-5.7 | Undo and redo for every change, including re-rolls (the last 200 steps; a dragged control counts as one). | Done |
 | FR-5.8 | Autosave and crash recovery. Project files are written atomically and carry a version number; older projects open in newer builds. | Done |
-| FR-5.9 | Media that has moved is reported and can be relinked, one file or a whole folder. | Reported in the preview; relinking M7 |
+| FR-5.9 | Media that has moved is reported and can be relinked, one file or a whole folder. | Done: missing files are looked for beside the project when it opens, and **Footage > Find missing files...** searches a folder you choose |
 
 ### FR-6 Sound
 
@@ -294,7 +294,7 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 | --- | --- | --- |
 | FR-6.1 | A sound bank in folders by kind: risers, whooshes, impacts, stingers. Your own sounds can be added by dropping files into the folders. | Whooshes, impacts and risers are synthesized by the program, so nothing has to be licensed or supplied. Done: files in `assets/sfx/` named `whoosh*`, `impact*` or `riser*` replace them, trimmed, leveled and aligned automatically |
 | FR-6.2 | Automatic placement: risers ending on section changes, whooshes centered on whip pans and zoom punches, impacts on title slams and the strongest cuts. Placement is seeded, lockable and editable like everything else. | Automatic placement and locking done; editing placements in the interface M7 |
-| FR-6.3 | Four buses: music, game audio, trailer effects, voice-over; each with level, mute and solo. | Music and per-clip game levels done; a mixer panel with mute and solo M7 |
+| FR-6.3 | Four buses: music, game audio, trailer effects, voice-over; each with level, mute and solo. | Levels for music, game sound (overall and per clip) and effects done; voice-over, mute and solo not yet |
 | FR-6.4 | Automatic ducking of music under impacts and voice-over, with adjustable depth, attack and release. | Done with fixed settings (6 dB, 5 ms down, 300 ms back) |
 | FR-6.5 | Mastering: integrated loudness normalized to a target (default -14 LUFS), then a look-ahead limiter holding true peak under -1 dBTP. The written file is measured again and the result recorded in the export report. | Done; the result is printed by `render`. The preview is not mastered, so it is quieter or louder than the export |
 | FR-6.6 | Internal audio format: 48 kHz, 32-bit float, stereo. All inputs are resampled to it. | Done |

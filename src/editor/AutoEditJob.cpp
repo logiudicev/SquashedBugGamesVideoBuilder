@@ -99,6 +99,7 @@ AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
         analysis::BeatOptions beatOptions;
         beatOptions.forcedBpm = options.forcedBpm;
         edit.beats = analysis::trackBeats(mono, beatOptions);
+        analysis::shiftDownbeat(edit.beats, options.downbeatShift);
         result.bpm = edit.beats.bpm;
         result.beatConfidence = edit.beats.confidence;
         if (edit.beats.beats.size() < 8) {

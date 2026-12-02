@@ -23,6 +23,7 @@ struct AutoEditJobOptions {
     std::uint64_t seed = 1;
     double bodySeconds = 0.0;
     double forcedBpm = 0.0;               ///< Above zero: use this tempo instead of detecting it.
+    int downbeatShift = 0;                ///< 0 to 3: start the bars this many beats later.
     std::vector<std::string> callouts;
     bool studioCard = false;              ///< Open trailers with the studio card.
     std::vector<analysis::MaskRect> masks;
