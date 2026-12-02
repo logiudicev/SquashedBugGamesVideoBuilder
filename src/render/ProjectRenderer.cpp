@@ -503,13 +503,11 @@ private:
         return &entry;
     }
 
-    /// The area text and logos stay inside. Vertical formats lose more at the
-    /// top and bottom to the apps' own interface.
+    /// The area text and logos stay inside: clear of every platform's own
+    /// interface for this output shape (see core/SafeZones.hpp).
     Box safeArea() const {
-        const bool vertical = height_ > width_;
-        const double marginX = width_ * 0.07, marginTop = height_ * (vertical ? 0.12 : 0.07),
-                     marginBottom = height_ * (vertical ? 0.20 : 0.07);
-        return {marginX, marginTop, width_ - marginX * 2, height_ - marginTop - marginBottom};
+        const Margins m = options_.safeZones.textMargins(options_.preset.aspect);
+        return {width_ * m.left, height_ * m.top, width_ * (1.0 - m.left - m.right), height_ * (1.0 - m.top - m.bottom)};
     }
 
     /// Top-left corner for a block of the given size pinned to `anchor`.
@@ -786,7 +784,7 @@ private:
                                  toRgba(brand_.primary, 0.38f * t * t * appear));
         }
 
-        const float centerX = w / 2.0f;
+        const float centerX = static_cast<float>(safe.x + safe.width / 2.0);
         // --- the title: the logo if there is one, otherwise set in type ----
         // Measure the stack (title, rule, button) first, shrink the title if
         // the frame is too short for it, and center the stack in the space

@@ -406,9 +406,10 @@ void Editor::previewPanel() {
         }
         if (showSafeArea_) {
             // Same margins the renderer keeps text inside (see ProjectRenderer::safeArea).
-            const bool vertical = preset().height > preset().width;
-            const float mx = size.x * 0.07f, mt = size.y * (vertical ? 0.12f : 0.07f), mb = size.y * (vertical ? 0.20f : 0.07f);
-            draw->AddRect(ImVec2(min.x + mx, min.y + mt), ImVec2(max.x - mx, max.y - mb), IM_COL32(255, 255, 255, 90));
+            const Margins m = SafeZones::defaults().textMargins(preset().aspect);
+            draw->AddRect(ImVec2(min.x + size.x * static_cast<float>(m.left), min.y + size.y * static_cast<float>(m.top)),
+                          ImVec2(max.x - size.x * static_cast<float>(m.right), max.y - size.y * static_cast<float>(m.bottom)),
+                          IM_COL32(255, 255, 255, 90));
         }
         draw->AddRect(min, max, IM_COL32(255, 255, 255, 40));
         ImGui::SetCursorScreenPos(origin);

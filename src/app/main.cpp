@@ -13,6 +13,7 @@
 #include "platform/Resources.hpp"
 #include "core/BrandConfig.hpp"
 #include "core/Project.hpp"
+#include "core/SafeZones.hpp"
 #include "media/ImageFile.hpp"
 #include "render/GpuDevice.hpp"
 #include "render/ProjectRenderer.hpp"
@@ -290,6 +291,12 @@ int main(int argc, char** argv) {
         options.format = renderProRes ? tbr::media::MovieFormat::ProResMov : tbr::media::MovieFormat::H264Mp4;
         options.speed = renderDraft ? tbr::media::EncodeSpeed::Draft : tbr::media::EncodeSpeed::Master;
         options.quality = renderQuality;
+        if (const auto zonesFile = resourceRoot.value_or(std::filesystem::path{}) / "config" / "safe_zones.json";
+            std::filesystem::exists(zonesFile)) {
+            tbr::SafeZonesResult zones = tbr::loadSafeZones(zonesFile);
+            if (!zones.warning.empty()) std::fprintf(stderr, "warning: %s\n", zones.warning.c_str());
+            options.safeZones = std::move(zones.zones);
+        }
         options.encoderName = renderEncoder;
         options.firstFrame = renderFirst;
         options.frameCount = renderCount;

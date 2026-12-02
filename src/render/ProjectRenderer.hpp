@@ -4,6 +4,7 @@
 #include "core/BrandConfig.hpp"
 #include "core/OutputPreset.hpp"
 #include "core/Project.hpp"
+#include "core/SafeZones.hpp"
 #include "media/MovieWriter.hpp"
 
 #include <bgfx/bgfx.h>
@@ -23,6 +24,8 @@ struct RenderOptions {
     media::EncodeSpeed speed = media::EncodeSpeed::Master;
     int quality = 0;                   ///< See MovieSettings::quality.
     std::string encoderName;
+    /// Platform interface areas to keep text out of.
+    SafeZones safeZones = SafeZones::defaults();
     /// Render only frames [firstFrame, firstFrame + frameCount). 0 count means to the end.
     std::int64_t firstFrame = 0;
     std::int64_t frameCount = 0;
