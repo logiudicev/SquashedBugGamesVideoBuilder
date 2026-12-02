@@ -95,7 +95,10 @@ std::optional<fs::path> EditSession::newerAutosave(const fs::path& file) {
     const auto autosaveTime = fs::last_write_time(candidate, ec);
     if (ec) return std::nullopt;
     const auto fileTime = fs::last_write_time(file, ec);
-    if (ec || autosaveTime > fileTime) return candidate;
+    // Saving removes the backup, so one that exists was written after the
+    // last save. It is stale only if the project file was replaced since
+    // (restored from version control, say), which makes the file strictly newer.
+    if (ec || autosaveTime >= fileTime) return candidate;
     return std::nullopt;
 }
 
