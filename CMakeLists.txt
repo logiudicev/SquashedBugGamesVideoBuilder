@@ -269,6 +269,8 @@ add_executable(tbr_studio
   src/app/Editor.cpp
   src/app/Editor.hpp
   src/app/ExportQueue.cpp
+  src/app/MakeAll.cpp
+  src/app/MakeAll.hpp
   src/app/ExportQueue.hpp
   src/app/StudioApp.cpp
   src/app/StudioApp.hpp
@@ -341,9 +343,11 @@ if(TBR_BUILD_TESTS)
   # "xvfb-run" on a machine without a screen. TBR_TEST_BACKEND chooses the
   # graphics backend (default: auto).
   add_executable(tbr_gpu_tests
+    src/app/MakeAll.cpp
     src/app/ExportQueue.cpp
     tests/gpu/test_compositor.cpp
     tests/gpu/test_export_queue.cpp
+    tests/gpu/test_make_all.cpp
     tests/gpu/test_project_renderer.cpp)
   # The export test launches the application itself.
   add_dependencies(tbr_gpu_tests tbr_studio)

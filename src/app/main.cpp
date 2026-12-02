@@ -13,6 +13,7 @@
 #include "platform/Resources.hpp"
 #include "core/BrandConfig.hpp"
 #include "core/Project.hpp"
+#include "app/MakeAll.hpp"
 #include "core/SafeZones.hpp"
 #include "graphics/BoxArt.hpp"
 #include "media/ImageFile.hpp"
@@ -127,6 +128,37 @@ int main(int argc, char** argv) {
     long long renderStill = -1, renderFirst = 0, renderCount = 0;
     int renderQuality = 0;
     bool renderDraft = false, renderProRes = false;
+    // tbr_studio make <files...> -o <folder>
+    tbr::MakeAllOptions make;
+    std::string makeFolder, makePresets, makeSong, makeArtist, makeAlbum, makeHud;
+    tbr::EdgeTrim makeTrim;
+    unsigned long long makeSeed = 0;
+    double makeLength = 0.0, makeBpm = 0.0;
+    bool makeNoThumbnail = false, makeNoCard = false;
+    CLI::App* makeCommand = cli.add_subcommand(
+        "make", "Do everything: make a project from captures and a song, edit it to the music, render every format and the thumbnail");
+    makeCommand->add_option("files", make.files, "Gameplay captures and one music file")->required();
+    makeCommand->add_option("-o,--output", makeFolder, "Folder to write everything into")->required();
+    makeCommand->add_option("--name", make.name, "Project name (default: the folder's name)");
+    makeCommand->add_option("--profile", make.profile, "teaser (20 s), trailer (60 s) or loop (12 s)")->capture_default_str();
+    makeCommand->add_option("--presets", makePresets, "Formats to render, separated by commas (default: every shape at 1080p)");
+    makeCommand->add_flag("--4k", make.fourK, "Render every shape at 4K instead of 1080p");
+    makeCommand->add_flag("--draft", make.draft, "Encode fast instead of at master quality");
+    makeCommand->add_flag("--no-thumbnail", makeNoThumbnail, "Do not write the box-art thumbnail");
+    makeCommand->add_option("--headline", make.headline, "Words beside the box on the thumbnail; use | for a new line");
+    makeCommand->add_option("--song", makeSong, "Song title for the on-screen music credit (default: from the music file's name)");
+    makeCommand->add_option("--artist", makeArtist, "Artist for the music credit");
+    makeCommand->add_option("--album", makeAlbum, "Album for the music credit");
+    makeCommand->add_option("--trim-top", makeTrim.top, "Cut this fraction (0 to 0.35) off the top of every capture, to hide a HUD");
+    makeCommand->add_option("--trim-bottom", makeTrim.bottom, "The same for the bottom");
+    makeCommand->add_option("--trim-left", makeTrim.left, "The same for the left");
+    makeCommand->add_option("--trim-right", makeTrim.right, "The same for the right");
+    makeCommand->add_option("--seed", makeSeed, "Which version of the edit to make");
+    makeCommand->add_option("--length", makeLength, "Length of the clips part in seconds (default: the profile's)");
+    makeCommand->add_option("--bpm", makeBpm, "Use this tempo instead of detecting it");
+    makeCommand->add_option("--hud", makeHud, "Screen areas to ignore when judging footage: none, bars or corners");
+    makeCommand->add_flag("--no-studio-card", makeNoCard, "Do not open with the studio's logo card");
+
     // tbr_studio thumbnail <output.png> ...
     std::string thumbOutput, thumbHeadline, thumbSize = "1280x720";
     double thumbTurn = 32.0;
@@ -273,6 +305,36 @@ int main(int argc, char** argv) {
         if (result.bpm > 0.0) std::printf(", music at %.1f BPM", result.bpm);
         std::printf("\nSaved %s\n", autoOutput.empty() ? autoProject.c_str() : autoOutput.c_str());
         return 0;
+    }
+
+    if (*makeCommand) {
+        make.folder = tbr::pathFromUtf8(makeFolder);
+        make.thumbnail = !makeNoThumbnail;
+        for (std::size_t start = 0; start <= makePresets.size() && !makePresets.empty();) {
+            const std::size_t comma = std::min(makePresets.find(',', start), makePresets.size());
+            if (comma > start) make.presetIds.push_back(makePresets.substr(start, comma - start));
+            start = comma + 1;
+        }
+        const auto pass = [](std::vector<std::string>& to, const char* flag, const std::string& value) {
+            if (!value.empty()) to.insert(to.end(), {flag, value});
+        };
+        const auto number = [](double value) { return value > 0.0 ? std::to_string(value) : std::string(); };
+        pass(make.newArgs, "--song", makeSong);
+        pass(make.newArgs, "--artist", makeArtist);
+        pass(make.newArgs, "--album", makeAlbum);
+        pass(make.newArgs, "--trim-top", number(makeTrim.top));
+        pass(make.newArgs, "--trim-bottom", number(makeTrim.bottom));
+        pass(make.newArgs, "--trim-left", number(makeTrim.left));
+        pass(make.newArgs, "--trim-right", number(makeTrim.right));
+        pass(make.autoArgs, "--seed", makeSeed != 0 ? std::to_string(makeSeed) : std::string());
+        pass(make.autoArgs, "--length", number(makeLength));
+        pass(make.autoArgs, "--bpm", number(makeBpm));
+        pass(make.autoArgs, "--hud", makeHud);
+        if (makeNoCard) make.autoArgs.emplace_back("--no-studio-card");
+        pass(make.commonArgs, "--root", rootText);
+        pass(make.commonArgs, "--brand", brandText);
+        if (backend != "auto") pass(make.commonArgs, "--backend", backend);
+        return tbr::makeAll(make);
     }
 
     if (*thumbCommand) {

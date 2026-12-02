@@ -306,7 +306,7 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 | FR-7.3 | Master format: MP4, H.264 High profile, 4:2:0 8-bit, constant frame rate, AAC 48 kHz at 320 kb/s, index at the front of the file. Quality-targeted encoding with a bit-rate ceiling suited to the platform. | Done |
 | FR-7.4 | Optional archive format: MOV, ProRes 422 HQ, PCM audio, for handing to an editor or re-encoding later. | Done |
 | FR-7.5 | Batch export: any set of cuts and formats queued in one go, with progress, time remaining and cancel. A failed item does not stop the queue. | Done: each export is a separate background process |
-| FR-7.6 | Command line: `--project`, `--export-all`, `--export <format>`, `--seed`, `--output-dir`. Exit code is non-zero on any failure. | M7 |
+| FR-7.6 | Command line: one command (`tbr_studio make <files> -o <folder>`) goes from captures and a song to every format plus the thumbnail, with `--presets`, `--4k`, `--seed`, `--profile`. Exit code is non-zero on any failure, and one failed format does not stop the others. | Done |
 | FR-7.7 | Output is written to a temporary name and renamed when complete and verified, so a partial file is never mistaken for a finished one. Free disk space is checked first. | Atomic write done; disk-space check M7 |
 | FR-7.8 | File names follow a pattern, default `TBR_<cut>_<format>_<fps>fps_v<nn>.mp4`. Existing files are never overwritten without asking. | Done: a new version number is used instead |
 | FR-7.9 | An export report (JSON) beside each file: project, seed, program version, encoder settings, duration, measured loudness and peak. | M7 |
