@@ -72,8 +72,10 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
-          key: vcpkg-${{ matrix.os }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json') }}
+          # Never an exact match: the newest cache with the longest matching prefix is used.
+          key: vcpkg-${{ matrix.os }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json') }}-restore
           restore-keys: |
+            vcpkg-${{ matrix.os }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json') }}-
             vcpkg-${{ matrix.os }}-${{ env.VCPKG_COMMIT }}-
             vcpkg-${{ matrix.os }}-
 
@@ -98,13 +100,21 @@ jobs:
 
       # Saved straight after configuring, and even if a later step fails:
       # the libraries take over an hour to build on Windows and must not be
-      # rebuilt because a test failed.
+      # rebuilt because a test failed. The key includes what is in the cache,
+      # so a cache that gained packages is saved again, and one that did not
+      # change is not (an existing key is left alone).
+      - name: Describe the vcpkg binary cache
+        id: vcpkg-contents
+        if: always()
+        shell: bash
+        run: echo "hash=$(cd "$VCPKG_DEFAULT_BINARY_CACHE" 2>/dev/null && find . -type f | sort | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
       - name: Save the vcpkg binary cache
-        if: always() && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        if: always() && steps.vcpkg-contents.outputs.hash != ''
         uses: actions/cache/save@v4
         with:
           path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
-          key: vcpkg-${{ matrix.os }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json') }}
+          key: vcpkg-${{ matrix.os }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json') }}-${{ steps.vcpkg-contents.outputs.hash }}
 
       - name: Build
         # Keep going after an error so one run shows every problem.
