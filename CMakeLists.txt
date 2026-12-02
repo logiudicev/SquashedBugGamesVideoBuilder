@@ -119,11 +119,14 @@ add_library(tbr_core STATIC
   src/core/BrandConfig.cpp
   src/core/BrandConfig.hpp
   src/core/FrameConform.hpp
+  src/core/JsonRead.hpp
   src/core/Log.cpp
   src/core/Log.hpp
   src/core/OutputPreset.cpp
   src/core/OutputPreset.hpp
   src/core/PathText.hpp
+  src/core/Project.cpp
+  src/core/Project.hpp
   src/core/Time.hpp)
 target_include_directories(tbr_core PUBLIC src "${CMAKE_BINARY_DIR}/generated")
 target_link_libraries(tbr_core PUBLIC nlohmann_json::nlohmann_json PRIVATE tbr_warnings)
@@ -239,6 +242,7 @@ if(TBR_BUILD_TESTS)
     tests/test_frame_conform.cpp
     tests/test_media.cpp
     tests/test_output_preset.cpp
+    tests/test_project.cpp
     tests/test_text.cpp
     tests/test_time.cpp)
   target_link_libraries(tbr_tests PRIVATE tbr_core tbr_media tbr_graphics tbr_warnings Catch2::Catch2WithMain)
