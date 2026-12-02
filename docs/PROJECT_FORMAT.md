@@ -1,0 +1,143 @@
+# Project files (`.tbrproj`)
+
+A project is one JSON file. It is the single source of truth for an edit: the
+automatic editor writes it, the interface changes it, and the renderer reads it.
+It can also be written by hand, which is how the renderer is exercised until the
+timeline editor exists.
+
+The loader checks everything and reports the exact location of a mistake, for
+example `cuts[0].clips[1] starts at frame 5, before the previous clip ends at frame 10`.
+
+## Units
+
+- **Timeline positions and lengths are whole frames** of the project's frame rate
+  (`timeline_frame`, `duration_frames`).
+- **Positions inside a source file are ticks** (`source_in_ticks`): 705,600,000
+  ticks per second. Sources have their own frame rates, so frames would be ambiguous.
+  One second is `705600000`; one frame at 60 fps is `11760000`.
+- **File paths** are relative to the project file, so a project folder can be moved.
+
+## Example
+
+```json
+{
+  "schema_version": 1,
+  "name": "Launch trailer",
+  "frame_rate": [60, 1],
+  "seed": 1,
+  "music": { "file": "music/theme.wav", "gain_db": 0, "in_ticks": 0 },
+  "sources": [
+    { "id": "boss", "file": "captures/boss.mp4", "pixel_art": true, "hud_crop": 1.05 }
+  ],
+  "cuts": [{
+    "id": "main",
+    "name": "Trailer",
+    "clips": [
+      { "id": "c1", "source": "boss", "source_in_ticks": 8467200000,
+        "timeline_frame": 0, "duration_frames": 90,
+        "game_audio_gain_db": -12,
+        "framing": {
+          "9:16": { "mode": "fill", "center_x": 0.6 },
+          "1:1":  { "mode": "blur_fit", "zoom": 1.2 }
+        } }
+    ],
+    "overlays": [
+      { "id": "t1", "kind": "text", "text": "BRUTAL 2.5D COMBAT", "style": "callout",
+        "anchor": "bottom", "timeline_frame": 20, "duration_frames": 60 }
+    ],
+    "end_card": { "enabled": true, "duration_frames": 210, "call_to_action": -1 }
+  }]
+}
+```
+
+Render it:
+
+```bash
+tbr_studio render trailer.tbrproj trailer_vertical.mp4 --preset 9x16-1080p
+```
+
+```bash
+tbr_studio render trailer.tbrproj frame.png --preset 16x9-2160p --still 45
+```
+
+## Reference
+
+### Top level
+
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `schema_version` | Must be `1`. Required | |
+| `name` | Shown in the interface | `"Untitled"` |
+| `frame_rate` | `[numerator, denominator]`: `[60, 1]`, `[30, 1]`, `[60000, 1001]`, ... | `[60, 1]` |
+| `seed` | Seed for the automatic editor | `1` |
+| `music` | `file`, `gain_db`, `in_ticks` (where in the track the edit starts) | none |
+| `sources` | The capture files | |
+| `cuts` | The edits. A project can hold several, for example a trailer and a short loop | |
+
+### Source
+
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `id` | Name used by clips. Required, unique | |
+| `file` | The capture. Required | |
+| `pixel_art` | Scale with the pixel-sharp filter | `false` |
+| `hud_crop` | 1.0 to 1.15: enlarge to push edge-of-screen interface out of frame | `1.0` |
+| `color_matrix` | `auto`, `bt709`, `bt601`: override what the file says | `auto` |
+| `color_range` | `auto`, `limited`, `full` | `auto` |
+
+### Clip
+
+Clips must be in timeline order and must not overlap. Gaps are black.
+
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `id` | Required, unique within the cut | |
+| `source` | A source `id`. Required | |
+| `source_in_ticks` | Where in the source the clip starts | `0` |
+| `timeline_frame` | First frame on the timeline. Required | |
+| `duration_frames` | Length. Required, at least 1 | |
+| `speed` | 0.1 to 8. Below 1 is slow motion; frames are repeated, never blended | `1.0` |
+| `game_audio_gain_db` | Level of the capture's own sound | `-12` |
+| `game_audio_muted` | | `false` |
+| `locked` | Kept when the automatic editor re-rolls | `false` |
+| `framing` | Per output shape: keys `"16:9"`, `"9:16"`, `"1:1"`, `"4:5"` | fill, centred |
+
+Framing:
+
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `mode` | `fill` (crop to fill), `blur_fit` (whole picture over a blurred copy), `fit` (whole picture over black) | `fill` |
+| `center_x`, `center_y` | 0 to 1: which part of the picture the crop is centred on | `0.5` |
+| `zoom` | 1 to 8: crop further in | `1.0` |
+
+A source within 0.2 % of the project's frame rate (59.94 fps in a 60 fps project) is
+played frame for frame, so no frame is repeated.
+
+### Overlay
+
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `id` | Required, unique within the cut | |
+| `kind` | `text`, `game_logo`, `studio_logo` | `text` |
+| `text` | For `text`. `\n` starts a new line | |
+| `style` | `title` (display font, outlined), `callout`, `small` | `callout` |
+| `anchor` | `top_left`, `top`, `top_right`, `left`, `centre`, `right`, `bottom_left`, `bottom`, `bottom_right` | `bottom` |
+| `scale` | Multiplier on the style's size | `1.0` |
+| `timeline_frame`, `duration_frames` | Required | |
+| `locked` | | `false` |
+
+Fonts and colours come from the brand profile. Sizes are relative to the frame's
+shorter side, so a layout is the same in every format and at every resolution. Text
+that is wider than the safe area is shrunk to fit. Overlays fade in and out over
+0.15 s. A logo overlay whose image is missing falls back to the name as text.
+
+### End card
+
+Follows the last clip. Shows the game logo (or the title in the display font), the
+call to action, and the studio logo or name.
+
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `enabled` | | `true` |
+| `duration_frames` | | `210` |
+| `call_to_action` | Index into the brand profile's list; `-1` uses its default | `-1` |

@@ -146,8 +146,18 @@ void ConformedVideo::decodePending() {
     if (!havePending_) ended_ = true;
 }
 
-AVFrame* ConformedVideo::frame(std::int64_t index) {
-    const Time target = rate_.timeOf(index);
+AVFrame* ConformedVideo::frame(std::int64_t index) { return frameAtTime(rate_.timeOf(index)); }
+
+bool ConformedVideo::seekTo(Time target) {
+    if (!reader_->seek(target)) return false;
+    selector_ = NearestFrameSelector{};
+    ended_ = false;
+    havePending_ = false;
+    decodePending();
+    return true;
+}
+
+AVFrame* ConformedVideo::frameAtTime(Time target) {
     while (havePending_ && selector_.wantsNext(target, pendingPts_)) {
         std::swap(current_, pending_);
         selector_.push(pendingPts_);

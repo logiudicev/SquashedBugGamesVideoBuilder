@@ -6,12 +6,14 @@ adjust it, and exports mastered videos for every common aspect ratio at up to 4K
 
 Standalone C++20 program for Windows, macOS and Linux, built with CMake and vcpkg.
 
-**Status: milestones 0 and 1 of 7.** In place and tested: the build system and every
+**Status: milestones 0 to 2 of 7.** In place and tested: the build system and every
 third-party library, the exact timebase, output formats, the brand profile, the
 application shell, and the media layer (reading any capture with frame-rate conform
-and correct colour, sample-exact sound, writing H.264/AAC MP4 and ProRes/PCM MOV).
-The GPU compositor, timeline editor, analysis, automatic editing and sound design
-are the following milestones. The full plan, the technology choices and the open
+and correct colour, sample-exact sound, writing H.264/AAC MP4 and ProRes/PCM MOV), and
+the GPU compositor (a project file rendered offscreen at any size up to 4K, with
+pixel-sharp or smooth scaling, fill or blurred-fit framing per output shape, kerned
+text with outline and shadow, logos and the end card). The timeline editor, footage
+and music analysis, automatic editing and sound design are the following milestones. The full plan, the technology choices and the open
 questions are in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
 
 ![The application shell: end-card preview, brand profile and system check](docs/images/studio-shell.png)
@@ -26,8 +28,10 @@ What you can run today:
 | `tbr_studio --list-presets` | Prints the output formats |
 | `tbr_studio probe <file>` | Describes a capture: codec, size, frame rate (and whether it is variable), colour, sound |
 | `tbr_studio transcode <in> <out.mp4> --preset 9x16-1080p` | Converts one capture to one output format: constant 60 fps, picture fitted, sound in sync. Add `--prores` (with a `.mov` name), `--draft`, `--pixel-sharp`, `--fps` |
+| `tbr_studio render <project.tbrproj> <out.mp4> --preset 9x16-2160p` | Renders a cut of a project. `--still 120` with a `.png` name renders one frame instead. See [docs/PROJECT_FORMAT.md](docs/PROJECT_FORMAT.md) |
 | `tbr_studio testpattern <out.mp4> --preset 16x9-2160p` | Writes a reference movie (bars, ramp, moving marker, beep and flash each second) for checking colour and sync through a player or an upload |
 | `tbr_tests` | Unit tests |
+| `tbr_gpu_tests` | Compositor and renderer tests (need a display; set `TBR_TEST_BACKEND` to choose the backend) |
 
 **Tested so far:** Ubuntu 24.04, GCC 13, x64, by hand. Every push is also built and
 tested on Linux, Windows and macOS by GitHub Actions (`.github/workflows/ci.yml`);
@@ -382,7 +386,8 @@ shaders/                            bgfx shader sources
 src/core/                           exact time, output formats, brand profile, logging
 .github/workflows/ci.yml            builds and tests on Linux, Windows and macOS
 src/media/                          FFmpeg: probe, decode, conform, encode, transcode
-src/render/                         GPU device
+src/graphics/                       text rasterising (FreeType + HarfBuzz)
+src/render/                         GPU device, compositor, project renderer
 src/ui/                             Dear ImGui renderer for bgfx
 src/app/                            entry point, system check, application shell
 src/platform/                       locating resources at run time

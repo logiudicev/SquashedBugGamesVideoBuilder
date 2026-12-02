@@ -47,7 +47,7 @@ jobs:
             libx11-dev libxext-dev libxrandr-dev libxi-dev libxfixes-dev libxcursor-dev libxss-dev \
             libxtst-dev libxrender-dev libxinerama-dev libxkbcommon-dev libwayland-dev wayland-protocols \
             libdecor-0-dev libgl1-mesa-dev libegl1-mesa-dev libvulkan-dev \
-            xvfb libgl1-mesa-dri
+            xvfb libgl1-mesa-dri mesa-vulkan-drivers
 
       - name: Install macOS packages
         if: runner.os == 'macOS'
@@ -100,6 +100,17 @@ jobs:
       - name: GPU check (Linux, software OpenGL)
         if: runner.os == 'Linux'
         run: xvfb-run -a -s "-screen 0 1920x1080x24" ./build/release/bin/tbr_studio --doctor --gpu --backend opengl
+
+      - name: Compositor tests (Linux, software OpenGL and Vulkan)
+        if: runner.os == 'Linux'
+        run: |
+          TBR_TEST_BACKEND=opengl xvfb-run -a -s "-screen 0 1920x1080x24" ./build/release/bin/tbr_gpu_tests
+          TBR_TEST_BACKEND=vulkan xvfb-run -a -s "-screen 0 1920x1080x24" ./build/release/bin/tbr_gpu_tests
+
+      - name: Compositor tests (Windows and macOS runners; informational)
+        if: runner.os != 'Linux'
+        continue-on-error: true
+        run: ./build/release/bin/tbr_gpu_tests
 
       - name: GPU check (Windows and macOS runners; informational)
         if: runner.os != 'Linux'

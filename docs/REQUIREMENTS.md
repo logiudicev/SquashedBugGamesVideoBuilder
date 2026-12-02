@@ -132,10 +132,11 @@ Each of these is a deliberate departure from the first draft of the specificatio
    because blending smears pixel art.
 
    A consequence to be aware of: a 59.94 fps capture on a 60 fps timeline repeats
-   one frame every 16.7 seconds. Milestone 2 removes this for clips by treating
+   one frame every 16.7 seconds. The project renderer removes this for clips by treating
    sources within 0.2 % of the project rate as being at the project rate (one
-   source frame per output frame, sound resampled to match), which is invisible
-   in clips a few seconds long.
+   source frame per output frame; the sound is left at its own speed, which
+   puts it 1 ms out per second of clip, far below what can be noticed in
+   clips a few seconds long). This is implemented in the project renderer.
 
 9. **"Headless" means no visible window, not no graphics session.** Batch export
    uses a hidden window. Rendering on a server with no display or GPU at all is
@@ -222,11 +223,11 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 | --- | --- | --- |
 | FR-1.1 | Built-in formats: 16:9 (3840x2160, 1920x1080), 9:16 (2160x3840, 1080x1920), 1:1 (2160x2160, 1080x1080), 4:5 (2160x2700, 1080x1350). All dimensions even. | Done |
 | FR-1.2 | Custom formats can be added in a data file (for example a Steam capsule animation or a 21:9 banner). | M7 |
-| FR-1.3 | Reframing per clip and per format, one of: **Fill** (crop to fill, position adjustable), **Fit with blurred background** (whole frame centred over a blurred, darkened, enlarged copy of itself), **Tracked** (crop follows the action). | M2; Tracked in M7 |
+| FR-1.3 | Reframing per clip and per format, one of: **Fill** (crop to fill, position adjustable), **Fit with blurred background** (whole frame centred over a blurred, darkened, enlarged copy of itself), **Tracked** (crop follows the action). | Fill and Fit done; Tracked in M7 |
 | FR-1.4 | Tracked framing follows the centre of on-screen activity, smoothed by a critically damped spring with a speed limit, so the crop never jitters and never whips. The path is stored in the project and can be overridden with keyframes. | M7 |
-| FR-1.5 | Scaling filter per source: **Smooth** (Lanczos-quality) or **Pixel-sharp** (nearest-neighbour to the nearest whole multiple, then a small smooth step to the final size, which avoids uneven pixel widths). | M2 |
+| FR-1.5 | Scaling filter per source: **Smooth** (Lanczos-quality) or **Pixel-sharp** (nearest-neighbour to the nearest whole multiple, then a small smooth step to the final size, which avoids uneven pixel widths). | Done (Catmull-Rom; anti-aliased nearest neighbour) |
 | FR-1.6 | Safe-zone guides in the preview for each platform, loaded from `config/safe_zones.json`. Text layouts keep inside them automatically. | M7 |
-| FR-1.7 | Text and logo layouts are defined once with anchors and may be overridden per format, because a 16:9 layout does not survive a 9:16 crop. | M2 |
+| FR-1.7 | Text and logo layouts are defined once with anchors and may be overridden per format, because a 16:9 layout does not survive a 9:16 crop. | Anchors and per-shape safe areas done; per-format overrides M3 |
 
 ### FR-2 Brand profile, type and cards
 
@@ -237,10 +238,10 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 | FR-2.3 | The profile is editable in the interface and saved atomically. | Save done; editing M3 |
 | FR-2.4 | A project may override any brand value without changing the global profile. | M3 |
 | FR-2.5 | Bundled fonts, all SIL Open Font License: Anton, Bebas Neue, Cinzel, Oswald (display); Montserrat (callouts); Inter (interface). Any other TTF or OTF can be added. | Done |
-| FR-2.6 | Logos: PNG with alpha. Animated logos: video with alpha (WebM VP9, ProRes 4444). | M2 |
-| FR-2.7 | Text rendering: FreeType at exact output size, HarfBuzz shaping and kerning, tracking, fill, outline, soft shadow, sub-pixel positioning. | M2 |
+| FR-2.6 | Logos: PNG with alpha. Animated logos: video with alpha (WebM VP9, ProRes 4444). | PNG done; animated M5 |
+| FR-2.7 | Text rendering: FreeType at exact output size, HarfBuzz shaping and kerning, tracking, fill, outline, soft shadow, sub-pixel positioning. | Done |
 | FR-2.8 | Text animations: slam with shake, glitch reveal, wipe, fade, per-letter stagger; each with an eased curve and a duration in beats or frames. | M5 |
-| FR-2.9 | Cards: optional intro sting (studio logo, optional rating or content notice), feature callouts mid-roll, end card (game logo, call to action, badges, legal line) held over the music's tail. | M2 static; M5 animated |
+| FR-2.9 | Cards: optional intro sting (studio logo, optional rating or content notice), feature callouts mid-roll, end card (game logo, call to action, badges, legal line) held over the music's tail. | End card and callouts done; intro sting and animation M5 |
 
 ### FR-3 Footage analysis
 
@@ -248,7 +249,7 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 | --- | --- | --- |
 | FR-3.1 | Each source is analysed once at low resolution. For every quarter second: motion amount, flash intensity (sudden brightness change), audio transient strength, and where in the frame the activity is. | M4 |
 | FR-3.2 | Ignore masks: rectangles excluded from analysis so that health bars, timers and counters do not register as action. Presets (none, top and bottom bars, corners) and a mask editor. Masks are stored per source and can be saved as a named preset for the game. | M4 |
-| FR-3.3 | Optional HUD crop: enlarge 100 % to 115 % on export to push edge-of-screen interface or debug text out of frame. | M2 |
+| FR-3.3 | Optional HUD crop: enlarge 100 % to 115 % on export to push edge-of-screen interface or debug text out of frame. | Done |
 | FR-3.4 | Rejection of unusable footage: static screens, near-black frames, fades, very low activity. Rejected ranges are shown on the source and can be re-enabled. | M4 |
 | FR-3.5 | Manual marks: you can mark any range of a source as "must use", "never use", or tag it (for example "gore", "boss", "finisher"). Marks outrank scores. | M4 |
 | FR-3.6 | Results are cached beside the project. Changing a mask re-scores without decoding again where possible. | M4 |
@@ -293,7 +294,7 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 
 | Id | Requirement | Status |
 | --- | --- | --- |
-| FR-7.1 | Rendering is offscreen at the exact output size, in 16-bit float, whatever the monitor. | Capability verified by `--doctor --gpu`; pipeline M2 |
+| FR-7.1 | Rendering is offscreen at the exact output size, in 16-bit float, whatever the monitor. | Done |
 | FR-7.2 | Colour: sources are converted from their tagged matrix and range (BT.709 or BT.601, limited or full) with untagged files guessed by a stated rule and overridable per source. Output is BT.709, limited range, correctly tagged. | Done (per-source override: M3) |
 | FR-7.3 | Master format: MP4, H.264 High profile, 4:2:0 8-bit, constant frame rate, AAC 48 kHz at 320 kb/s, index at the front of the file. Quality-targeted encoding with a bit-rate ceiling suited to the platform. | Done |
 | FR-7.4 | Optional archive format: MOV, ProRes 422 HQ, PCM audio, for handing to an editor or re-encoding later. | Done |
@@ -311,6 +312,7 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 | FR-8.1 | `tbr_studio --doctor` reports library versions, available encoders and decoders, bundled fonts and the brand profile, and exits non-zero if anything required is missing. | Done |
 | FR-8.2 | `--doctor --gpu` starts the graphics backend, renders a 3840x2160 16-bit float frame offscreen, reads it back and checks the pixels. | Done |
 | FR-8.3 | A log file per session with enough detail to diagnose a failed export without reproducing it. | Logger done; session file M3 |
+| FR-8.5 | `tbr_studio render <project> <output>` renders a cut to a movie, or with `--still N` one frame to a PNG, in any output format. | Done |
 | FR-8.4 | `tbr_studio probe <file>` describes a media file as the studio sees it. `tbr_studio testpattern` writes a reference movie (bars, ramp, moving marker, beep and flash) for checking colour and sync through any player or upload. `tbr_studio transcode` converts one capture to one output format. | Done |
 
 ## 7. Quality requirements
@@ -346,7 +348,7 @@ Each milestone ends with something you can run and judge.
 | --- | --- | --- |
 | **M0 Foundation** (done) | Build system, pinned dependencies, system check, exact time, formats, brand profile, application shell | Builds from CLion; tests pass; `--doctor --gpu` passes |
 | **M1 Media in and out** (done) | Probe, decode with frame-rate conform and colour handling, audio decode and resample, H.264 and ProRes export | A capture goes in and comes out in every format with correct colour and sample-exact sync |
-| **M2 Compositor** | Offscreen pipeline, scaling filters, reframing modes, LUT grade, text, logos, static end card | A hand-written project renders from the command line in all formats |
+| **M2 Compositor** (done, except the LUT grade) | Offscreen pipeline, scaling filters, reframing modes, LUT grade, text, logos, static end card | A hand-written project renders from the command line in all formats |
 | **M3 Editor** | Timeline, proxies, playback with sound, trimming, undo, save, autosave, relink | A trailer can be cut by hand |
 | **M4 Analysis** | Clip scoring, masks, rejection, marks, beat and section detection with manual correction | Scores and beat grid are visible and correctable in the interface |
 | **M5 Auto-editor** | Pacing profiles, seeded generation, locks and re-roll, transitions, animated text, speed ramps | One click gives a watchable first cut |

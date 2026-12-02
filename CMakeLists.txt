@@ -119,6 +119,8 @@ add_library(tbr_core STATIC
   src/core/BrandConfig.cpp
   src/core/BrandConfig.hpp
   src/core/FrameConform.hpp
+  src/core/FramingMath.cpp
+  src/core/FramingMath.hpp
   src/core/JsonRead.hpp
   src/core/Log.cpp
   src/core/Log.hpp
@@ -172,7 +174,9 @@ add_library(tbr_render STATIC
   src/render/Compositor.cpp
   src/render/Compositor.hpp
   src/render/GpuDevice.cpp
-  src/render/GpuDevice.hpp)
+  src/render/GpuDevice.hpp
+  src/render/ProjectRenderer.cpp
+  src/render/ProjectRenderer.hpp)
 target_link_libraries(tbr_render
   PUBLIC tbr_core tbr_media tbr_graphics bgfx::bgfx bgfx::bx SDL3::SDL3
   PRIVATE tbr_warnings)
@@ -262,6 +266,7 @@ if(TBR_BUILD_TESTS)
   add_executable(tbr_tests
     tests/test_brand_config.cpp
     tests/test_frame_conform.cpp
+    tests/test_framing.cpp
     tests/test_media.cpp
     tests/test_output_preset.cpp
     tests/test_project.cpp
@@ -276,7 +281,7 @@ if(TBR_BUILD_TESTS)
   # so they are a separate program: run it directly, or through
   # "xvfb-run" on a machine without a screen. TBR_TEST_BACKEND chooses the
   # graphics backend (default: auto).
-  add_executable(tbr_gpu_tests tests/gpu/test_compositor.cpp)
+  add_executable(tbr_gpu_tests tests/gpu/test_compositor.cpp tests/gpu/test_project_renderer.cpp)
   target_link_libraries(tbr_gpu_tests PRIVATE tbr_render tbr_warnings Catch2::Catch2)
   target_compile_definitions(tbr_gpu_tests PRIVATE TBR_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 

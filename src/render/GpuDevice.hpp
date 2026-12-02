@@ -42,6 +42,25 @@ private:
     void* metalView_ = nullptr;
 };
 
+/// A GPU device on a hidden window: what command-line rendering and tests use.
+/// Needs a graphics session (a desktop, or a virtual display such as Xvfb).
+class HeadlessGpu {
+public:
+    HeadlessGpu() = default;
+    ~HeadlessGpu();
+    HeadlessGpu(const HeadlessGpu&) = delete;
+    HeadlessGpu& operator=(const HeadlessGpu&) = delete;
+
+    /// Returns an empty string on success, else the reason.
+    [[nodiscard]] std::string start(const std::string& backend);
+    [[nodiscard]] GpuDevice& device() { return device_; }
+
+private:
+    SDL_Window* window_ = nullptr;
+    GpuDevice device_;
+    bool sdlStarted_ = false;
+};
+
 /// Result of rendering one 3840x2160 half-float frame offscreen and reading
 /// it back. This is the path every export uses.
 struct OffscreenProbe {

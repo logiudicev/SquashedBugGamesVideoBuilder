@@ -9,7 +9,11 @@
 #include "media/TestPattern.hpp"
 #include "media/Transcode.hpp"
 #include "platform/Resources.hpp"
+#include "core/BrandConfig.hpp"
+#include "core/Project.hpp"
+#include "media/ImageFile.hpp"
 #include "render/GpuDevice.hpp"
+#include "render/ProjectRenderer.hpp"
 #include "version.hpp"
 
 #include <CLI/CLI.hpp>
@@ -20,6 +24,8 @@
 
 int main(int argc, char** argv) {
     CLI::App cli{"TBR Trailer Studio: automated promo and trailer builder for Titans: Blood Rage."};
+    // Options such as --backend and --brand may follow a subcommand too.
+    cli.fallthrough();
     cli.set_version_flag("--version", std::string("tbr_studio ") + tbr::kVersionString);
 
     std::string rootText, brandText, screenshotText;
@@ -69,8 +75,96 @@ int main(int argc, char** argv) {
     patternCommand->add_option("--fps", patternFps, "Frame rate: 24, 25, 30, 50 or 60")->capture_default_str();
     patternCommand->add_flag("--draft", patternDraft, "Encode fast instead of at master quality");
 
+    // tbr_studio render <project> <output> ...
+    std::string renderProject, renderOutput, renderPreset = "16x9-1080p", renderCutId, renderEncoder;
+    long long renderStill = -1, renderFirst = 0, renderCount = 0;
+    int renderQuality = 0;
+    bool renderDraft = false, renderProRes = false;
+    CLI::App* renderCommand = cli.add_subcommand("render", "Render a cut of a project to a movie, or one frame to a PNG");
+    renderCommand->add_option("project", renderProject, "The .tbrproj file")->required();
+    renderCommand->add_option("output", renderOutput, "File to write: .mp4, .mov with --prores, or .png with --still")
+        ->required();
+    renderCommand->add_option("--cut", renderCutId, "Which cut to render (default: the first)");
+    renderCommand->add_option("--preset", renderPreset, "Output format id; see --list-presets")->capture_default_str();
+    renderCommand->add_option("--still", renderStill, "Render only this frame number, as a PNG");
+    renderCommand->add_option("--first-frame", renderFirst, "Start at this frame instead of the beginning");
+    renderCommand->add_option("--frame-count", renderCount, "Render this many frames instead of to the end");
+    renderCommand->add_flag("--prores", renderProRes, "Write ProRes 422 HQ with PCM sound instead of H.264");
+    renderCommand->add_flag("--draft", renderDraft, "Encode fast instead of at master quality");
+    renderCommand->add_option("--quality", renderQuality, "H.264 quality level, lower is better (default 15)");
+    renderCommand->add_option("--encoder", renderEncoder, "Force an H.264 encoder, e.g. h264_nvenc");
+
     CLI11_PARSE(cli, argc, argv);
     tbr::media::routeLogging();
+
+    if (*renderCommand) {
+        const auto preset = tbr::findOutputPreset(renderPreset);
+        if (!preset) {
+            std::fprintf(stderr, "Unknown preset \"%s\". Run tbr_studio --list-presets.\n", renderPreset.c_str());
+            return 2;
+        }
+        const tbr::ProjectLoadResult loaded = tbr::loadProject(tbr::pathFromUtf8(renderProject));
+        if (!loaded.ok()) {
+            std::fprintf(stderr, "%s\n", loaded.error.c_str());
+            return 1;
+        }
+        const auto resourceRoot = tbr::findResourceRoot(tbr::pathFromUtf8(rootText));
+        const std::filesystem::path brandPath =
+            !brandText.empty() ? tbr::pathFromUtf8(brandText)
+                               : resourceRoot.value_or(std::filesystem::path{}) / "config" / "brand_config.json";
+        const tbr::BrandLoadResult brand = tbr::loadBrandConfig(brandPath);
+        if (!brand.ok()) {
+            std::fprintf(stderr, "%s\n", brand.error.c_str());
+            return 1;
+        }
+        tbr::HeadlessGpu headless;
+        if (const std::string error = headless.start(backend); !error.empty()) {
+            std::fprintf(stderr, "%s\n", error.c_str());
+            return 1;
+        }
+        tbr::RenderOptions options;
+        options.cutId = renderCutId;
+        options.preset = *preset;
+        options.format = renderProRes ? tbr::media::MovieFormat::ProResMov : tbr::media::MovieFormat::H264Mp4;
+        options.speed = renderDraft ? tbr::media::EncodeSpeed::Draft : tbr::media::EncodeSpeed::Master;
+        options.quality = renderQuality;
+        options.encoderName = renderEncoder;
+        options.firstFrame = renderFirst;
+        options.frameCount = renderCount;
+        int lastPercent = -1;
+        options.progress = [&](double progress) {
+            const int percent = static_cast<int>(progress * 100.0);
+            if (percent != lastPercent) {
+                std::fprintf(stderr, "\r%3d %%", percent);
+                std::fflush(stderr);
+                lastPercent = percent;
+            }
+            return true;
+        };
+        tbr::RenderReport report;
+        std::string error;
+        if (renderStill >= 0) {
+            tbr::media::Image picture;
+            error = tbr::renderStill(*loaded.project, *brand.config, options, renderStill, picture, report);
+            if (error.empty()) error = tbr::media::savePng(picture, tbr::pathFromUtf8(renderOutput));
+        } else {
+            error = tbr::renderCut(*loaded.project, *brand.config, tbr::pathFromUtf8(renderOutput), options, report);
+            std::fputc('\n', stderr);
+        }
+        for (const std::string& warning : report.warnings) std::fprintf(stderr, "warning: %s\n", warning.c_str());
+        if (!error.empty()) {
+            std::fprintf(stderr, "%s\n", error.c_str());
+            return 1;
+        }
+        if (renderStill >= 0) {
+            std::printf("Wrote %s (%s, %s)\n", renderOutput.c_str(), renderPreset.c_str(), headless.device().rendererName());
+        } else {
+            std::printf("Wrote %s\n  %lld frames, %lld audio samples, %s, encoder %s, GPU %s\n", renderOutput.c_str(),
+                        static_cast<long long>(report.framesWritten), static_cast<long long>(report.audioFramesWritten),
+                        renderPreset.c_str(), report.videoEncoder.c_str(), headless.device().rendererName());
+        }
+        return 0;
+    }
 
     if (*patternCommand) {
         const auto preset = tbr::findOutputPreset(patternPreset);

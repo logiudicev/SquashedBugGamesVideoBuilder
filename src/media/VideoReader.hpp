@@ -56,6 +56,14 @@ public:
     /// held. Returns nullptr if the file has no frames or decoding failed.
     [[nodiscard]] AVFrame* frame(std::int64_t index);
 
+    /// The source frame nearest to `target` (a time in the source). Targets
+    /// must not decrease between calls, except after seekTo().
+    [[nodiscard]] AVFrame* frameAtTime(Time target);
+
+    /// Jumps so that the next frameAtTime() can be anywhere at or after
+    /// `target`. Returns false if the file cannot seek.
+    [[nodiscard]] bool seekTo(Time target);
+
     /// Timestamp of the frame last returned by frame().
     [[nodiscard]] Time sourceTime() const { return selector_.current(); }
     /// Number of distinct source frames returned so far.

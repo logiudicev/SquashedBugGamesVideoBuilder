@@ -2,6 +2,7 @@
 
 #include "graphics/TextRaster.hpp"
 #include "render/Compositor.hpp"
+#include "media/FFmpeg.hpp"
 #include "render/GpuDevice.hpp"
 
 #include <SDL3/SDL.h>
@@ -287,6 +288,7 @@ TEST_CASE("a 4K frame renders offscreen whatever the window size", "[compositor]
 }
 
 int main(int argc, char** argv) {
+    av_log_set_level(AV_LOG_ERROR);
     const char* backendEnv = std::getenv("TBR_TEST_BACKEND");
     const std::string backend = backendEnv && *backendEnv ? backendEnv : "auto";
     if (!SDL_Init(SDL_INIT_VIDEO)) {

@@ -162,6 +162,23 @@ const char* GpuDevice::rendererName() const {
     return ready_ ? bgfx::getRendererName(bgfx::getRendererType()) : "none";
 }
 
+HeadlessGpu::~HeadlessGpu() {
+    device_.shutdown();
+    if (window_) SDL_DestroyWindow(window_);
+    if (sdlStarted_) SDL_QuitSubSystem(SDL_INIT_VIDEO);
+}
+
+std::string HeadlessGpu::start(const std::string& backend) {
+    if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) {
+        return std::string("no graphics session is available (") + SDL_GetError() +
+               "); rendering needs a desktop session or a virtual display";
+    }
+    sdlStarted_ = true;
+    window_ = SDL_CreateWindow("TBR Trailer Studio", 320, 180, SDL_WINDOW_HIDDEN);
+    if (!window_) return std::string("cannot create a window: ") + SDL_GetError();
+    return device_.init(window_, backend, false);
+}
+
 OffscreenProbe probeOffscreen4k() {
     constexpr std::uint16_t kWidth = 3840, kHeight = 2160;
     constexpr bgfx::ViewId kView = 0;
