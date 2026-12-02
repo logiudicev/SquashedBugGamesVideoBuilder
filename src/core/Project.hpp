@@ -119,6 +119,7 @@ enum class OverlayKind {
     StudioLogo,  ///< The studio's logo, small, at an anchor.
     GameLogo,    ///< The game's logo, small, at an anchor.
     StudioCard,  ///< The studio's logo filling the frame: the opening card.
+    Picture,     ///< Any picture file of the user's, at an anchor.
 };
 
 /// Where an overlay is pinned inside the title-safe area.
@@ -132,6 +133,7 @@ struct Overlay {
     std::string id;
     OverlayKind kind = OverlayKind::Text;
     std::string text;                ///< For Text. '\n' starts a new line.
+    std::filesystem::path file;      ///< For Picture: the image. Absolute after loading.
     std::string style = "callout";   ///< "title", "callout" or "small"; sizes and fonts come from the brand.
     Anchor anchor = Anchor::Bottom;
     double scale = 1.0;              ///< Multiplier on the style's size.

@@ -601,6 +601,18 @@ void Editor::timelinePanel() {
         selectedEndCard_ = false;
     }
     ImGui::SameLine();
+    if (ImGui::Button("Add picture...")) {
+        pickFiles(PickKind::Picture, false, [this](const std::vector<fs::path>& files) {
+            const Cut& current = session_.cut();
+            const std::int64_t length = session_.project().frameRate.indexAt(Time::fromSeconds(2));
+            const std::int64_t start = std::clamp<std::int64_t>(frame_, 0, std::max<std::int64_t>(current.bodyFrames() - 1, 0));
+            selectedOverlay_ = session_.addPictureOverlay(files.front(), start, length);
+            selectedClip_.clear();
+            selectedEndCard_ = false;
+        });
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Put any picture file on screen at the playhead:\na badge, a rating, an award, a sticker.");
+    ImGui::SameLine();
     ImGui::BeginDisabled(selectedClip_.empty());
     const auto clipIndex = [&]() -> int {
         for (std::size_t i = 0; i < cut.clips.size(); ++i) {
@@ -728,7 +740,7 @@ void Editor::timelinePanel() {
         const bool selected = overlay.id == selectedOverlay_;
         draw->AddRectFilled(a, b, selected ? accent : IM_COL32(90, 110, 160, 255), 3.0f);
         draw->PushClipRect(a, b, true);
-        const std::string label = overlay.kind == OverlayKind::Text ? overlay.text : overlay.kind == OverlayKind::GameLogo ? "Game logo" : overlay.kind == OverlayKind::StudioCard ? "Studio card" : "Studio logo";
+        const std::string label = overlay.kind == OverlayKind::Text ? overlay.text : overlay.kind == OverlayKind::Picture ? fileLabel(overlay.file) : overlay.kind == OverlayKind::GameLogo ? "Game logo" : overlay.kind == OverlayKind::StudioCard ? "Studio card" : "Studio logo";
         draw->AddText(ImVec2(a.x + 4, a.y + (laneHeight - 2.0f - em) * 0.5f), IM_COL32(255, 255, 255, 230), label.c_str(), label.c_str() + std::min(label.find('\n'), label.size()));
         draw->PopClipRect();
         if (mouse.x >= a.x && mouse.x < b.x && mouse.y >= a.y && mouse.y < b.y) {
@@ -1078,7 +1090,25 @@ void Editor::overlayInspector(const Overlay& original) {
     const double fps = rate.perSecond();
     Overlay overlay = original;
     bool changed = false;
-    ImGui::SeparatorText(overlay.kind == OverlayKind::Text ? "Text" : overlay.kind == OverlayKind::StudioCard ? "Studio card" : "Logo");
+    ImGui::SeparatorText(overlay.kind == OverlayKind::Text ? "Text" : overlay.kind == OverlayKind::StudioCard ? "Studio card" : overlay.kind == OverlayKind::Picture ? "Picture" : "Logo");
+    if (overlay.kind == OverlayKind::Picture) {
+        std::error_code ec;
+        const bool there = fs::is_regular_file(overlay.file, ec);
+        ImGui::TextColored(there ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : kErrorColor, "%s%s", fileLabel(overlay.file).c_str(), there ? "" : " (missing)");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", pathToUtf8(overlay.file).c_str());
+        if (ImGui::Button("Choose another...")) {
+            const std::string id = overlay.id;
+            pickFiles(PickKind::Picture, false, [this, id](const std::vector<fs::path>& files) {
+                for (const Overlay& each : session_.cut().overlays) {
+                    if (each.id != id) continue;
+                    Overlay replaced = each;
+                    replaced.file = files.front();
+                    session_.updateOverlay(replaced);
+                    break;
+                }
+            });
+        }
+    }
     if (overlay.kind == OverlayKind::Text) {
         std::string text = overlay.text;
         if (ImGui::InputTextMultiline("##text", &text, ImVec2(-FLT_MIN, ImGui::GetFontSize() * 4.5f)) && !text.empty()) {

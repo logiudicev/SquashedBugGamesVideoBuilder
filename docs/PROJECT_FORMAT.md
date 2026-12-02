@@ -125,7 +125,8 @@ played frame for frame, so no frame is repeated.
 | Key | Meaning | Default |
 | --- | --- | --- |
 | `id` | Required, unique within the cut | |
-| `kind` | `text`, `game_logo`, `studio_logo`, `studio_card` (the studio logo filling the frame) | `text` |
+| `kind` | `text`, `game_logo`, `studio_logo`, `studio_card` (the studio logo filling the frame), `picture` (any image file, named in `file`) | `text` |
+| `file` | For `picture`: the image, relative to the project | none |
 | `text` | For `text`. `\n` starts a new line | |
 | `style` | `title` (display font, outlined), `callout`, `small` | `callout` |
 | `anchor` | `top_left`, `top`, `top_right`, `left`, `center`, `right`, `bottom_left`, `bottom`, `bottom_right` | `bottom` |

@@ -329,6 +329,8 @@ Adjusting by hand:
   length, speed, slow motion on its key moment, the transition it arrives with,
   framing, sound, and whether the footage is pixel art. On the timeline a diamond marks a transition and a colored
   tick marks a sound effect (blue whoosh, red impact, green riser).
+- **Add picture...** puts any picture file on screen at the playhead (an award, a
+  rating badge, a second logo); position, size and timing work as for text.
 - **Add text** puts a callout at the playhead; click it to edit the words, style,
   position and timing. With nothing selected the Inspector shows the project: name,
   music, end card.

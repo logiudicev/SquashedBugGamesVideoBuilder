@@ -36,7 +36,7 @@ constexpr Name<RangeOverride> kRangeOverrides[] = {
     {RangeOverride::Auto, "auto"}, {RangeOverride::Limited, "limited"}, {RangeOverride::Full, "full"}};
 constexpr Name<OverlayKind> kOverlayKinds[] = {
     {OverlayKind::Text, "text"}, {OverlayKind::StudioLogo, "studio_logo"}, {OverlayKind::GameLogo, "game_logo"},
-    {OverlayKind::StudioCard, "studio_card"}};
+    {OverlayKind::StudioCard, "studio_card"}, {OverlayKind::Picture, "picture"}};
 constexpr Name<Anchor> kAnchors[] = {
     {Anchor::TopLeft, "top_left"},       {Anchor::Top, "top"},       {Anchor::TopRight, "top_right"},
     {Anchor::Left, "left"},              {Anchor::Center, "center"}, {Anchor::Right, "right"},
@@ -138,12 +138,13 @@ Clip readClip(const Node& node) {
     return clip;
 }
 
-Overlay readOverlay(const Node& node) {
+Overlay readOverlay(const Node& node, const fs::path& baseDir) {
     node.requireObject();
     Overlay overlay;
     overlay.id = readId(node);
     overlay.kind = readEnum(node, "kind", kOverlayKinds, OverlayKind::Text);
     overlay.text = node.string("text", "");
+    if (const std::string file = node.string("file", ""); !file.empty()) overlay.file = resolvePath(file, baseDir);
     overlay.style = node.string("style", "callout");
     if (std::find(std::begin(kStyles), std::end(kStyles), overlay.style) == std::end(kStyles)) {
         node.at("style").fail("is \"" + overlay.style + "\"; expected one of: title, callout, small");
@@ -155,16 +156,17 @@ Overlay readOverlay(const Node& node) {
     overlay.durationFrames = node.integer("duration_frames", 1, kMaxFrames);
     overlay.locked = node.boolean("locked", false);
     if (overlay.kind == OverlayKind::Text && overlay.text.empty()) node.fail("is a text overlay with no text");
+    if (overlay.kind == OverlayKind::Picture && overlay.file.empty()) node.fail("is a picture overlay with no file");
     return overlay;
 }
 
-Cut readCut(const Node& node) {
+Cut readCut(const Node& node, const fs::path& baseDir) {
     node.requireObject();
     Cut cut;
     cut.id = readId(node);
     cut.name = node.string("name", cut.id);
     node.each("clips", [&](const Node& item) { cut.clips.push_back(readClip(item)); });
-    node.each("overlays", [&](const Node& item) { cut.overlays.push_back(readOverlay(item)); });
+    node.each("overlays", [&](const Node& item) { cut.overlays.push_back(readOverlay(item, baseDir)); });
     node.each("sound_effects", [&](const Node& item) {
         item.requireObject();
         SoundEffect effect;
@@ -267,7 +269,7 @@ Project readProject(const Node& root, const fs::path& baseDir) {
         sound.file = resolvePath(file, baseDir);
         project.sounds.push_back(std::move(sound));
     });
-    root.each("cuts", [&](const Node& item) { project.cuts.push_back(readCut(item)); });
+    root.each("cuts", [&](const Node& item) { project.cuts.push_back(readCut(item, baseDir)); });
     return project;
 }
 
@@ -583,6 +585,7 @@ std::string projectToJson(const Project& project, const fs::path& baseDir) {
             cutJson["overlays"].push_back({{"id", overlay.id},
                                            {"kind", toText(kOverlayKinds, overlay.kind)},
                                            {"text", overlay.text},
+                                           {"file", relativeTo(overlay.file, baseDir)},
                                            {"style", overlay.style},
                                            {"anchor", toText(kAnchors, overlay.anchor)},
                                            {"scale", overlay.scale},

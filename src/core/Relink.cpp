@@ -38,6 +38,11 @@ std::vector<std::string> missingFiles(const Project& project) {
     for (const ProjectSound& sound : project.sounds) {
         if (!isFile(sound.file)) names.push_back(pathToUtf8(sound.file.filename()));
     }
+    for (const Cut& cut : project.cuts) {
+        for (const Overlay& overlay : cut.overlays) {
+            if (!overlay.file.empty() && !isFile(overlay.file)) names.push_back(pathToUtf8(overlay.file.filename()));
+        }
+    }
     return names;
 }
 
@@ -52,6 +57,11 @@ RelinkResult relinkMissing(Project& project, const std::vector<fs::path>& folder
     if (musicMissing) wanted.emplace(lowerName(project.music), fs::path{});
     for (const ProjectSound& sound : project.sounds) {
         if (!isFile(sound.file)) wanted.emplace(lowerName(sound.file), fs::path{});
+    }
+    for (const Cut& cut : project.cuts) {
+        for (const Overlay& overlay : cut.overlays) {
+            if (!overlay.file.empty() && !isFile(overlay.file)) wanted.emplace(lowerName(overlay.file), fs::path{});
+        }
     }
     if (wanted.empty()) return result;
 
@@ -87,6 +97,11 @@ RelinkResult relinkMissing(Project& project, const std::vector<fs::path>& folder
     if (musicMissing) apply(project.music);
     for (ProjectSound& sound : project.sounds) {
         if (!isFile(sound.file)) apply(sound.file);
+    }
+    for (Cut& cut : project.cuts) {
+        for (Overlay& overlay : cut.overlays) {
+            if (!overlay.file.empty() && !isFile(overlay.file)) apply(overlay.file);
+        }
     }
     return result;
 }

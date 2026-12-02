@@ -94,6 +94,8 @@ public:
 
     /// Adds a text overlay and returns its id.
     std::string addTextOverlay(const std::string& text, std::int64_t timelineFrame, std::int64_t durationFrames);
+    /// Puts a picture file on screen for a while. Returns its id.
+    std::string addPictureOverlay(const std::filesystem::path& file, std::int64_t timelineFrame, std::int64_t durationFrames);
     bool updateOverlay(const Overlay& overlay, bool coalesce = false);  ///< Matched by id.
     bool removeOverlay(const std::string& overlayId);
 

@@ -349,6 +349,22 @@ std::string EditSession::addTextOverlay(const std::string& text, std::int64_t ti
     return commit() ? id : std::string{};
 }
 
+std::string EditSession::addPictureOverlay(const fs::path& file, std::int64_t timelineFrame, std::int64_t durationFrames) {
+    if (file.empty()) return {};
+    begin("Add a picture", false);
+    Overlay overlay;
+    overlay.id = freshId("picture");
+    overlay.kind = OverlayKind::Picture;
+    overlay.file = file;
+    overlay.anchor = Anchor::Center;
+    overlay.animation = TextAnimation::Fade;
+    overlay.timelineFrame = timelineFrame;
+    overlay.durationFrames = durationFrames;
+    const std::string id = overlay.id;
+    editCut().overlays.push_back(std::move(overlay));
+    return commit() ? id : std::string{};
+}
+
 bool EditSession::updateOverlay(const Overlay& overlay, bool coalesce) {
     for (Overlay& existing : editCut().overlays) {
         if (existing.id != overlay.id) continue;

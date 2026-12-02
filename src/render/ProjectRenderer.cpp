@@ -73,6 +73,7 @@ public:
     ~Renderer() {
         for (auto& [id, player] : players_) compositor_.destroy(player.gpu);
         for (auto& [key, entry] : texts_) compositor_.destroy(entry.gpu);
+        for (auto& [file, picture] : pictures_) compositor_.destroy(picture);
         compositor_.destroy(studioLogo_);
         compositor_.destroy(gameLogo_);
         compositor_.shutdown();
@@ -768,6 +769,28 @@ private:
             drawStudioCard(overlay, frame);
             return;
         }
+        if (overlay.kind == OverlayKind::Picture) {
+            // Loaded the first time it is shown; a file that cannot be read is reported once.
+            auto found = pictures_.find(overlay.file);
+            if (found == pictures_.end()) {
+                bool transparent = false;
+                found = pictures_.emplace(overlay.file, loadLogo(overlay.file, "Picture", transparent)).first;
+            }
+            if (!found->second.valid()) return;
+            // At size 1 a picture is 40 % of the frame's height, and never wider than the safe area.
+            const GpuImage& picture = found->second;
+            double heightUnits = 432.0 * overlay.scale;
+            const double widthUnits = heightUnits * picture.width / picture.height;
+            const double limit = static_cast<double>(safeArea().width) / unit_;
+            if (widthUnits > limit) heightUnits *= limit / widthUnits;
+            const float fps = static_cast<float>(project_.frameRate.perSecond());
+            const float local = static_cast<float>(frame - overlay.timelineFrame) + 1.0f;
+            // Slam and Rise mean the same for a picture as for words; anything else fades.
+            float alpha = opacity;
+            if (overlay.animation == TextAnimation::Slam) alpha = std::min(1.0f, local / (fps * 0.07f)) * ease(static_cast<float>(overlay.endFrame() - frame) / std::max(1.0f, fps * 0.15f));
+            drawLogo(picture, heightUnits, overlay.anchor, alpha);
+            return;
+        }
         if (overlay.kind != OverlayKind::Text) {
             const bool studio = overlay.kind == OverlayKind::StudioLogo;
             const GpuImage& logo = studio ? studioLogo_ : gameLogo_;
@@ -1043,6 +1066,7 @@ private:
     SourcePlayer* backdrop_ = nullptr;  ///< The capture most recently shown: the end card's background.
     std::int64_t nextAudioFrame_ = -1;
     std::vector<float> musicMix_, effectsMix_;
+    std::map<std::filesystem::path, GpuImage> pictures_;
     std::map<std::size_t, audio::SfxSound> effectSounds_;
     bool recordedListed_ = false;
     std::map<SfxKind, std::vector<std::filesystem::path>> recordedFiles_;

@@ -149,3 +149,38 @@ TEST_CASE("a project keeps its own effect sounds", "[project][sound]") {
     CHECK(std::string(sfxKindName(SfxKind::Whoosh)) == "whoosh");
     fs::remove_all(folder);
 }
+
+TEST_CASE("a picture can be put on screen and travels with the project", "[project][overlay]") {
+    const fs::path folder = freshFolder("tbr_project_picture_test");
+    std::ofstream(folder / "award.png") << "x";
+
+    EditSession session;
+    session.newProject();
+    CHECK(session.addPictureOverlay({}, 0, 60).empty());
+    const std::string id = session.addPictureOverlay(folder / "award.png", 30, 120);
+    REQUIRE_FALSE(id.empty());
+    REQUIRE(session.cut().overlays.size() == 1);
+    const Overlay& overlay = session.cut().overlays.front();
+    CHECK(overlay.kind == OverlayKind::Picture);
+    CHECK(overlay.file == folder / "award.png");
+    CHECK(overlay.timelineFrame == 30);
+
+    REQUIRE_FALSE(session.saveAs(folder / "p.tbrproj"));
+    const ProjectLoadResult loaded = loadProject(folder / "p.tbrproj");
+    REQUIRE(loaded.ok());
+    CHECK(loaded.project->cuts.front().overlays == session.cut().overlays);
+
+    // A picture overlay must name a file.
+    Project broken = session.project();
+    broken.cuts.front().overlays.front().file.clear();
+    CHECK_FALSE(parseProject(projectToJson(broken, folder), folder).ok());
+
+    // Moved pictures are found again.
+    fs::create_directories(folder / "art");
+    fs::rename(folder / "award.png", folder / "art" / "award.png");
+    Project project = session.project();
+    CHECK(missingFiles(project) == std::vector<std::string>{"award.png"});
+    CHECK(relinkMissing(project, {folder}).found == 1);
+    CHECK(project.cuts.front().overlays.front().file == folder / "art" / "award.png");
+    fs::remove_all(folder);
+}
