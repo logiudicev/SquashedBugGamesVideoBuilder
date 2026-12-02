@@ -84,6 +84,7 @@ private:
     void addFootage(const std::string& path, bool appendClip);
     void openProject(const std::filesystem::path& file, bool checkAutosave);
     void saveOrAsk();
+    void setMusicFile(const std::filesystem::path& file);
     void status(const std::string& message, bool isError = false);
     [[nodiscard]] const media::MediaInfo* sourceInfo(const std::string& sourceId);
     [[nodiscard]] const OutputPreset& preset() const;

@@ -92,6 +92,10 @@ int main(int argc, char** argv) {
     newCommand->add_option("project", newProjectFile, "The .tbrproj file to create")->required();
     newCommand->add_option("files", newFiles, "Video files become footage; the first audio file becomes the music")->required();
     newCommand->add_option("--name", newName, "Project name (default: the file name)");
+    std::string newSongTitle, newArtist, newAlbum;
+    newCommand->add_option("--song", newSongTitle, "Song title for the on-screen music credit (default: from the music file's name)");
+    newCommand->add_option("--artist", newArtist, "Artist for the music credit");
+    newCommand->add_option("--album", newAlbum, "Album for the music credit");
     newCommand->add_flag("--force", newForce, "Replace the project file if it exists");
 
     // tbr_studio autoedit <project> ...
@@ -160,6 +164,11 @@ int main(int argc, char** argv) {
             } else if (!music) {
                 session.setMusic(std::filesystem::absolute(path, ec), 0.0, tbr::Time{});
                 music = true;
+                tbr::MusicCredit credit;
+                credit.title = newSongTitle.empty() ? tbr::songTitleFromFile(path) : newSongTitle;
+                credit.artist = newArtist;
+                credit.album = newAlbum;
+                session.setMusicCredit(credit);
             } else {
                 std::fprintf(stderr, "warning: %s ignored; the project already has music\n", text.c_str());
             }

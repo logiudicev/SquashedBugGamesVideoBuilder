@@ -38,6 +38,9 @@ struct AutoEditOptions {
     analysis::BeatGrid beats;
     /// Feature callouts to place as text overlays (from the brand profile).
     std::vector<std::string> callouts;
+    /// No callout starts before this many seconds, to leave the corner free
+    /// for the music credit when one is shown.
+    double calloutsNotBeforeSeconds = 0.0;
     /// A cut to keep the locked clips and overlays of, exactly where they are.
     const Cut* keepLockedFrom = nullptr;
 };

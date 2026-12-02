@@ -92,8 +92,9 @@ TEST_CASE("an automatic edit is valid, on the beat and the right length", "[auto
     REQUIRE(validateProject(s.asProject(cut)).empty());
     REQUIRE(cut.clips.size() > 10);
 
-    // Starts on the music's first bar line and lasts about a minute, ending on a bar line.
-    CHECK(result.musicIn == Time::fromSecondsRounded(0.5));
+    // Starts on a bar line of the music, past its quiet opening third (the
+    // fixture's first 40 s), and lasts about a minute, ending on a bar line.
+    CHECK(result.musicIn == Time::fromSecondsRounded(40.5));
     const double seconds = static_cast<double>(cut.bodyFrames()) / 60.0;
     CHECK(std::fabs(seconds - 60.0) <= 1.0);
     CHECK(cut.bodyFrames() % 120 == 0);  // 120 BPM at 60 fps: a bar is 120 frames
@@ -294,6 +295,26 @@ TEST_CASE("re-rolling keeps locked clips exactly where they are", "[autoedit]") 
     }
     CHECK(std::count(rerolled.cut.overlays.begin(), rerolled.cut.overlays.end(), lockedText) == 1);
     CHECK(std::count(rerolled.cut.soundEffects.begin(), rerolled.cut.soundEffects.end(), lockedEffect) == 1);
+}
+
+TEST_CASE("slow music is cut in half-beats, and a quiet introduction is skipped", "[autoedit]") {
+    Setup s;
+    // 90 BPM, silent for the first 8 bars (about 21 s), then loud throughout.
+    BeatGrid grid = analysis::regularGrid(90.0, Time::fromSecondsRounded(0.4), Time::fromSeconds(200));
+    for (std::size_t i = 0; i < grid.beats.size(); ++i) grid.energy[i] = i < 32 ? 0.05f : 0.9f;
+    s.options.beats = grid;
+    const AutoEditResult result = autoEdit(s.sources, s.options);
+    REQUIRE(result.error.empty());
+    REQUIRE(validateProject(s.asProject(result.cut)).empty());
+    // The edit starts where the music does, on one of its bar lines.
+    CHECK(result.musicIn == grid.beats[32]);
+    // A beat is 40 frames at this tempo; the montage uses half of that.
+    std::int64_t shortest = 1000;
+    for (const Clip& clip : result.cut.clips) {
+        CHECK(clip.timelineFrame % 20 == 0);
+        shortest = std::min(shortest, clip.durationFrames);
+    }
+    CHECK(shortest == 20);
 }
 
 TEST_CASE("it copes with no music, little footage and no footage", "[autoedit]") {

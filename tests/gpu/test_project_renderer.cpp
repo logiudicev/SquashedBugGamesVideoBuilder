@@ -118,15 +118,16 @@ TEST_CASE("overlays appear only during their time, and the end card follows the 
     // The title "RAGE" puts a lot of white in the middle of the frame.
     CHECK(whitePixels(without, 700, 440, 1220, 640) == 0);
     CHECK(whitePixels(with, 700, 440, 1220, 640) > 5000);
-    // End card: black behind, the game title in the brand's text colour, and
-    // the call to action in the secondary colour below it.
-    CHECK(near(card.at(40, 40), 0, 0, 0, 3));
-    CHECK(whitePixels(card, 300, 300, 1620, 560) > 5000);
+    // End card: a dark backdrop made from the footage, the game title in the
+    // brand's text colour, and the call to action as a slab of the secondary colour.
+    const std::uint8_t* corner = card.at(40, 40);
+    CHECK(corner[0] + corner[1] + corner[2] < 300);  // well below mid-grey, whatever the footage
+    CHECK(whitePixels(card, 300, 250, 1620, 560) > 5000);
     int amber = 0;
-    for (int y = 500; y < 760; ++y) {
+    for (int y = 500; y < 860; ++y) {
         for (int x = 300; x < 1620; ++x) amber += near(card.at(x, y), 242, 169, 0, 10);
     }
-    CHECK(amber > 2000);
+    CHECK(amber > 20000);
     CHECK_THAT(renderStill(f.project, f.brand, options, 500, card, report), Catch::Matchers::ContainsSubstring("outside the cut"));
 }
 

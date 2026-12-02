@@ -86,6 +86,9 @@ enum class OverlayKind { Text, StudioLogo, GameLogo };
 /// Where an overlay is pinned inside the title-safe area.
 enum class Anchor { TopLeft, Top, TopRight, Left, Centre, Right, BottomLeft, Bottom, BottomRight };
 
+/// How a text overlay arrives. Auto picks by style: titles slam, callouts rise.
+enum class TextAnimation { Auto, Fade, Slam, Rise };
+
 struct Overlay {
     std::string id;
     OverlayKind kind = OverlayKind::Text;
@@ -93,6 +96,7 @@ struct Overlay {
     std::string style = "callout";   ///< "title", "callout" or "small"; sizes and fonts come from the brand.
     Anchor anchor = Anchor::Bottom;
     double scale = 1.0;              ///< Multiplier on the style's size.
+    TextAnimation animation = TextAnimation::Auto;
     std::int64_t timelineFrame = 0;
     std::int64_t durationFrames = 0;
     bool locked = false;
@@ -140,6 +144,16 @@ struct Cut {
     bool operator==(const Cut&) const = default;
 };
 
+/// The "now playing" credit shown in a corner near the start, music-video style.
+struct MusicCredit {
+    bool show = true;        ///< Only shown when there is a title or an artist.
+    std::string title;       ///< Song title.
+    std::string artist;
+    std::string album;
+    [[nodiscard]] bool visible() const { return show && (!title.empty() || !artist.empty()); }
+    bool operator==(const MusicCredit&) const = default;
+};
+
 struct Project {
     static constexpr int kSchemaVersion = 1;
 
@@ -149,6 +163,7 @@ struct Project {
     std::filesystem::path music;     ///< May be empty.
     double musicGainDb = 0.0;
     Time musicIn{};                  ///< Where in the track the edit starts.
+    MusicCredit musicCredit;
     std::vector<ProjectSource> sources;
     std::vector<Cut> cuts;
 
@@ -178,5 +193,9 @@ struct ProjectLoadResult {
 [[nodiscard]] std::optional<std::string> saveProject(const Project& project, const std::filesystem::path& file);
 
 [[nodiscard]] std::string aspectKey(AspectClass aspect);
+
+/// A song title guessed from a music file's name: the name without its
+/// extension, up to the first " - " ("Song - Rev2 - v2.mp3" gives "Song").
+[[nodiscard]] std::string songTitleFromFile(const std::filesystem::path& file);
 
 }  // namespace tbr

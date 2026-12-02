@@ -161,7 +161,13 @@ public:
             for (const Overlay& overlay : cut_->overlays) {
                 if (frame >= overlay.timelineFrame && frame < overlay.endFrame()) drawOverlay(overlay, frame);
             }
+            drawMusicCredit(frame);
         } else if (cut_->endCard.enabled) {
+            if (!cut_->clips.empty()) {
+                // Make sure the backdrop is the edit's final picture.
+                const Clip& lastClip = cut_->clips.back();
+                if (std::string error = uploadClipFrame(lastClip, lastClip.endFrame() - 1); !error.empty()) return error;
+            }
             drawEndCard(frame - body);
         }
         return {};
@@ -295,7 +301,8 @@ private:
         return clip.sourceIn + Time{static_cast<Ticks>(std::llround(offset))};
     }
 
-    std::string drawClip(const Clip& clip, std::int64_t frame) {
+    /// Decodes the picture for `frame` of `clip` and puts it on the GPU.
+    std::string uploadClipFrame(const Clip& clip, std::int64_t frame) {
         SourcePlayer& player = players_.at(clip.source);
         const Time target = sourceTimeAt(clip, player, frame);
         if (player.activeClip != &clip || target < player.lastTarget) {
@@ -320,6 +327,13 @@ private:
             player.uploadedTime = player.video->sourceTime();
             player.uploaded = true;
         }
+        backdrop_ = &player;
+        return {};
+    }
+
+    std::string drawClip(const Clip& clip, std::int64_t frame) {
+        if (std::string error = uploadClipFrame(clip, frame); !error.empty()) return error;
+        SourcePlayer& player = players_.at(clip.source);
 
         const FramingResult framing = computeFraming(player.gpu.width, player.gpu.height, player.source->hudCrop,
                                                      clip.framingFor(options_.preset.aspect), width_, height_);
@@ -428,20 +442,30 @@ private:
 
     Style styleFor(const std::string& name, double scale) const {
         Style style;
-        const bool title = name == "title";
-        const float size = (title ? 150.0f : name == "small" ? 34.0f : 64.0f) * unit_ * static_cast<float>(scale);
-        style.text.font = title ? brand_.displayFont : brand_.bodyFont;
+        const bool title = name == "title", callout = name == "callout";
+        const float size = (title ? 170.0f : callout ? 92.0f : 34.0f) * unit_ * static_cast<float>(scale);
+        // Titles and callouts share the heavy display face; small print uses the body face.
+        style.text.font = (title || callout) ? brand_.displayFont : brand_.bodyFont;
         style.text.size = std::max(size, 4.0f);
-        style.text.tracking = title ? 10.0f : 40.0f;
-        style.text.lineSpacing = 1.0f;
-        style.text.outline = title ? size * 0.035f : 0.0f;
-        style.text.shadowBlur = size * 0.10f;
-        style.text.shadowOffsetY = size * 0.04f;
+        style.text.tracking = title ? 15.0f : callout ? 25.0f : 60.0f;
+        style.text.lineSpacing = (title || callout) ? 0.95f : 1.1f;
+        style.text.outline = 0.0f;
+        // A wide, soft shadow lifts text off busy footage without a hard edge.
+        style.text.shadowBlur = size * (title || callout ? 0.22f : 0.30f);
+        style.text.shadowOffsetY = size * 0.035f;
         style.text.align = graphics::TextAlign::Centre;
         style.fill = toRgba(brand_.text);
-        style.outline = toRgba(brand_.shadow);
-        style.shadow = toRgba(brand_.shadow, 0.85f);
+        style.outline = toRgba(brand_.shadow, 0.0f);
+        style.shadow = toRgba(brand_.shadow, 0.9f);
         return style;
+    }
+
+    /// ASCII letters to capitals; display type is set in capitals throughout.
+    static std::string upper(std::string text) {
+        for (char& c : text) {
+            if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+        }
+        return text;
     }
 
     const TextEntry* text(const std::string& content, const Style& style) {
@@ -487,7 +511,10 @@ private:
         y = static_cast<float>(py);
     }
 
-    void drawTextBlock(const std::string& content, Style style, float centreX, float top, float opacity, bool fitWidth) {
+    /// `scale` enlarges the finished text about its centre and `offsetY`
+    /// moves it; both are for animation and are 1 and 0 at rest.
+    void drawTextBlock(const std::string& content, Style style, float centreX, float top, float opacity, bool fitWidth,
+                       float scale = 1.0f, float offsetY = 0.0f) {
         // Shrink a line that would not fit between the safe margins.
         if (fitWidth) {
             std::string error;
@@ -509,9 +536,74 @@ private:
         const TextEntry* entry = text(content, style);
         if (!entry) return;
         const float x = std::round(centreX - entry->metrics.blockWidth / 2.0f) + static_cast<float>(entry->metrics.offsetX);
-        const float y = std::round(top) + static_cast<float>(entry->metrics.offsetY);
-        compositor_.drawText(entry->gpu, x, y, style.fill, style.outline, style.shadow, opacity);
+        const float y = std::round(top + offsetY) + static_cast<float>(entry->metrics.offsetY);
+        compositor_.drawText(entry->gpu, x, y, style.fill, style.outline, style.shadow, opacity, scale);
         lastBlockHeight_ = entry->metrics.blockHeight;
+        lastBlockWidth_ = entry->metrics.blockWidth;
+    }
+
+    static float easeOut(float t) {
+        t = std::clamp(t, 0.0f, 1.0f);
+        const float inverse = 1.0f - t;
+        return 1.0f - inverse * inverse * inverse;
+    }
+
+    /// The song credit in the bottom-left corner near the start: an accent
+    /// bar, then title, artist and album, sliding in and fading out.
+    void drawMusicCredit(std::int64_t frame) {
+        const MusicCredit& credit = project_.musicCredit;
+        if (!credit.visible() || project_.music.empty()) return;
+        const float fps = static_cast<float>(project_.frameRate.perSecond());
+        const float start = fps * 0.6f, length = fps * 5.0f;
+        const float local = static_cast<float>(frame) - start;
+        if (local < 0.0f || local >= length || frame >= cut_->bodyFrames()) return;
+        const float in = easeOut(local / (fps * 0.4f));
+        const float out = ease((length - local) / (fps * 0.4f));
+        const float opacity = std::min(in, 1.0f) * out;
+
+        struct Line {
+            const std::string* text;
+            const char* style;
+            double scale;
+            RgbaF fill;
+        };
+        const std::string title = credit.title.empty() ? std::string{} : "\xE2\x80\x9C" + credit.title + "\xE2\x80\x9D";  // curly quotes
+        const Line lines[] = {{&title, "callout", 0.62, toRgba(brand_.text)},
+                              {&credit.artist, "small", 1.0, toRgba(brand_.secondary)},
+                              {&credit.album, "small", 0.82, toRgba(brand_.text, 0.8f)}};
+        // Measure first: the block is laid out from its bottom edge upwards.
+        float heights[3] = {0, 0, 0}, widths[3] = {0, 0, 0}, total = 0;
+        const float gap = 6.0f * unit_;
+        for (int i = 0; i < 3; ++i) {
+            if (lines[i].text->empty()) continue;
+            Style style = styleFor(lines[i].style, lines[i].scale);
+            style.text.align = graphics::TextAlign::Left;
+            if (const TextEntry* entry = text(*lines[i].text, style)) {
+                heights[i] = entry->metrics.blockHeight;
+                widths[i] = entry->metrics.blockWidth;
+                total += heights[i] + gap;
+            }
+        }
+        if (total <= 0.0f) return;
+        total -= gap;
+        const Box safe = safeArea();
+        const float barWidth = 8.0f * unit_, barGap = 18.0f * unit_;
+        const float left = static_cast<float>(safe.x) - (1.0f - in) * 70.0f * unit_;
+        const float bottom = static_cast<float>(safe.y + safe.height);
+        const float top = bottom - total;
+        // The bar grows from the middle as the text arrives.
+        const float barHeight = total * in;
+        compositor_.drawFill({std::round(left), std::round(top + (total - barHeight) / 2.0f), barWidth, barHeight}, toRgba(brand_.primary, out));
+        float y = top;
+        for (int i = 0; i < 3; ++i) {
+            if (heights[i] <= 0.0f) continue;
+            Style style = styleFor(lines[i].style, lines[i].scale);
+            style.text.align = graphics::TextAlign::Left;
+            style.fill = lines[i].fill;
+            const float x = left + barWidth + barGap;
+            drawTextBlock(*lines[i].text, style, x + widths[i] / 2.0f, y, opacity, false);
+            y += heights[i] + gap;
+        }
     }
 
     float fadeFor(std::int64_t frame, std::int64_t start, std::int64_t end) const {
@@ -562,71 +654,176 @@ private:
         }
         float x = 0, y = 0;
         place(overlay.anchor, metrics->blockWidth, metrics->blockHeight, x, y);
-        drawTextBlock(overlay.text, style, x + metrics->blockWidth / 2.0f, y, opacity, false);
+        // Arrival: titles slam in from oversize, callouts rise into place.
+        TextAnimation animation = overlay.animation;
+        if (animation == TextAnimation::Auto) {
+            animation = overlay.style == "title" ? TextAnimation::Slam : overlay.style == "callout" ? TextAnimation::Rise : TextAnimation::Fade;
+        }
+        const float fps = static_cast<float>(project_.frameRate.perSecond());
+        const float local = static_cast<float>(frame - overlay.timelineFrame) + 1.0f;
+        const float leaving = ease(static_cast<float>(overlay.endFrame() - frame) / std::max(1.0f, fps * 0.15f));
+        float scale = 1.0f, offsetY = 0.0f, alpha = opacity;
+        if (animation == TextAnimation::Slam) {
+            const float t = local / (fps * 0.18f);
+            scale = 1.0f + 0.9f * (1.0f - easeOut(t));
+            alpha = std::min(1.0f, t * 2.5f) * leaving;
+        } else if (animation == TextAnimation::Rise) {
+            const float t = local / (fps * 0.28f);
+            offsetY = (1.0f - easeOut(t)) * 40.0f * unit_;
+            alpha = std::min(1.0f, t * 1.5f) * leaving;
+        }
+        drawTextBlock(overlay.text, style, x + metrics->blockWidth / 2.0f, y, alpha, false, scale, offsetY);
+        if (overlay.style == "callout") {
+            // An accent bar wipes out from the centre beneath the words.
+            const float grow = easeOut((local - fps * 0.08f) / (fps * 0.30f));
+            const float barWidth = metrics->blockWidth * 0.62f * grow, barHeight = std::max(2.0f, std::round(7.0f * unit_ * static_cast<float>(overlay.scale)));
+            const float centre = x + metrics->blockWidth / 2.0f;
+            compositor_.drawFill({std::round(centre - barWidth / 2.0f), std::round(y + metrics->blockHeight + 6.0f * unit_), barWidth, barHeight},
+                                 toRgba(brand_.primary, leaving));
+        }
     }
 
     void drawEndCard(std::int64_t cardFrame) {
         const float fps = static_cast<float>(project_.frameRate.perSecond());
-        const float appear = ease(static_cast<float>(cardFrame + 1) / (fps * 0.35f));
         const float w = static_cast<float>(width_), h = static_cast<float>(height_);
-        // The brand colour rising from the bottom edge: one strip per pixel
-        // row pair, edges on whole pixels so strips neither gap nor overlap.
-        const int glowTop = static_cast<int>(h * 0.55f);
+        const float appear = ease(static_cast<float>(cardFrame + 1) / (fps * 0.30f));
+        const Box safe = safeArea();
+        const auto safeWidth = static_cast<float>(safe.width);
+
+        // Backdrop: the last picture of the edit, blurred and darkened, so the
+        // card belongs to the footage instead of cutting to a blank slide.
+        if (backdrop_ && backdrop_->uploaded) {
+            const Box usable = usableSource(backdrop_->gpu.width, backdrop_->gpu.height, 1.0);
+            // A slow push-in keeps the still background alive.
+            const double zoom = 1.0 + 0.06 * static_cast<double>(cardFrame) / std::max<double>(1.0, static_cast<double>(cut_->endCard.durationFrames));
+            const Box crop = cropToShape(usable, width_, height_, zoom, 0.5, 0.5);
+            compositor_.drawBlurredBackground(backdrop_->gpu, {static_cast<float>(crop.x), static_cast<float>(crop.y), static_cast<float>(crop.width), static_cast<float>(crop.height)},
+                                              0.20f);
+        }
+        // Darken further for contrast behind the type.
+        compositor_.drawFill({0, 0, w, h}, {0, 0, 0, 0.45f});
+        const int glowTop = static_cast<int>(h * 0.50f);
         for (int row = glowTop; row < height_; row += 2) {
             const float t = static_cast<float>(row - glowTop) / static_cast<float>(height_ - glowTop);
             compositor_.drawFill({0, static_cast<float>(row), w, static_cast<float>(std::min(2, height_ - row))},
-                                 toRgba(brand_.primary, 0.32f * t * t * appear));
+                                 toRgba(brand_.primary, 0.38f * t * t * appear));
         }
 
         const float centreX = w / 2.0f;
-        float y = h * 0.30f;
-        if (gameLogo_.valid()) {
-            const float maxWidth = static_cast<float>(safeArea().width);
-            float logoHeight = 330.0f * unit_;
-            float logoWidth = logoHeight * static_cast<float>(gameLogo_.width) / static_cast<float>(gameLogo_.height);
-            if (logoWidth > maxWidth) {
-                logoHeight *= maxWidth / logoWidth;
-                logoWidth = maxWidth;
-            }
-            compositor_.drawImage(gameLogo_, {0, 0, static_cast<float>(gameLogo_.width), static_cast<float>(gameLogo_.height)},
-                                  {std::round(centreX - logoWidth / 2), std::round(y), logoWidth, logoHeight},
-                                  ImageFilter::Smooth, appear);
-            y += logoHeight;
-        } else {
-            drawTextBlock(brand_.gameTitle, styleFor("title", 1.0), centreX, y, appear, true);
-            y += lastBlockHeight_;
+        // --- the title: the logo if there is one, otherwise set in type ----
+        // Measure the stack (title, rule, button) first, shrink the title if
+        // the frame is too short for it, and centre the stack in the space
+        // above the studio line.
+        const float bottom = static_cast<float>(safe.y + safe.height);
+        const float footer = 110.0f * unit_;  // kept clear for the studio line
+        const float available = bottom - footer - static_cast<float>(safe.y);
+        const float belowTitle = (26.0f + 6.0f + 44.0f) * unit_ + 34.0f * 1.55f * unit_ * (1.25f + 1.1f);
+        // A long title reads better on two lines: split at a colon, but only
+        // where the frame is not wide (landscape has room for one line).
+        std::string title = upper(brand_.gameTitle);
+        if (const std::size_t colon = title.find(": "); colon != std::string::npos && title.size() > 12 && width_ < height_ * 5 / 4) {
+            title.replace(colon, 2, ":\n");
         }
-        y += 40.0f * unit_;
+        float titleScale = 1.0f, titleHeight = 0.0f, logoHeight = 0.0f, logoWidth = 0.0f;
+        if (gameLogo_.valid()) {
+            logoHeight = 360.0f * unit_;
+            logoWidth = logoHeight * static_cast<float>(gameLogo_.width) / static_cast<float>(gameLogo_.height);
+            const float fit = std::min({1.0f, safeWidth / logoWidth, (available - belowTitle) / logoHeight});
+            logoHeight *= std::max(fit, 0.2f);
+            logoWidth *= std::max(fit, 0.2f);
+            titleHeight = logoHeight;
+        } else {
+            for (int attempt = 0; attempt < 4; ++attempt) {
+                Style style = styleFor("title", titleScale);
+                std::string error;
+                float widest = 0;
+                int lineCount = 0;
+                for (std::size_t start = 0; start <= title.size();) {
+                    const std::size_t end = std::min(title.find('\n', start), title.size());
+                    widest = std::max(widest, rasterizer_.measure(std::string_view(title).substr(start, end - start), style.text, error));
+                    ++lineCount;
+                    start = end + 1;
+                }
+                titleHeight = style.text.size * 1.22f * static_cast<float>(lineCount);
+                const float fit = std::min(widest > 0 ? safeWidth / widest : 1.0f, (available - belowTitle) / titleHeight);
+                if (fit >= 0.999f) break;
+                titleScale *= std::max(fit, 0.3f);
+            }
+        }
+        float y = static_cast<float>(safe.y) + std::max(0.0f, (available - titleHeight - belowTitle) * 0.5f);
+        float titleWidth = 0;
+        const float slam = 1.0f + 0.5f * (1.0f - easeOut(static_cast<float>(cardFrame + 1) / (fps * 0.22f)));
+        if (gameLogo_.valid()) {
+            const float sw = logoWidth * slam, sh = logoHeight * slam;
+            compositor_.drawImage(gameLogo_, {0, 0, static_cast<float>(gameLogo_.width), static_cast<float>(gameLogo_.height)},
+                                  {centreX - sw / 2, y + (logoHeight - sh) / 2, sw, sh}, ImageFilter::Smooth, appear);
+            y += logoHeight;
+            titleWidth = logoWidth;
+        } else {
+            drawTextBlock(title, styleFor("title", titleScale), centreX, y, appear, false, slam);
+            y += lastBlockHeight_;
+            titleWidth = lastBlockWidth_;
+        }
 
+        // --- an accent rule that draws outwards beneath the title ----
+        y += 26.0f * unit_;
+        const float rule = easeOut((static_cast<float>(cardFrame) - fps * 0.15f) / (fps * 0.45f));
+        const float ruleWidth = std::min(titleWidth * 0.8f, safeWidth) * rule, ruleHeight = std::max(2.0f, std::round(6.0f * unit_));
+        compositor_.drawFill({std::round(centreX - ruleWidth / 2), std::round(y), ruleWidth, ruleHeight}, toRgba(brand_.primary));
+        y += ruleHeight + 44.0f * unit_;
+
+        // --- the call to action: dark type on a solid slab, like a button ----
         const int ctaIndex = cut_->endCard.callToAction >= 0 &&
                                      cut_->endCard.callToAction < static_cast<int>(brand_.callsToAction.size())
                                  ? cut_->endCard.callToAction
                                  : static_cast<int>(brand_.defaultCallToAction);
         if (!brand_.callsToAction.empty()) {
-            Style cta = styleFor("callout", 1.15);
-            cta.fill = toRgba(brand_.secondary);
-            // The call to action arrives a moment after the title.
-            const float ctaAppear = ease((static_cast<float>(cardFrame) - fps * 0.25f) / (fps * 0.35f));
-            drawTextBlock(brand_.callsToAction[static_cast<std::size_t>(ctaIndex)], cta, centreX, y, ctaAppear, true);
+            const std::string& words = brand_.callsToAction[static_cast<std::size_t>(ctaIndex)];
+            Style cta = styleFor("small", 1.55);
+            cta.text.tracking = 90.0f;
+            cta.fill = toRgba(brand_.shadow);
+            cta.shadow = toRgba(brand_.shadow, 0.0f);
+            cta.text.shadowBlur = 0.0f;
+            cta.text.shadowOffsetY = 0.0f;
+            const float arrive = easeOut((static_cast<float>(cardFrame) - fps * 0.35f) / (fps * 0.35f));
+            if (arrive > 0.0f) {
+                std::string error;
+                float textWidth = rasterizer_.measure(words, cta.text, error);
+                if (textWidth > safeWidth * 0.86f && textWidth > 0) {
+                    const float factor = safeWidth * 0.86f / textWidth;
+                    cta.text.size *= factor;
+                    textWidth *= factor;
+                }
+                const float padX = cta.text.size * 0.85f, padY = cta.text.size * 0.55f;
+                const float slabWidth = textWidth + padX * 2, slabHeight = cta.text.size * 1.25f + padY * 2;
+                const float rise = (1.0f - arrive) * 30.0f * unit_;
+                compositor_.drawFill({std::round(centreX - slabWidth / 2), std::round(y + rise), std::round(slabWidth), std::round(slabHeight)},
+                                     toRgba(brand_.secondary, std::min(1.0f, arrive * 1.5f)));
+                if (const TextEntry* entry = text(words, cta)) {
+                    const float textTop = y + rise + (slabHeight - entry->metrics.blockHeight) / 2.0f;
+                    drawTextBlock(words, cta, centreX, textTop, std::min(1.0f, arrive * 1.5f), false);
+                }
+            }
         }
 
-        const Box safe = safeArea();
-        const float bottom = static_cast<float>(safe.y + safe.height);
-        Style small = styleFor("small", 1.0);
-        small.fill.a *= 0.8f;
+        // --- the studio, small and widely spaced, at the foot ----
+        const float late = ease((static_cast<float>(cardFrame) - fps * 0.5f) / (fps * 0.4f));
         if (studioLogo_.valid()) {
-            const float logoHeight = 90.0f * unit_;
-            const float logoWidth = logoHeight * static_cast<float>(studioLogo_.width) / static_cast<float>(studioLogo_.height);
+            const float markHeight = 100.0f * unit_;
+            const float markWidth = markHeight * static_cast<float>(studioLogo_.width) / static_cast<float>(studioLogo_.height);
             compositor_.drawImage(studioLogo_, {0, 0, static_cast<float>(studioLogo_.width), static_cast<float>(studioLogo_.height)},
-                                  {std::round(centreX - logoWidth / 2), std::round(bottom - logoHeight), logoWidth, logoHeight},
-                                  ImageFilter::Smooth, appear);
+                                  {std::round(centreX - markWidth / 2), std::round(bottom - markHeight), markWidth, markHeight},
+                                  ImageFilter::Smooth, late);
         } else if (!brand_.studioName.empty()) {
-            drawTextBlock(brand_.studioName, small, centreX, bottom - 44.0f * unit_, appear, true);
+            Style studio = styleFor("small", 0.85);
+            studio.text.tracking = 320.0f;
+            studio.fill.a *= 0.85f;
+            drawTextBlock(upper(brand_.studioName), studio, centreX, bottom - 40.0f * unit_, late, true);
         }
         if (!brand_.legalLine.empty()) {
             Style legal = styleFor("small", 0.6);
             legal.fill.a *= 0.6f;
-            drawTextBlock(brand_.legalLine, legal, centreX, bottom + 8.0f * unit_, appear, true);
+            drawTextBlock(brand_.legalLine, legal, centreX, bottom + 8.0f * unit_, late, true);
         }
     }
 
@@ -644,7 +841,8 @@ private:
     std::vector<float> scratch_;
     int width_ = 0, height_ = 0;
     float unit_ = 1.0f;
-    float lastBlockHeight_ = 0;
+    float lastBlockHeight_ = 0, lastBlockWidth_ = 0;
+    SourcePlayer* backdrop_ = nullptr;  ///< The capture most recently shown: the end card's background.
     std::int64_t nextAudioFrame_ = -1;
     std::vector<float> musicMix_, effectsMix_;
     std::map<std::size_t, audio::SfxSound> effectSounds_;

@@ -85,8 +85,10 @@ public:
     void drawBlurredBackground(const GpuImage& image, RectF source, float brightness);
 
     /// Draws text made by createText with its top-left corner at (x, y).
+    /// `scale` enlarges or shrinks it about its centre, for animation; at 1
+    /// the text is drawn pixel for pixel as it was rasterised.
     void drawText(const GpuImage& text, float x, float y, RgbaF fill, RgbaF outline, RgbaF shadow,
-                  float opacity = 1.0f);
+                  float opacity = 1.0f, float scale = 1.0f);
 
     /// Fills a rectangle with a colour (for bars, fades and the end card).
     void drawFill(RectF target, RgbaF colour);

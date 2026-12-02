@@ -34,40 +34,48 @@ struct UsedRange {
 };
 
 /// How many beats a shot should last at this point of the edit.
-/// `progress` runs 0 to 1 through the body; `energy` is the music's.
-int beatsPerShot(PacingProfile profile, double progress, double energy) {
-    double beats;
+/// `progress` runs 0 to 1 through the body; `energy` is the music's;
+/// `beatSeconds` is the length of one beat of the grid.
+///
+/// Profiles are written in seconds, because that is what a viewer feels,
+/// and then rounded to 1, 2, 4 or 8 beats so that cuts stay musical.
+int beatsPerShot(PacingProfile profile, double progress, double energy, double beatSeconds) {
+    double seconds;
     switch (profile) {
         case PacingProfile::Teaser:
-            // A two-beat hook, then quick, quickening cuts.
-            beats = progress < 0.12 ? 2.0 : (progress < 0.7 ? 2.0 : 1.0);
+            // A quick hook, steady cuts, then faster to the logo.
+            seconds = progress < 0.12 ? 1.0 : (progress < 0.7 ? 0.9 : 0.45);
             break;
         case PacingProfile::Loop:
-            beats = 2.0;
+            seconds = 0.9;
             break;
         case PacingProfile::Trailer:
         default:
-            // Act one breathes, act two builds, act three is the montage.
-            beats = progress < 0.25 ? 8.0 : progress < 0.45 ? 4.0 : progress < 0.75 ? 2.0 : 1.0;
+            // Act one breathes, act two builds, act three drives, then the montage.
+            seconds = progress < 0.25 ? 3.2 : progress < 0.5 ? 1.7 : progress < 0.8 ? 0.85 : 0.42;
             break;
     }
-    // Loud music shortens shots, quiet music lengthens them, one step each way.
-    if (energy > 0.75) beats *= 0.5;
-    if (energy < 0.25) beats *= 2.0;
-    const double shortest = profile == PacingProfile::Trailer && progress < 0.25 ? 4.0 : 1.0;
-    return static_cast<int>(std::clamp(beats, shortest, 8.0));
+    // Loud passages run a little faster and quiet ones slower. The effect is
+    // mild on purpose: heavily compressed music is loud everywhere, and must
+    // not turn the whole edit into a montage.
+    seconds *= 1.35 - 0.6 * std::clamp(energy, 0.0, 1.0);
+    const double beats = seconds / std::max(beatSeconds, 0.05);
+    const int power = static_cast<int>(std::lround(std::log2(std::max(beats, 0.01))));
+    return 1 << std::clamp(power, 0, 3);
 }
 
-/// How exciting the footage for a shot should be, 0 to 1.
+/// How exciting the footage for a shot should be, 0 to 1 (a rank within the
+/// available footage). Even the calm opening draws from the better half:
+/// in a short trailer a dull shot is simply a dull shot.
 double wantedIntensity(PacingProfile profile, double progress, double energy) {
     double curve;
     switch (profile) {
-        case PacingProfile::Teaser: curve = progress < 0.12 ? 0.9 : 0.55 + 0.45 * progress; break;
-        case PacingProfile::Loop: curve = 0.8; break;
+        case PacingProfile::Teaser: curve = progress < 0.12 ? 0.95 : 0.65 + 0.35 * progress; break;
+        case PacingProfile::Loop: curve = 0.85; break;
         case PacingProfile::Trailer:
-        default: curve = 0.25 + 0.75 * progress * progress; break;
+        default: curve = 0.55 + 0.45 * progress * progress; break;
     }
-    return std::clamp(0.6 * curve + 0.4 * energy, 0.0, 1.0);
+    return std::clamp(0.75 * curve + 0.25 * energy, 0.0, 1.0);
 }
 
 bool overlaps(const std::vector<UsedRange>& used, std::size_t source, Time start, Time end) {
@@ -137,11 +145,45 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
     if (grid.beats.size() < 8) {
         grid = analysis::regularGrid(120.0, Time{}, Time::fromSecondsRounded(wanted + 16.0));
     }
-    // Start on the first bar line; end on a bar line near the wanted length.
-    const auto first = static_cast<std::size_t>(std::clamp(grid.firstDownbeat, 0, 3));
+    // Slow music is cut in half-beats: at 90 BPM a whole beat is two thirds
+    // of a second, too long for a montage. Doubling the grid keeps every
+    // original beat and bar line and adds the points between them. (It also
+    // makes the edit indifferent to whether a track is "90" or "180".)
+    if (grid.bpm > 0.0 && grid.bpm < 110.0 && grid.beats.size() >= 2) {
+        BeatGrid doubled;
+        doubled.bpm = grid.bpm * 2.0;
+        doubled.confidence = grid.confidence;
+        doubled.firstDownbeat = grid.firstDownbeat * 2;
+        for (std::size_t i = 0; i < grid.beats.size(); ++i) {
+            doubled.beats.push_back(grid.beats[i]);
+            if (grid.energy.size() == grid.beats.size()) doubled.energy.push_back(grid.energy[i]);
+            if (i + 1 < grid.beats.size()) {
+                doubled.beats.push_back(Time{(grid.beats[i].ticks() + grid.beats[i + 1].ticks()) / 2});
+                if (grid.energy.size() == grid.beats.size()) doubled.energy.push_back((grid.energy[i] + grid.energy[i + 1]) / 2);
+            }
+        }
+        grid = std::move(doubled);
+    }
+    // Bars of the (possibly doubled) grid are four of its beats, which keeps
+    // long shots and effects on the music's strong points either way.
+    auto first = static_cast<std::size_t>(std::clamp(grid.firstDownbeat, 0, 7) % 4);
     if (first + 5 > grid.beats.size()) {
         result.error = "the music is too short to edit to";
         return result;
+    }
+    // Skip a quiet introduction: start at the first bar where the music is
+    // at least half as energetic as it gets, as long as enough music follows.
+    if (grid.energy.size() == grid.beats.size()) {
+        const double introBeatSeconds = grid.bpm > 0 ? 60.0 / grid.bpm : 0.5;
+        const auto needed = static_cast<std::size_t>(wanted / introBeatSeconds) + 8;
+        for (std::size_t beat = first; beat + needed < grid.beats.size(); beat += 4) {
+            double energy = 0;
+            for (std::size_t i = beat; i < beat + 4; ++i) energy += grid.energy[i];
+            if (energy / 4.0 >= 0.5) {
+                first = beat;
+                break;
+            }
+        }
     }
     result.musicIn = grid.beats[first];
     const auto beatFrame = [&](std::size_t beat) { return rate.indexAt(rate.snapNearest(grid.beats[beat] - result.musicIn)); };
@@ -168,10 +210,11 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
     };
 
     // --- where the cuts go ---------------------------------------------------------
+    const double beatSeconds = (grid.beats[last] - grid.beats[first]).seconds() / static_cast<double>(last - first);
     std::vector<Slot> slots;
     for (std::size_t beat = first; beat < last;) {
         const double progress = static_cast<double>(beatFrame(beat)) / static_cast<double>(bodyFrames);
-        int length = beatsPerShot(options.profile, progress, energyAt(beat, std::min(beat + 4, last)));
+        int length = beatsPerShot(options.profile, progress, energyAt(beat, std::min(beat + 4, last)), beatSeconds);
         // Long shots start and end on bar lines; never run past the end.
         const std::size_t inBar = (beat - first) % 4;
         if (length >= 4 && inBar != 0) length = static_cast<int>(4 - inBar);
@@ -489,7 +532,9 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
     const std::size_t calloutCount = std::min<std::size_t>(options.callouts.size(), options.profile == PacingProfile::Loop ? 1 : bars / 4);
     for (std::size_t i = 0; i < calloutCount; ++i) {
         // Spread across the middle of the edit.
-        const std::size_t bar = 1 + (i * (bars > 3 ? bars - 3 : 1)) / std::max<std::size_t>(calloutCount, 1);
+        std::size_t bar = 1 + (i * (bars > 3 ? bars - 3 : 1)) / std::max<std::size_t>(calloutCount, 1);
+        // Leave the opening seconds clear when the music credit is shown there.
+        while (bar + 1 < bars && (grid.beats[first + bar * 4] - result.musicIn).seconds() < options.calloutsNotBeforeSeconds) ++bar;
         const std::size_t beat = first + std::min(bar, bars - 1) * 4;
         Overlay overlay;
         overlay.id = "callout" + std::to_string(i + 1);

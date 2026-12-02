@@ -20,6 +20,7 @@ Project sample(const fs::path& dir) {
     project.music = dir / "music" / "theme.wav";
     project.musicGainDb = -3.5;
     project.musicIn = Time{123456789};
+    project.musicCredit = {true, "We're Comin' For Ya", "Vincent Renzo LoGiudice", "Titans: Blood Rage OST"};
     project.sources.push_back({"boss", dir / "captures" / "boss fight.mp4", true, 1.08, ColorOverride::BT601, RangeOverride::Full});
     project.sources.push_back({"intro", dir / "captures" / "intro.mkv", false, 1.0, ColorOverride::Auto, RangeOverride::Auto});
 
@@ -49,6 +50,7 @@ Project sample(const fs::path& dir) {
     text.text = "BRUTAL 2.5D COMBAT\nNO MERCY";
     text.style = "title";
     text.anchor = Anchor::Centre;
+    text.animation = TextAnimation::Slam;
     text.timelineFrame = 30;
     text.durationFrames = 60;
     Overlay logo;
@@ -106,6 +108,12 @@ TEST_CASE("timeline queries", "[project]") {
     CHECK(project.findSource("boss") != nullptr);
     CHECK(project.findSource("nope") == nullptr);
     CHECK(project.findCut("main") == &cut);
+}
+
+TEST_CASE("a song title is taken from the music file's name", "[project]") {
+    CHECK(songTitleFromFile("/music/We're Comin' For Ya - Rev2 Oct 2025 - v2.mp3") == "We're Comin' For Ya");
+    CHECK(songTitleFromFile("theme.wav") == "theme");
+    CHECK(songTitleFromFile("A-B.flac") == "A-B");
 }
 
 TEST_CASE("the smallest valid project", "[project]") {

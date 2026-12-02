@@ -362,6 +362,13 @@ bool EditSession::setMusic(const fs::path& file, double gainDb, Time musicIn, bo
     return commit();
 }
 
+bool EditSession::setMusicCredit(const MusicCredit& credit, bool coalesce) {
+    if (project_.musicCredit == credit) return true;
+    begin("Change music credit", coalesce);
+    project_.musicCredit = credit;
+    return commit();
+}
+
 bool EditSession::setName(const std::string& name) {
     begin("Rename project", true);
     project_.name = name;

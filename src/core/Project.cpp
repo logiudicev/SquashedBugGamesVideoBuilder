@@ -45,6 +45,8 @@ constexpr Name<TransitionType> kTransitions[] = {
     {TransitionType::WhipUp, "whip_up"},    {TransitionType::WhipDown, "whip_down"},   {TransitionType::ZoomPunch, "zoom_punch"},
     {TransitionType::Flash, "flash"},       {TransitionType::Glitch, "glitch"},        {TransitionType::DipToBlack, "dip_to_black"}};
 constexpr Name<SfxKind> kSfxKinds[] = {{SfxKind::Whoosh, "whoosh"}, {SfxKind::Impact, "impact"}, {SfxKind::Riser, "riser"}};
+constexpr Name<TextAnimation> kTextAnimations[] = {
+    {TextAnimation::Auto, "auto"}, {TextAnimation::Fade, "fade"}, {TextAnimation::Slam, "slam"}, {TextAnimation::Rise, "rise"}};
 constexpr const char* kAspectKeys[] = {"16:9", "9:16", "1:1", "4:5"};
 constexpr const char* kStyles[] = {"title", "callout", "small"};
 
@@ -137,6 +139,7 @@ Overlay readOverlay(const Node& node) {
     }
     overlay.anchor = readEnum(node, "anchor", kAnchors, Anchor::Bottom);
     overlay.scale = node.number("scale", 0.1, 10.0, 1.0);
+    overlay.animation = readEnum(node, "animation", kTextAnimations, TextAnimation::Auto);
     overlay.timelineFrame = node.integer("timeline_frame", 0, kMaxFrames);
     overlay.durationFrames = node.integer("duration_frames", 1, kMaxFrames);
     overlay.locked = node.boolean("locked", false);
@@ -203,6 +206,14 @@ Project readProject(const Node& root, const fs::path& baseDir) {
         project.music = resolvePath(music.string("file", ""), baseDir);
         project.musicGainDb = music.number("gain_db", -96.0, 24.0, 0.0);
         project.musicIn = Time{music.integer("in_ticks", 0, kMaxTicks, 0)};
+        if (music.has("credit")) {
+            const Node credit = music.at("credit");
+            credit.requireObject();
+            project.musicCredit.show = credit.boolean("show", true);
+            project.musicCredit.title = credit.string("title", "");
+            project.musicCredit.artist = credit.string("artist", "");
+            project.musicCredit.album = credit.string("album", "");
+        }
     }
     root.each("sources", [&](const Node& item) {
         item.requireObject();
@@ -258,6 +269,12 @@ const char* transitionLabel(TransitionType type) {
         case TransitionType::DipToBlack: return "Dip to black";
     }
     return "?";
+}
+
+std::string songTitleFromFile(const std::filesystem::path& file) {
+    std::string name = pathToUtf8(file.stem());
+    if (const std::size_t cut = name.find(" - "); cut != std::string::npos && cut > 0) name.erase(cut);
+    return name;
 }
 
 std::string aspectKey(AspectClass aspect) { return std::string(aspectLabel(aspect)); }
@@ -415,7 +432,12 @@ std::string projectToJson(const Project& project, const fs::path& baseDir) {
     root["seed"] = project.seed;
     root["music"] = {{"file", relativeTo(project.music, baseDir)},
                      {"gain_db", project.musicGainDb},
-                     {"in_ticks", project.musicIn.ticks()}};
+                     {"in_ticks", project.musicIn.ticks()},
+                     {"credit",
+                      {{"show", project.musicCredit.show},
+                       {"title", project.musicCredit.title},
+                       {"artist", project.musicCredit.artist},
+                       {"album", project.musicCredit.album}}}};
     root["sources"] = OrderedJson::array();
     for (const ProjectSource& source : project.sources) {
         root["sources"].push_back({{"id", source.id},
@@ -455,6 +477,7 @@ std::string projectToJson(const Project& project, const fs::path& baseDir) {
                                            {"style", overlay.style},
                                            {"anchor", toText(kAnchors, overlay.anchor)},
                                            {"scale", overlay.scale},
+                                           {"animation", toText(kTextAnimations, overlay.animation)},
                                            {"timeline_frame", overlay.timelineFrame},
                                            {"duration_frames", overlay.durationFrames},
                                            {"locked", overlay.locked}});

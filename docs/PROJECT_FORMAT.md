@@ -70,7 +70,7 @@ tbr_studio render trailer.tbrproj frame.png --preset 16x9-2160p --still 45
 | `name` | Shown in the interface | `"Untitled"` |
 | `frame_rate` | `[numerator, denominator]`: `[60, 1]`, `[30, 1]`, `[60000, 1001]`, ... | `[60, 1]` |
 | `seed` | Seed for the automatic editor | `1` |
-| `music` | `file`, `gain_db`, `in_ticks` (where in the track the edit starts) | none |
+| `music` | `file`, `gain_db`, `in_ticks` (where in the track the edit starts), and `credit`: `{"show", "title", "artist", "album"}`, shown in the bottom-left corner for five seconds near the start | none |
 | `sources` | The capture files | |
 | `cuts` | The edits. A project can hold several, for example a trailer and a short loop | |
 
@@ -124,6 +124,7 @@ played frame for frame, so no frame is repeated.
 | `style` | `title` (display font, outlined), `callout`, `small` | `callout` |
 | `anchor` | `top_left`, `top`, `top_right`, `left`, `centre`, `right`, `bottom_left`, `bottom`, `bottom_right` | `bottom` |
 | `scale` | Multiplier on the style's size | `1.0` |
+| `animation` | `auto` (titles slam, callouts rise, small text fades), `fade`, `slam`, `rise` | `auto` |
 | `timeline_frame`, `duration_frames` | Required | |
 | `locked` | | `false` |
 

@@ -93,6 +93,7 @@ public:
 
     bool setEndCard(const EndCard& endCard, bool coalesce = false);
     bool setMusic(const std::filesystem::path& file, double gainDb, Time musicIn, bool coalesce = false);
+    bool setMusicCredit(const MusicCredit& credit, bool coalesce = false);
     bool setName(const std::string& name);
 
 private:

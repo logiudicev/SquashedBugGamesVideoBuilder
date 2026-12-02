@@ -25,14 +25,19 @@ are the rule and effects the exception), adds sound effects it synthesises itsel
 the montage), dips the music under them, and masters the finished sound to
 streaming loudness with a true-peak ceiling.
 
-Still to come: animated text, speed ramps, crops that follow the action within a
-shot, platform safe-zone guides, a HUD mask editor, your own sound files in place of
-the synthesised ones, and installers. The plan, the technology choices and the open
+Text is animated (titles slam in, callouts rise over an accent bar), the end card
+is built on a blurred frame of the footage, and a music credit (song, artist, album)
+slides into the corner at the start, music-video style.
+
+Still to come: speed ramps, crops that follow the action within a shot, platform
+safe-zone guides, a HUD mask editor, your own sound files in place of the
+synthesised ones, and installers. The plan, the technology choices and the open
 questions are in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
 
-**The automatic editor has so far only been tried on synthetic footage and synthetic
-drum tracks.** Its rules are tested, but nobody has yet judged a result made from
-real gameplay and real music. Expect to tell me what looks wrong.
+**Tried on real material once:** four captures of the game and one track from its
+soundtrack. That run changed the pacing rules (slow tempos are cut in half-beats,
+quiet intros are skipped, dull footage is never chosen). Expect more tuning as more
+footage goes through it.
 
 ![The editor: preview, timeline, inspector and export](docs/images/editor.png)
 
@@ -293,7 +298,7 @@ Adjusting by hand:
 The same from a terminal, for scripts:
 
 ```bash
-tbr_studio new trailer.tbrproj captures/*.mp4 music.wav
+tbr_studio new trailer.tbrproj captures/*.mp4 music.wav --artist "Artist name" --album "Album name"
 ```
 
 ```bash

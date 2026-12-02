@@ -174,9 +174,7 @@ void Editor::handleDialogResults() {
             case DialogKind::AddFootage:
                 for (const std::string& path : result.paths) addFootage(path, true);
                 break;
-            case DialogKind::ChooseMusic:
-                session_.setMusic(pathFromUtf8(result.paths.front()), session_.project().musicGainDb, Time{});
-                break;
+            case DialogKind::ChooseMusic: setMusicFile(pathFromUtf8(result.paths.front())); break;
             case DialogKind::ExportFolder: exportFolder_ = pathFromUtf8(result.paths.front()); break;
         }
     }
@@ -243,12 +241,20 @@ void Editor::addFootage(const std::string& path, bool appendClip) {
     status("Added " + fileLabel(file));
 }
 
+void Editor::setMusicFile(const fs::path& file) {
+    session_.setMusic(file, session_.project().musicGainDb, Time{});
+    // A new track gets its title from its file name; artist and album are kept.
+    MusicCredit credit = session_.project().musicCredit;
+    credit.title = songTitleFromFile(file);
+    session_.setMusicCredit(credit);
+}
+
 void Editor::fileDropped(const std::string& path) {
     const fs::path file = pathFromUtf8(path);
     if (file.extension() == ".tbrproj") {
         openProject(file, true);
     } else if (isAudioFile(file) && !isVideoFile(file)) {
-        session_.setMusic(file, session_.project().musicGainDb, Time{});
+        setMusicFile(file);
         status("Music set to " + fileLabel(file));
     } else {
         addFootage(path, true);
@@ -675,6 +681,11 @@ void Editor::overlayInspector(const Overlay& original) {
             changed = true;
         }
     }
+    int animation = static_cast<int>(overlay.animation);
+    if (ImGui::Combo("Arrives", &animation, "Automatic (by style)\0Fade\0Slam\0Rise\0")) {
+        overlay.animation = static_cast<TextAnimation>(animation);
+        changed = true;
+    }
     int anchor = static_cast<int>(overlay.anchor);
     if (ImGui::Combo("Position", &anchor, "Top left\0Top\0Top right\0Left\0Centre\0Right\0Bottom left\0Bottom\0Bottom right\0")) {
         overlay.anchor = static_cast<Anchor>(anchor);
@@ -723,6 +734,16 @@ void Editor::projectInspector() {
         if (ImGui::SliderFloat("Starts at##music", &start, 0.0f, 600.0f, "%.1f s into the track")) {
             session_.setMusic(project.music, project.musicGainDb, Time::fromSecondsRounded(start), true);
         }
+    }
+
+    if (!project.music.empty()) {
+        ImGui::SeparatorText("Music credit on screen");
+        MusicCredit credit = project.musicCredit;
+        bool creditChanged = ImGui::Checkbox("Show at the start", &credit.show);
+        creditChanged |= ImGui::InputText("Song", &credit.title);
+        creditChanged |= ImGui::InputText("Artist", &credit.artist);
+        creditChanged |= ImGui::InputText("Album", &credit.album);
+        if (creditChanged) session_.setMusicCredit(credit, true);
     }
 
     ImGui::SeparatorText("End card");

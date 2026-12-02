@@ -341,17 +341,19 @@ void Compositor::drawBlurredBackground(const GpuImage& image, RectF source, floa
 }
 
 void Compositor::drawText(const GpuImage& text, float x, float y, RgbaF fill, RgbaF outline, RgbaF shadow,
-                          float opacity) {
+                          float opacity, float scale) {
     if (!text.valid()) return;
-    quad({x, y, static_cast<float>(text.width), static_cast<float>(text.height)}, 0.0f, 0.0f, 1.0f, 1.0f);
+    const float w = static_cast<float>(text.width), h = static_cast<float>(text.height);
+    const bool exact = scale == 1.0f;
+    quad({x + w * (1.0f - scale) / 2.0f, y + h * (1.0f - scale) / 2.0f, w * scale, h * scale}, 0.0f, 0.0f, 1.0f, 1.0f);
     const float params[4] = {opacity, 1.0f, 0.0f, 0.0f};
     bgfx::setUniform(imageParams_, params);
     bgfx::setUniform(textFill_, &fill.r);
     bgfx::setUniform(textOutline_, &outline.r);
     bgfx::setUniform(textShadow_, &shadow.r);
-    // Text is rasterised for this exact size; whole-pixel positions and
-    // point sampling keep it as drawn.
-    bgfx::setTexture(0, sampler_, text.texture, kClamp | BGFX_SAMPLER_POINT);
+    // Text is rasterised for this exact size: at rest it is drawn pixel for
+    // pixel. Only while it is being scaled by an animation is it filtered.
+    bgfx::setTexture(0, sampler_, text.texture, kClamp | (exact ? BGFX_SAMPLER_POINT : 0u));
     bgfx::setState(kBlendOver);
     bgfx::submit(kViewScene, textProgram_);
 }
