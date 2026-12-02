@@ -1,17 +1,44 @@
 #include "render/GpuDevice.hpp"
 
+#include "core/Log.hpp"
+
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_metal.h>
 #include <bgfx/bgfx.h>
 #include <bgfx/platform.h>
 
 #include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
 #include <cstdint>
 #include <cstring>
 #include <vector>
 
 namespace tbr {
 namespace {
+
+/// Used when the caller supplies no callbacks: reports fatal errors through
+/// the log and otherwise stays silent (bgfx's own default prints every
+/// internal trace line in debug builds).
+struct QuietCallbacks : bgfx::CallbackI {
+    void fatal(const char* file, std::uint16_t line, bgfx::Fatal::Enum, const char* message) override {
+        log::error("bgfx: {} ({}:{})", message, file, line);
+        std::abort();
+    }
+    void traceVargs(const char*, std::uint16_t, const char*, va_list) override {}
+    void profilerBegin(const char*, std::uint32_t, const char*, std::uint16_t) override {}
+    void profilerBeginLiteral(const char*, std::uint32_t, const char*, std::uint16_t) override {}
+    void profilerEnd() override {}
+    std::uint32_t cacheReadSize(std::uint64_t) override { return 0; }
+    bool cacheRead(std::uint64_t, void*, std::uint32_t) override { return false; }
+    void cacheWrite(std::uint64_t, const void*, std::uint32_t) override {}
+    void screenShot(const char*, std::uint32_t, std::uint32_t, std::uint32_t, const void*, std::uint32_t, bool) override {}
+    void captureBegin(std::uint32_t, std::uint32_t, std::uint32_t, bgfx::TextureFormat::Enum, bool) override {}
+    void captureEnd() override {}
+    void captureFrame(const void*, std::uint32_t) override {}
+};
+QuietCallbacks g_quietCallbacks;
 
 struct Backend {
     const char* name;
@@ -83,7 +110,7 @@ std::string GpuDevice::init(SDL_Window* window, const std::string& backend, bool
     if (ready_) return "the GPU device is already initialised";
 
     bgfx::Init init;
-    init.callback = callbacks;
+    init.callback = callbacks ? callbacks : &g_quietCallbacks;
     bool known = false;
     for (const Backend& candidate : kBackends) {
         if (backend == candidate.name) {

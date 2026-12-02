@@ -166,6 +166,29 @@ target_link_libraries(tbr_graphics
   PRIVATE tbr_warnings Freetype::Freetype harfbuzz::harfbuzz)
 
 # ---------------------------------------------------------------------------
+# tbr_render: the GPU device and the offscreen compositor.
+# ---------------------------------------------------------------------------
+add_library(tbr_render STATIC
+  src/render/Compositor.cpp
+  src/render/Compositor.hpp
+  src/render/GpuDevice.cpp
+  src/render/GpuDevice.hpp)
+target_link_libraries(tbr_render
+  PUBLIC tbr_core tbr_media tbr_graphics bgfx::bgfx bgfx::bx SDL3::SDL3
+  PRIVATE tbr_warnings)
+tbr_embed_shaders(tbr_render
+  NAME compositor_shaders
+  VARYING shaders/compositor/varying.def.sc
+  VERTEX shaders/compositor/vs_quad.sc
+  FRAGMENT
+    shaders/compositor/fs_blur.sc
+    shaders/compositor/fs_copy.sc
+    shaders/compositor/fs_image.sc
+    shaders/compositor/fs_output.sc
+    shaders/compositor/fs_text.sc
+  INCLUDES shaders/compositor/common.sh)
+
+# ---------------------------------------------------------------------------
 # Third-party sources compiled as part of this project
 # ---------------------------------------------------------------------------
 # Dear ImGui's SDL3 platform layer. vcpkg's "sdl3-binding" feature would pull
@@ -201,14 +224,13 @@ add_executable(tbr_studio
   src/app/main.cpp
   src/platform/Resources.cpp
   src/platform/Resources.hpp
-  src/render/GpuDevice.cpp
-  src/render/GpuDevice.hpp
   src/ui/ImGuiBgfx.cpp
   src/ui/ImGuiBgfx.hpp)
 target_link_libraries(tbr_studio PRIVATE
   tbr_core
   tbr_media
   tbr_graphics
+  tbr_render
   tbr_warnings
   tbr_imgui_sdl3
   tbr_miniaudio
@@ -249,6 +271,14 @@ if(TBR_BUILD_TESTS)
   target_compile_definitions(tbr_tests PRIVATE TBR_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   include(Catch)
   catch_discover_tests(tbr_tests)
+
+  # Compositor tests. They need a display and a GPU (or a software renderer),
+  # so they are a separate program: run it directly, or through
+  # "xvfb-run" on a machine without a screen. TBR_TEST_BACKEND chooses the
+  # graphics backend (default: auto).
+  add_executable(tbr_gpu_tests tests/gpu/test_compositor.cpp)
+  target_link_libraries(tbr_gpu_tests PRIVATE tbr_render tbr_warnings Catch2::Catch2)
+  target_compile_definitions(tbr_gpu_tests PRIVATE TBR_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
   # Proves that every third-party library links and runs and that the bundled
   # assets load. Needs no display or GPU.

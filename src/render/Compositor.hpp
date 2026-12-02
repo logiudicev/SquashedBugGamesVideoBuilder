@@ -1,0 +1,113 @@
+// The GPU compositor: builds one finished picture at the exact output size.
+//
+// Everything is drawn offscreen into a 16-bit float target in linear light
+// with premultiplied alpha, then converted to 8-bit display encoding with
+// dither and read back. The size of the window or monitor plays no part.
+//
+// Coordinates are output pixels with the origin at the top left.
+#pragma once
+
+#include "graphics/TextRaster.hpp"
+#include "media/Image.hpp"
+
+#include <bgfx/bgfx.h>
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace tbr {
+
+struct RectF {
+    float x = 0, y = 0, width = 0, height = 0;
+};
+
+enum class ImageFilter { Smooth, PixelSharp };
+
+/// A picture on the graphics card.
+struct GpuImage {
+    bgfx::TextureHandle texture = BGFX_INVALID_HANDLE;
+    int width = 0;
+    int height = 0;
+    [[nodiscard]] bool valid() const { return bgfx::isValid(texture); }
+};
+
+struct RgbaF {
+    float r = 1, g = 1, b = 1, a = 1;  ///< Display-encoded colour, straight alpha, 0 to 1.
+};
+
+class Compositor {
+public:
+    Compositor() = default;
+    ~Compositor();
+    Compositor(const Compositor&) = delete;
+    Compositor& operator=(const Compositor&) = delete;
+
+    /// Requires an initialised GpuDevice. Returns an empty string or the reason.
+    [[nodiscard]] std::string init();
+    void shutdown();
+
+    // --- pictures -----------------------------------------------------------
+    /// Creates a texture that can be updated every frame (for video).
+    [[nodiscard]] GpuImage createImage(int width, int height);
+    /// Replaces the contents; the image must have the same size.
+    void updateImage(const GpuImage& target, const media::Image& pixels);
+    /// Packs a text bitmap's three masks into one texture.
+    [[nodiscard]] GpuImage createText(const graphics::TextBitmap& bitmap);
+    void destroy(GpuImage& image);
+
+    // --- one output frame ---------------------------------------------------
+    /// Starts a frame of the given size, cleared to opaque black.
+    void begin(int width, int height);
+
+    /// Draws the part `source` (in source pixels) of `image` into `target`.
+    void drawImage(const GpuImage& image, RectF source, RectF target, ImageFilter filter, float opacity = 1.0f,
+                   float brightness = 1.0f);
+
+    /// Fills the whole frame with a blurred copy of the part `source` of
+    /// `image`, scaled to cover. `brightness` below 1 darkens it. Call before
+    /// drawing the sharp picture on top. At most once per frame.
+    void drawBlurredBackground(const GpuImage& image, RectF source, float brightness);
+
+    /// Draws text made by createText with its top-left corner at (x, y).
+    void drawText(const GpuImage& text, float x, float y, RgbaF fill, RgbaF outline, RgbaF shadow,
+                  float opacity = 1.0f);
+
+    /// Fills a rectangle with a colour (for bars, fades and the end card).
+    void drawFill(RectF target, RgbaF colour);
+
+    /// Finishes the frame and reads it back as 8-bit RGBA. `dither` should be
+    /// on except in tests that compare exact values. `frameSeed` varies the
+    /// dither pattern from frame to frame.
+    [[nodiscard]] std::string end(media::Image& out, bool dither = true, std::uint32_t frameSeed = 0);
+
+private:
+    void ensureTargets(int width, int height);
+    void destroyTargets();
+    void quad(RectF target, float u0, float v0, float u1, float v1);
+    void setOrtho(bgfx::ViewId view, int width, int height);
+
+    bool ready_ = false;
+    int width_ = 0, height_ = 0, blurWidth_ = 0, blurHeight_ = 0;
+    bool blurUsed_ = false;
+    bool flipTargets_ = false;
+
+    bgfx::VertexLayout layout_;
+    bgfx::ProgramHandle imageProgram_ = BGFX_INVALID_HANDLE, blurProgram_ = BGFX_INVALID_HANDLE,
+                        copyProgram_ = BGFX_INVALID_HANDLE, textProgram_ = BGFX_INVALID_HANDLE,
+                        outputProgram_ = BGFX_INVALID_HANDLE;
+    bgfx::UniformHandle sampler_ = BGFX_INVALID_HANDLE, imageSize_ = BGFX_INVALID_HANDLE,
+                        imageParams_ = BGFX_INVALID_HANDLE, blurStep_ = BGFX_INVALID_HANDLE,
+                        textFill_ = BGFX_INVALID_HANDLE, textOutline_ = BGFX_INVALID_HANDLE,
+                        textShadow_ = BGFX_INVALID_HANDLE, outputParams_ = BGFX_INVALID_HANDLE;
+    bgfx::TextureHandle white_ = BGFX_INVALID_HANDLE;
+
+    bgfx::TextureHandle sceneTexture_ = BGFX_INVALID_HANDLE, outputTexture_ = BGFX_INVALID_HANDLE,
+                        readbackTexture_ = BGFX_INVALID_HANDLE, blurTextureA_ = BGFX_INVALID_HANDLE,
+                        blurTextureB_ = BGFX_INVALID_HANDLE;
+    bgfx::FrameBufferHandle scene_ = BGFX_INVALID_HANDLE, output_ = BGFX_INVALID_HANDLE,
+                            blurA_ = BGFX_INVALID_HANDLE, blurB_ = BGFX_INVALID_HANDLE;
+    std::vector<std::uint8_t> readback_;
+};
+
+}  // namespace tbr
