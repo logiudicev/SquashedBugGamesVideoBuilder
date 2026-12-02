@@ -138,6 +138,32 @@ jobs:
         run: |
           xvfb-run -a -s "-screen 0 1920x1080x24" ./build/release/bin/tbr_studio --backend opengl --screenshot studio.png
 
+      # A ready-to-run copy: the program finds "assets" and "config" beside itself.
+      - name: Package the program
+        shell: bash
+        run: |
+          mkdir -p package/TBR-Trailer-Studio
+          cp build/release/bin/tbr_studio package/TBR-Trailer-Studio/ 2>/dev/null || cp build/release/bin/tbr_studio.exe package/TBR-Trailer-Studio/
+          cp build/release/bin/*.dll package/TBR-Trailer-Studio/ 2>/dev/null || true
+          cp -r assets config README.md docs package/TBR-Trailer-Studio/
+          cd package
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            7z a -tzip ../TBR-Trailer-Studio-windows.zip TBR-Trailer-Studio > /dev/null
+          else
+            # tar keeps the "executable" mark, which a plain artifact upload loses.
+            tar czf "../TBR-Trailer-Studio-$(echo "$RUNNER_OS" | tr '[:upper:]' '[:lower:]').tar.gz" TBR-Trailer-Studio
+          fi
+
+      - name: Upload the program
+        uses: actions/upload-artifact@v4
+        with:
+          name: tbr-studio-${{ runner.os }}
+          path: |
+            TBR-Trailer-Studio-*.zip
+            TBR-Trailer-Studio-*.tar.gz
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Upload vcpkg failure logs
         if: failure()
         uses: actions/upload-artifact@v4

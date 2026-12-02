@@ -71,6 +71,7 @@ the badge of truth for the other two systems is the latest run there.
 
 ## Contents
 
+0. [Or skip building: download a ready-made copy](#0-or-skip-building-download-a-ready-made-copy)
 1. [Install the build tools](#1-install-the-build-tools)
 2. [Install vcpkg](#2-install-vcpkg)
 3. [Get the source](#3-get-the-source)
@@ -83,6 +84,19 @@ the badge of truth for the other two systems is the latest run there.
 10. [Repository layout](#10-repository-layout)
 
 ---
+
+## 0. Or skip building: download a ready-made copy
+
+Every successful run of the checks on GitHub also packages the program. On the repository page
+open **Actions**, pick the latest green run, and under **Artifacts** download `tbr-studio-Windows`,
+`tbr-studio-macOS` or `tbr-studio-Linux`. Unpack it and run `tbr_studio` from the
+`TBR-Trailer-Studio` folder; the fonts, brand profile and settings sit next to it.
+
+- **macOS:** the copy is not signed, so the first time run `xattr -dr com.apple.quarantine TBR-Trailer-Studio`
+  in Terminal, or right-click the program and choose Open.
+- **Linux:** it is built on Ubuntu 24.04 and needs that or something newer.
+
+Artifacts are kept for 30 days. To change the program, build it yourself as described below.
 
 ## 1. Install the build tools
 
