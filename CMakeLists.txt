@@ -222,6 +222,14 @@ endif()
 set_target_properties(tbr_miniaudio PROPERTIES FOLDER "third_party")
 
 # ---------------------------------------------------------------------------
+# tbr_analysis: understanding the music and the footage.
+# ---------------------------------------------------------------------------
+add_library(tbr_analysis STATIC
+  src/analysis/BeatTracker.cpp
+  src/analysis/BeatTracker.hpp)
+target_link_libraries(tbr_analysis PUBLIC tbr_core PRIVATE tbr_warnings kissfft::kissfft)
+
+# ---------------------------------------------------------------------------
 # tbr_audio: sound output for the preview.
 # ---------------------------------------------------------------------------
 add_library(tbr_audio STATIC
@@ -282,6 +290,7 @@ if(TBR_BUILD_TESTS)
   find_package(Catch2 3 CONFIG REQUIRED)
   add_executable(tbr_tests
     tests/test_audio_output.cpp
+    tests/test_beat_tracker.cpp
     tests/test_brand_config.cpp
     tests/test_cube_lut.cpp
     tests/test_edit_session.cpp
@@ -292,7 +301,7 @@ if(TBR_BUILD_TESTS)
     tests/test_project.cpp
     tests/test_text.cpp
     tests/test_time.cpp)
-  target_link_libraries(tbr_tests PRIVATE tbr_core tbr_media tbr_graphics tbr_audio tbr_warnings Catch2::Catch2WithMain)
+  target_link_libraries(tbr_tests PRIVATE tbr_core tbr_media tbr_graphics tbr_audio tbr_analysis tbr_warnings Catch2::Catch2WithMain)
   target_compile_definitions(tbr_tests PRIVATE TBR_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   include(Catch)
   catch_discover_tests(tbr_tests)
