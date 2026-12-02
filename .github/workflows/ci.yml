@@ -1,16 +1,15 @@
 name: CI
 
-# Runs for pull requests, for main, and on demand. Branch pushes without a
-# pull request do not start it: Windows and macOS runners are billed at a
-# multiple of Linux minutes on private repositories.
+# Runs for every push and pull request. A push to a branch that has a pull
+# request raises both events; they share one concurrency group, so only the
+# latest run for a branch survives.
 on:
   push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 env:
