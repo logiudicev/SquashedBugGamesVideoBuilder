@@ -51,11 +51,16 @@ int main(int argc, char** argv) {
     cli.add_option("project-file", projectText, "A .tbrproj file to open in the editor");
     int screenshotFrame = 8;
     std::string screenshotPanel;
+    double screenshotTimelineZoom = 0;
+    float screenshotPictureZoom = 0, screenshotTextSize = 0;
     bool autoPlay = false;
     cli.add_option("--screenshot-frame", screenshotFrame, "With --screenshot: which interface frame to capture")
         ->group("Diagnostics");
     cli.add_flag("--play", autoPlay, "Start playing as soon as the project is open")->group("Diagnostics");
     cli.add_option("--screenshot-panel", screenshotPanel, "With --screenshot: bring this panel to the front first")->group("");
+    cli.add_option("--screenshot-timeline-zoom", screenshotTimelineZoom)->group("");
+    cli.add_option("--screenshot-picture-zoom", screenshotPictureZoom)->group("");
+    cli.add_option("--screenshot-text-size", screenshotTextSize)->group("");
     cli.add_option("--screenshot", screenshotText, "Open the interface, save a PNG of it to this file and exit")
         ->group("Diagnostics");
 
@@ -664,6 +669,9 @@ int main(int argc, char** argv) {
     options.project = tbr::pathFromUtf8(projectText);
     options.screenshotFrame = screenshotFrame;
     options.screenshotPanel = screenshotPanel;
+    options.screenshotTimelineZoom = screenshotTimelineZoom;
+    options.screenshotPictureZoom = screenshotPictureZoom;
+    options.screenshotTextSize = screenshotTextSize;
     options.autoPlay = autoPlay;
     return tbr::runStudio(options);
 }

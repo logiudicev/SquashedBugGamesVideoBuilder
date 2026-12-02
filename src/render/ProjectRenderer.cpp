@@ -604,6 +604,60 @@ private:
         lastBlockWidth_ = entry->metrics.blockWidth;
     }
 
+    /// A text block part-way through a Glitch or Wipe arrival; `t` runs from
+    /// 0 to 1 over the arrival and beyond 1 the text is simply drawn.
+    void drawTextArriving(const std::string& content, const Style& style, float centerX, float top, float opacity,
+                          TextAnimation animation, float t, std::int64_t frame) {
+        if (t >= 1.0f) {
+            drawTextBlock(content, style, centerX, top, opacity, false);
+            return;
+        }
+        const TextEntry* entry = text(content, style);
+        if (!entry) return;
+        const float x = std::round(centerX - entry->metrics.blockWidth / 2.0f) + static_cast<float>(entry->metrics.offsetX);
+        const float y = std::round(top) + static_cast<float>(entry->metrics.offsetY);
+        const float w = static_cast<float>(entry->gpu.width), h = static_cast<float>(entry->gpu.height);
+        const RgbaF none{0, 0, 0, 0};
+        t = std::max(t, 0.0f);
+        lastBlockHeight_ = entry->metrics.blockHeight;
+        lastBlockWidth_ = entry->metrics.blockWidth;
+        if (animation == TextAnimation::Wipe) {
+            const float shown = easeOut(t);
+            compositor_.drawTextPart(entry->gpu, x, y, 0.0f, 0.0f, shown, 1.0f, 0.0f, style.fill, style.outline, style.shadow, opacity);
+            // A bright edge leads the reveal and thins out as it finishes.
+            const float edge = std::max(2.0f, std::round(10.0f * unit_ * (1.0f - t)));
+            compositor_.drawFill({std::round(x + w * shown), y + h * 0.12f, edge, h * 0.76f}, toRgba(brand_.primary, opacity * (1.0f - t)));
+            return;
+        }
+        // Glitch: horizontal slices jump sideways and flicker, with a ghost
+        // in the brand color behind them, and settle as t reaches 1. The
+        // pattern changes every other frame and depends only on the frame
+        // number, so every render of the same edit is identical.
+        constexpr int kSlices = 11;
+        const float unsettled = (1.0f - t) * (1.0f - t);
+        const auto step = static_cast<std::uint64_t>(frame / 2);
+        for (int slice = 0; slice < kSlices; ++slice) {
+            std::uint64_t state = (step * 0x9E3779B97F4A7C15ull) ^ (static_cast<std::uint64_t>(slice + 1) * 0xBF58476D1CE4E5B9ull);
+            const auto next = [&state] {
+                state ^= state >> 30;
+                state *= 0xBF58476D1CE4E5B9ull;
+                state ^= state >> 27;
+                state *= 0x94D049BB133111EBull;
+                state ^= state >> 31;
+                return static_cast<float>(state >> 40) / static_cast<float>(1u << 24);  // 0 to 1
+            };
+            const float jump = (next() * 2.0f - 1.0f) * unsettled * w * 0.10f;
+            const bool hidden = next() < (1.0f - t) * 0.30f;
+            const float ghost = (next() * 2.0f - 1.0f) * unsettled * w * 0.06f;
+            const float v0 = static_cast<float>(slice) / kSlices, v1 = static_cast<float>(slice + 1) / kSlices;
+            compositor_.drawTextPart(entry->gpu, x, y, 0.0f, v0, 1.0f, v1, jump + ghost, toRgba(brand_.primary, 1.0f), none, none,
+                                     opacity * 0.7f * (1.0f - t));
+            if (!hidden) compositor_.drawTextPart(entry->gpu, x, y, 0.0f, v0, 1.0f, v1, jump, style.fill, style.outline, style.shadow, opacity);
+        }
+        lastBlockHeight_ = entry->metrics.blockHeight;
+        lastBlockWidth_ = entry->metrics.blockWidth;
+    }
+
     static float easeOut(float t) {
         t = std::clamp(t, 0.0f, 1.0f);
         const float inverse = 1.0f - t;
@@ -756,7 +810,12 @@ private:
             offsetY = (1.0f - easeOut(t)) * 40.0f * unit_;
             alpha = std::min(1.0f, t * 1.5f) * leaving;
         }
-        drawTextBlock(overlay.text, style, x + metrics->blockWidth / 2.0f, y, alpha, false, scale, offsetY);
+        if (animation == TextAnimation::Glitch || animation == TextAnimation::Wipe) {
+            const float t = local / (fps * (animation == TextAnimation::Glitch ? 0.40f : 0.32f));
+            drawTextArriving(overlay.text, style, x + metrics->blockWidth / 2.0f, y, std::min(1.0f, t * 4.0f) * leaving, animation, t, frame);
+        } else {
+            drawTextBlock(overlay.text, style, x + metrics->blockWidth / 2.0f, y, alpha, false, scale, offsetY);
+        }
         if (overlay.style == "callout") {
             // An accent bar wipes out from the center beneath the words.
             const float grow = easeOut((local - fps * 0.08f) / (fps * 0.30f));

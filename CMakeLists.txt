@@ -135,6 +135,7 @@ add_library(tbr_core STATIC
   src/core/ExportReport.cpp
   src/core/ExportReport.hpp
   src/core/Relink.cpp
+  src/core/TimelineView.cpp
   src/core/Relink.hpp
   src/core/SafeZones.cpp
   src/core/SafeZones.hpp
@@ -340,6 +341,7 @@ if(TBR_BUILD_TESTS)
     tests/test_output_preset.cpp
     tests/test_project.cpp
     tests/test_relink.cpp
+    tests/test_timeline_view.cpp
     tests/test_safe_zones.cpp
     tests/test_sound_design.cpp
     tests/test_speed_ramp.cpp

@@ -358,6 +358,24 @@ void Compositor::drawText(const GpuImage& text, float x, float y, RgbaF fill, Rg
     bgfx::submit(kViewScene, textProgram_);
 }
 
+void Compositor::drawTextPart(const GpuImage& text, float x, float y, float u0, float v0, float u1, float v1,
+                              float shiftX, RgbaF fill, RgbaF outline, RgbaF shadow, float opacity) {
+    if (!text.valid() || u1 <= u0 || v1 <= v0) return;
+    // Whole pixels only, so the part is drawn pixel for pixel like the rest.
+    const float w = static_cast<float>(text.width), h = static_cast<float>(text.height);
+    const float left = std::round(w * u0), right = std::round(w * u1), top = std::round(h * v0), bottom = std::round(h * v1);
+    if (right <= left || bottom <= top) return;
+    quad({x + left + std::round(shiftX), y + top, right - left, bottom - top}, left / w, top / h, right / w, bottom / h);
+    const float params[4] = {opacity, 1.0f, 0.0f, 0.0f};
+    bgfx::setUniform(imageParams_, params);
+    bgfx::setUniform(textFill_, &fill.r);
+    bgfx::setUniform(textOutline_, &outline.r);
+    bgfx::setUniform(textShadow_, &shadow.r);
+    bgfx::setTexture(0, sampler_, text.texture, kClamp | BGFX_SAMPLER_POINT);
+    bgfx::setState(kBlendOver);
+    bgfx::submit(kViewScene, textProgram_);
+}
+
 void Compositor::drawFill(RectF target, RgbaF color) {
     quad(target, 0.0f, 0.0f, 1.0f, 1.0f);
     const RgbaF none{0, 0, 0, 0};

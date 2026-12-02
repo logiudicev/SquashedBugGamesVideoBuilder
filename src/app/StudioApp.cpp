@@ -194,6 +194,7 @@ int runStudio(const StudioOptions& options) {
         bool quit = exitCode != 0;
         int frames = 0;
         bool screenshotRequested = false;
+        float appliedZoom = 1.0f;
         while (!quit) {
             SDL_Event event;
             while (SDL_PollEvent(&event)) {
@@ -209,7 +210,7 @@ int runStudio(const StudioOptions& options) {
                 }
                 if (event.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED) {
                     scale = uiScale();
-                    applyTheme(editor.brand(), scale);
+                    applyTheme(editor.brand(), scale * appliedZoom);
                 }
             }
             if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) {
@@ -223,6 +224,11 @@ int runStudio(const StudioOptions& options) {
                               static_cast<std::uint16_t>(pixelHeight));
             bgfx::touch(kClearView);
 
+            // The user's choice of text size (View menu) multiplies the display's own.
+            if (editor.interfaceZoom() != appliedZoom) {
+                appliedZoom = editor.interfaceZoom();
+                applyTheme(editor.brand(), scale * appliedZoom);
+            }
             ImGui_ImplSDL3_NewFrame();
             ImGui::NewFrame();
             editor.frame(device.rendererName(), quit);

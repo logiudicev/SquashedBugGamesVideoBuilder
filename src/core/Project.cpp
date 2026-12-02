@@ -47,7 +47,8 @@ constexpr Name<TransitionType> kTransitions[] = {
     {TransitionType::Flash, "flash"},       {TransitionType::Glitch, "glitch"},        {TransitionType::DipToBlack, "dip_to_black"}};
 constexpr Name<SfxKind> kSfxKinds[] = {{SfxKind::Whoosh, "whoosh"}, {SfxKind::Impact, "impact"}, {SfxKind::Riser, "riser"}};
 constexpr Name<TextAnimation> kTextAnimations[] = {
-    {TextAnimation::Auto, "auto"}, {TextAnimation::Fade, "fade"}, {TextAnimation::Slam, "slam"}, {TextAnimation::Rise, "rise"}};
+    {TextAnimation::Auto, "auto"}, {TextAnimation::Fade, "fade"}, {TextAnimation::Slam, "slam"}, {TextAnimation::Rise, "rise"},
+    {TextAnimation::Glitch, "glitch"}, {TextAnimation::Wipe, "wipe"}};
 constexpr const char* kAspectKeys[] = {"16:9", "9:16", "1:1", "4:5"};
 constexpr const char* kStyles[] = {"title", "callout", "small"};
 

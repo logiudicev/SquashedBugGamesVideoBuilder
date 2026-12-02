@@ -129,7 +129,7 @@ played frame for frame, so no frame is repeated.
 | `style` | `title` (display font, outlined), `callout`, `small` | `callout` |
 | `anchor` | `top_left`, `top`, `top_right`, `left`, `center`, `right`, `bottom_left`, `bottom`, `bottom_right` | `bottom` |
 | `scale` | Multiplier on the style's size | `1.0` |
-| `animation` | `auto` (titles slam, callouts rise, small text fades), `fade`, `slam`, `rise` | `auto` |
+| `animation` | `auto` (titles slam, callouts rise, small text fades), `fade`, `slam`, `rise`, `glitch` (torn into place), `wipe` (uncovered left to right) | `auto` |
 | `timeline_frame`, `duration_frames` | Required | |
 | `locked` | | `false` |
 

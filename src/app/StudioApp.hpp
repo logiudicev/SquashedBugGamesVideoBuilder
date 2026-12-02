@@ -16,6 +16,9 @@ struct StudioOptions {
     std::filesystem::path screenshot;
     int screenshotFrame = 8;          ///< Which interface frame to capture.
     std::string screenshotPanel;      ///< Bring this panel to the front first, e.g. "Auto Edit".
+    double screenshotTimelineZoom = 0;  ///< Above 1: start with the timeline zoomed in this far.
+    float screenshotPictureZoom = 0;    ///< Above 1: start with the preview zoomed in this far.
+    float screenshotTextSize = 0;       ///< Above 0: start with the interface text this much larger.
     bool autoPlay = false;            ///< Start playback at once (automated checks).
 };
 

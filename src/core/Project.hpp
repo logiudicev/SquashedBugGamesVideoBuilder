@@ -124,7 +124,8 @@ enum class OverlayKind {
 enum class Anchor { TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight };
 
 /// How a text overlay arrives. Auto picks by style: titles slam, callouts rise.
-enum class TextAnimation { Auto, Fade, Slam, Rise };
+/// Glitch tears the words into place; Wipe uncovers them from left to right.
+enum class TextAnimation { Auto, Fade, Slam, Rise, Glitch, Wipe };
 
 struct Overlay {
     std::string id;

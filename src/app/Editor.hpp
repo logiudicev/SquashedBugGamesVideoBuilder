@@ -1,6 +1,7 @@
 // The editor: preview with playback, timeline, inspector and export.
 #pragma once
 
+#include "core/TimelineView.hpp"
 #include "app/Doctor.hpp"
 #include "app/ExportQueue.hpp"
 #include "app/StudioApp.hpp"
@@ -11,6 +12,8 @@
 #include "media/MediaInfo.hpp"
 #include "render/ProjectRenderer.hpp"
 
+#include <cmath>
+#include <algorithm>
 #include <imgui.h>
 
 #include <map>
@@ -45,6 +48,9 @@ public:
     void startPlayback() { autoPlay_ = true; }
     /// The user asked to close the window.
     void requestQuit() { wantQuit_ = true; }
+
+    /// How much larger or smaller than normal the user wants the interface (1 = normal).
+    [[nodiscard]] float interfaceZoom() const { return interfaceZoom_; }
 
     [[nodiscard]] const BrandConfig* brand() const { return brand_.ok() ? &*brand_.config : nullptr; }
     [[nodiscard]] std::string windowTitle() const;
@@ -106,6 +112,13 @@ private:
     std::string previewError_;
     int presetIndex_ = 4;  // 16:9 1080p
     bool showSafeArea_ = false;
+    TimelineView timelineView_;                // zoom and scroll of the timeline strip
+    std::int64_t timelineFollowedFrame_ = 0;   // where the playhead was when last drawn
+    bool timelineDragging_ = false;
+    float previewZoom_ = 1.0f;                 // 1 = the whole picture
+    ImVec2 previewCenter_{0.5f, 0.5f};         // the part of the picture in the middle of the view
+    float interfaceZoom_ = 1.0f;
+    void setInterfaceZoom(float zoom) { interfaceZoom_ = std::clamp(std::round(zoom * 10.0f) / 10.0f, 0.7f, 2.0f); }
     std::int64_t frame_ = 0;
     std::int64_t totalFrames_ = 0;
 

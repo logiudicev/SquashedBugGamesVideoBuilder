@@ -301,6 +301,21 @@ The short way:
    background as `TBR_<project>_<cut>_<format>_<fps>fps_v01.mp4` and never overwrite
    each other.
 
+Seeing better:
+
+| To | Do this |
+|---|---|
+| Zoom the timeline in or out | Hold **Alt** (or **Ctrl**) and turn the mouse wheel over it; or press **+** / **-**; or use the **-** / **+** buttons at its right end |
+| See the whole timeline again | Press **\\** or **Show all** |
+| Move along a zoomed-in timeline | Turn the wheel, drag with the middle or right mouse button, or drag the bar under the timeline |
+| Zoom in on the picture | Turn the wheel over the preview; drag to move around; double-click to see it all |
+| Make all text and buttons larger or smaller | **Ctrl +** / **Ctrl -** (**Ctrl 0** for normal), or the **View** menu |
+| Step one frame / ten frames | **Left** / **Right**, with **Shift** for ten |
+| Play or pause | **Space** |
+
+The timeline follows the playhead while it plays, and a title can arrive with a
+**Glitch** or **Wipe** as well as a slam, rise or fade (**Arrives** in the Inspector).
+
 Adjusting by hand:
 
 - **Choose a format** above the preview: every output shape keeps its own framing.

@@ -63,6 +63,10 @@ bool isAudioFile(const fs::path& file) {
 }  // namespace
 
 Editor::Editor(const StudioOptions& options, SDL_Window* window) : options_(options), window_(window) {
+    // Automated checks can start zoomed in, to capture those states.
+    if (options.screenshotTimelineZoom > 1.0) timelineView_.zoom = options.screenshotTimelineZoom, timelineView_.scroll = 1e9;
+    if (options.screenshotPictureZoom > 1.0f) previewZoom_ = options.screenshotPictureZoom;
+    if (options.screenshotTextSize > 0.0f) setInterfaceZoom(options.screenshotTextSize);
     brand_ = loadBrandConfig(options_.brandFile);
     if (!brand_.ok()) log::error("brand profile: {}", brand_.error);
     checks_ = runSystemChecks({options_.root, options_.brandFile});
@@ -416,9 +420,18 @@ void Editor::previewPanel() {
         bool flipped = false;
         std::string error = previewError_;
         if (renderer_ && error.empty()) error = renderer_->drawFrameLive(frame_, texture, flipped);
+        // Zoomed in, the view shows 1/zoom of the picture around previewCenter_.
+        const float half = 0.5f / previewZoom_;
+        previewCenter_.x = std::clamp(previewCenter_.x, half, 1.0f - half);
+        previewCenter_.y = std::clamp(previewCenter_.y, half, 1.0f - half);
+        const ImVec2 shown0(previewCenter_.x - half, previewCenter_.y - half), shown1(previewCenter_.x + half, previewCenter_.y + half);
+        // Where a point of the picture (0 to 1 each way) is on screen.
+        const auto onScreen = [&](float px, float py) {
+            return ImVec2(min.x + (px - shown0.x) * previewZoom_ * size.x, min.y + (py - shown0.y) * previewZoom_ * size.y);
+        };
         if (bgfx::isValid(texture) && error.empty()) {
-            draw->AddImage(imgui_bgfx::textureId(texture), min, max, ImVec2(0, flipped ? 1.0f : 0.0f),
-                           ImVec2(1, flipped ? 0.0f : 1.0f));
+            draw->AddImage(imgui_bgfx::textureId(texture), min, max, ImVec2(shown0.x, flipped ? 1.0f - shown0.y : shown0.y),
+                           ImVec2(shown1.x, flipped ? 1.0f - shown1.y : shown1.y));
         } else {
             const char* hint = !error.empty() ? error.c_str()
                                               : "Drop gameplay captures here,\nor use Footage > Add footage";
@@ -431,13 +444,38 @@ void Editor::previewPanel() {
         if (showSafeArea_) {
             // Same margins the renderer keeps text inside (see ProjectRenderer::safeArea).
             const Margins m = SafeZones::defaults().textMargins(preset().aspect);
-            draw->AddRect(ImVec2(min.x + size.x * static_cast<float>(m.left), min.y + size.y * static_cast<float>(m.top)),
-                          ImVec2(max.x - size.x * static_cast<float>(m.right), max.y - size.y * static_cast<float>(m.bottom)),
-                          IM_COL32(255, 255, 255, 90));
+            draw->PushClipRect(min, max, true);
+            draw->AddRect(onScreen(static_cast<float>(m.left), static_cast<float>(m.top)),
+                          onScreen(1.0f - static_cast<float>(m.right), 1.0f - static_cast<float>(m.bottom)), IM_COL32(255, 255, 255, 90));
+            draw->PopClipRect();
         }
         draw->AddRect(min, max, IM_COL32(255, 255, 255, 40));
+        if (previewZoom_ > 1.0f) {
+            const std::string label = std::format("{:.0f} %  (double-click to see it all)", previewZoom_ * 100.0f);
+            draw->AddText(ImVec2(min.x + 8, min.y + 6), IM_COL32(255, 255, 255, 200), label.c_str());
+        }
         ImGui::SetCursorScreenPos(origin);
-        ImGui::Dummy(area);
+        ImGui::InvisibleButton("preview-picture", area, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
+        const ImGuiIO& io = ImGui::GetIO();
+        if (ImGui::IsItemHovered() && io.MouseWheel != 0.0f) {
+            // The wheel zooms in on whatever is under the pointer.
+            const float px = shown0.x + (io.MousePos.x - min.x) / (size.x * previewZoom_);
+            const float py = shown0.y + (io.MousePos.y - min.y) / (size.y * previewZoom_);
+            const float before = previewZoom_;
+            previewZoom_ = std::clamp(previewZoom_ * std::pow(1.2f, io.MouseWheel), 1.0f, 8.0f);
+            if (px >= 0.0f && px <= 1.0f && py >= 0.0f && py <= 1.0f && previewZoom_ != before) {
+                const float fx = (io.MousePos.x - min.x) / size.x, fy = (io.MousePos.y - min.y) / size.y;
+                previewCenter_.x = px - (fx - 0.5f) / previewZoom_;
+                previewCenter_.y = py - (fy - 0.5f) / previewZoom_;
+            }
+        }
+        if (ImGui::IsItemActive() && previewZoom_ > 1.0f) {
+            // Dragging moves the picture under the pointer.
+            previewCenter_.x -= io.MouseDelta.x / (size.x * previewZoom_);
+            previewCenter_.y -= io.MouseDelta.y / (size.y * previewZoom_);
+        }
+        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) previewZoom_ = 1.0f;
+
     }
 
     // Transport
@@ -464,7 +502,7 @@ void Editor::previewPanel() {
 // --- timeline --------------------------------------------------------------------
 
 void Editor::timelinePanel() {
-    ImGui::Begin("Timeline");
+    ImGui::Begin("Timeline", nullptr, ImGuiWindowFlags_NoScrollWithMouse);
     const Cut& cut = session_.cut();
     const Rate rate = session_.project().frameRate;
 
@@ -509,9 +547,32 @@ void Editor::timelinePanel() {
 
     // The strip: a ruler, a row of overlays, a row of clips and the end card.
     const std::int64_t total = std::max<std::int64_t>(cut.totalFrames(), 1);
+    const float em = ImGui::GetFontSize();
+    timelineView_.clamp(total);
+    {
+        // Zoom controls, at the right end of the row of buttons.
+        const float buttons = em * 9.5f;
+        ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - buttons - ImGui::GetStyle().WindowPadding.x));
+        const double center = timelineView_.fractionOf(static_cast<double>(frame_), total);
+        const double pivot = center >= 0.0 && center <= 1.0 ? center : 0.5;
+        ImGui::BeginDisabled(timelineView_.zoom <= 1.0);
+        if (ImGui::Button(" - ##zoomout")) timelineView_.zoomAround(pivot, 1.0 / 1.5, total);
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Zoom out (the - key)");
+        ImGui::SameLine();
+        if (ImGui::Button(" + ##zoomin")) timelineView_.zoomAround(pivot, 1.5, total);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Zoom in (the + key).\nOr hold Alt or Ctrl and turn the mouse wheel over the timeline.");
+        ImGui::SameLine();
+        ImGui::BeginDisabled(timelineView_.zoom <= 1.0);
+        if (ImGui::Button("Show all")) timelineView_.fit();
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Fit the whole edit in view (the \\ key)");
+    }
+    // Keep the playhead in view while it moves by itself or by the keyboard.
+    if (frame_ != timelineFollowedFrame_ && !timelineDragging_) timelineView_.reveal(static_cast<double>(frame_), total);
+    timelineFollowedFrame_ = frame_;
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     const float width = std::max(ImGui::GetContentRegionAvail().x, 50.0f);
-    const float em = ImGui::GetFontSize();
     // Overlays that overlap in time are stacked in lanes.
     std::vector<int> lanes(cut.overlays.size(), 0);
     std::vector<std::int64_t> laneEnds;
@@ -526,21 +587,42 @@ void Editor::timelinePanel() {
     const float rulerHeight = em * 1.2f, overlayHeight = laneHeight * static_cast<float>(std::max<std::size_t>(laneEnds.size(), 1)),
                 clipHeight = em * 3.0f, gap = em * 0.25f;
     const float height = rulerHeight + overlayHeight + clipHeight + gap * 2;
-    const auto xOf = [&](std::int64_t frame) { return origin.x + width * static_cast<float>(frame) / static_cast<float>(total); };
+    const auto xOf = [&](std::int64_t frame) {
+        return origin.x + width * static_cast<float>(timelineView_.fractionOf(static_cast<double>(frame), total));
+    };
     ImDrawList* draw = ImGui::GetWindowDrawList();
     const ImU32 accent = ImGui::GetColorU32(ImGuiCol_ButtonActive);
     draw->AddRectFilled(origin, ImVec2(origin.x + width, origin.y + height), IM_COL32(18, 19, 22, 255), 4.0f);
+    // Everything on the strip is cut off at its edges when zoomed in.
+    draw->PushClipRect(origin, ImVec2(origin.x + width, origin.y + height), true);
 
-    // Ruler: a tick every second, a label every few.
-    const auto perSecond = static_cast<std::int64_t>(std::llround(rate.perSecond()));
-    const std::int64_t seconds = total / std::max<std::int64_t>(perSecond, 1);
-    const std::int64_t labelEvery = std::max<std::int64_t>(1, static_cast<std::int64_t>(std::ceil(static_cast<float>(seconds) * em * 3.0f / width)));
-    for (std::int64_t s = 0; s <= seconds; ++s) {
-        const float x = xOf(s * perSecond);
-        draw->AddLine(ImVec2(x, origin.y), ImVec2(x, origin.y + (s % labelEvery == 0 ? rulerHeight : rulerHeight * 0.4f)), IM_COL32(255, 255, 255, 50));
-        if (s % labelEvery == 0) {
-            const std::string label = std::format("{}s", s);
-            draw->AddText(ImVec2(x + 3, origin.y), IM_COL32(255, 255, 255, 110), label.c_str());
+    // Ruler: labeled ticks as close together as the labels allow, with
+    // smaller ticks between them. Zoomed in, the steps go below a second.
+    {
+        const double fps = rate.perSecond();
+        const double visibleSeconds = timelineView_.visibleFrames(total) / fps;
+        const double wanted = visibleSeconds * static_cast<double>(em) * 4.0 / static_cast<double>(width);
+        double step = 60.0;
+        for (const double each : {0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0}) {
+            if (each >= wanted) {
+                step = each;
+                break;
+            }
+        }
+        const double minor = step / (step == 0.25 || step == 2.0 ? 2.0 : 5.0);
+        const double firstSecond = timelineView_.scroll / fps;
+        const auto firstTick = static_cast<std::int64_t>(std::floor(firstSecond / minor));
+        const auto lastTick = static_cast<std::int64_t>(std::ceil((firstSecond + visibleSeconds) / minor));
+        const auto perLabel = static_cast<std::int64_t>(std::llround(step / minor));
+        for (std::int64_t tick = firstTick; tick <= lastTick; ++tick) {
+            const double second = static_cast<double>(tick) * minor;
+            const float x = origin.x + width * static_cast<float>(timelineView_.fractionOf(second * fps, total));
+            const bool labeled = tick % perLabel == 0;
+            draw->AddLine(ImVec2(x, origin.y), ImVec2(x, origin.y + (labeled ? rulerHeight : rulerHeight * 0.4f)), IM_COL32(255, 255, 255, 50));
+            if (labeled) {
+                const std::string label = step < 1.0 ? std::format("{:.2f}s", second) : std::format("{}s", static_cast<std::int64_t>(std::llround(second)));
+                draw->AddText(ImVec2(x + 3, origin.y), IM_COL32(255, 255, 255, 110), label.c_str());
+            }
         }
     }
 
@@ -573,10 +655,11 @@ void Editor::timelinePanel() {
         draw->PushClipRect(a, b, true);
         const ProjectSource* source = session_.project().findSource(clip.source);
         const std::string name = source ? fileLabel(source->file) : clip.source;
-        draw->AddText(ImVec2(a.x + 5, a.y + 3), IM_COL32(255, 255, 255, 230), name.c_str());
+        const float labelX = std::max(a.x, origin.x) + 5;
+        draw->AddText(ImVec2(labelX, a.y + 3), IM_COL32(255, 255, 255, 230), name.c_str());
         const std::string detail = std::format("{:.2f}s{}{}", static_cast<double>(clip.durationFrames) / rate.perSecond(),
                                                clip.ramp.enabled ? "  slow-mo" : clip.speed != 1.0 ? "  speed" : "", clip.locked ? "  locked" : "");
-        draw->AddText(ImVec2(a.x + 5, a.y + 3 + em * 1.2f), IM_COL32(255, 255, 255, 130), detail.c_str());
+        draw->AddText(ImVec2(labelX, a.y + 3 + em * 1.2f), IM_COL32(255, 255, 255, 130), detail.c_str());
         draw->PopClipRect();
         if (clicked && mouse.x >= a.x && mouse.x < b.x && mouse.y >= a.y && mouse.y < b.y) clickedClip = clip.id;
         if (clip.transition.type != TransitionType::Cut) {
@@ -593,7 +676,7 @@ void Editor::timelinePanel() {
         draw->AddRectFilled(ImVec2(x - 1.5f, origin.y + rulerHeight - 5.0f), ImVec2(x + 1.5f, origin.y + rulerHeight + 2.0f), color);
     }
     if (cut.endCard.enabled) {
-        const ImVec2 a(xOf(cut.bodyFrames()) + 1, clipTop), b(origin.x + width - 1, clipTop + clipHeight);
+        const ImVec2 a(xOf(cut.bodyFrames()) + 1, clipTop), b(xOf(total) - 1, clipTop + clipHeight);
         draw->AddRectFilled(a, b, IM_COL32(40, 40, 46, 255), 3.0f);
         if (selectedEndCard_) draw->AddRect(a, b, accent, 3.0f, 0, 2.0f);
         draw->PushClipRect(a, b, true);
@@ -607,13 +690,62 @@ void Editor::timelinePanel() {
         selectedEndCard_ = clickedEndCard && clickedClip.empty() && clickedOverlay.empty();
     }
     // Clicking or dragging anywhere on the strip moves the playhead.
+    timelineDragging_ = active;
     if (active || (hovered && clicked)) {
         const float t = std::clamp((mouse.x - origin.x) / width, 0.0f, 1.0f);
-        seek(static_cast<std::int64_t>(t * static_cast<float>(total)));
+        seek(static_cast<std::int64_t>(timelineView_.frameAt(static_cast<double>(t), total)));
+        // Dragging against an edge of a zoomed-in strip scrolls it along.
+        if (active && timelineView_.zoom > 1.0) {
+            const double step = timelineView_.visibleFrames(total) * 0.02;
+            if (mouse.x < origin.x + em) timelineView_.pan(-step, total);
+            if (mouse.x > origin.x + width - em) timelineView_.pan(step, total);
+        }
+    }
+    if (hovered) {
+        // Alt or Ctrl with the wheel zooms at the pointer; the wheel alone
+        // (or a sideways wheel or touchpad swipe) scrolls a zoomed-in strip.
+        const ImGuiIO& io = ImGui::GetIO();
+        const double under = std::clamp(static_cast<double>((mouse.x - origin.x) / width), 0.0, 1.0);
+        const float wheel = io.MouseWheel != 0.0f ? io.MouseWheel : -io.MouseWheelH;
+        if ((io.KeyAlt || io.KeyCtrl) && wheel != 0.0f) {
+            timelineView_.zoomAround(under, std::pow(1.25, static_cast<double>(wheel)), total);
+        } else if (io.MouseWheel != 0.0f || io.MouseWheelH != 0.0f) {
+            const double amount = io.MouseWheelH != 0.0f ? -static_cast<double>(io.MouseWheelH) : -static_cast<double>(io.MouseWheel);
+            timelineView_.pan(amount * timelineView_.visibleFrames(total) * 0.12, total);
+        }
+        // Holding the middle or right mouse button drags the strip sideways.
+        for (const ImGuiMouseButton button : {ImGuiMouseButton_Middle, ImGuiMouseButton_Right}) {
+            if (ImGui::IsMouseDragging(button, 0.0f)) {
+                timelineView_.pan(-static_cast<double>(io.MouseDelta.x / width) * timelineView_.visibleFrames(total), total);
+            }
+        }
     }
     const float playhead = xOf(frame_);
     draw->AddLine(ImVec2(playhead, origin.y), ImVec2(playhead, origin.y + height), IM_COL32(255, 255, 255, 230), 2.0f);
     draw->AddTriangleFilled(ImVec2(playhead - 5, origin.y), ImVec2(playhead + 5, origin.y), ImVec2(playhead, origin.y + 7), IM_COL32(255, 255, 255, 230));
+    draw->PopClipRect();
+
+    if (timelineView_.zoom > 1.0) {
+        // A map of the whole edit under the strip: the bright part is what
+        // is in view. Click or drag it to move along.
+        const ImVec2 barOrigin = ImGui::GetCursorScreenPos();
+        const float barHeight = std::round(em * 0.55f);
+        ImGui::InvisibleButton("timeline-map", ImVec2(width, barHeight));
+        const auto totalFrames = static_cast<double>(total);
+        const double visible = timelineView_.visibleFrames(total);
+        if (ImGui::IsItemActive()) {
+            const double at = static_cast<double>((mouse.x - barOrigin.x) / width) * totalFrames;
+            timelineView_.scroll = at - visible / 2.0;
+            timelineView_.clamp(total);
+        }
+        draw->AddRectFilled(barOrigin, ImVec2(barOrigin.x + width, barOrigin.y + barHeight), IM_COL32(18, 19, 22, 255), barHeight / 2.0f);
+        const float left = barOrigin.x + width * static_cast<float>(timelineView_.scroll / totalFrames);
+        const float right = barOrigin.x + width * static_cast<float>((timelineView_.scroll + visible) / totalFrames);
+        draw->AddRectFilled(ImVec2(left, barOrigin.y), ImVec2(std::max(right, left + em), barOrigin.y + barHeight),
+                            ImGui::GetColorU32(ImGui::IsItemActive() || ImGui::IsItemHovered() ? ImGuiCol_ButtonHovered : ImGuiCol_Button), barHeight / 2.0f);
+        const float mark = barOrigin.x + width * static_cast<float>(static_cast<double>(frame_) / totalFrames);
+        draw->AddLine(ImVec2(mark, barOrigin.y), ImVec2(mark, barOrigin.y + barHeight), IM_COL32(255, 255, 255, 230), 2.0f);
+    }
     ImGui::End();
 }
 
@@ -785,7 +917,7 @@ void Editor::overlayInspector(const Overlay& original) {
         }
     }
     int animation = static_cast<int>(overlay.animation);
-    if (ImGui::Combo("Arrives", &animation, "Automatic (by style)\0Fade\0Slam\0Rise\0")) {
+    if (ImGui::Combo("Arrives", &animation, "Automatic (by style)\0Fade\0Slam\0Rise\0Glitch\0Wipe\0")) {
         overlay.animation = static_cast<TextAnimation>(animation);
         changed = true;
     }
@@ -1214,6 +1346,20 @@ void Editor::menuBar(const char* rendererName, bool& quit) {
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("View")) {
+        {
+            const std::int64_t total = std::max<std::int64_t>(session_.cut().totalFrames(), 1);
+            const double at = timelineView_.fractionOf(static_cast<double>(frame_), total);
+            const double pivot = at >= 0.0 && at <= 1.0 ? at : 0.5;
+            if (ImGui::MenuItem("Zoom in on the timeline", "+")) timelineView_.zoomAround(pivot, 1.5, total);
+            if (ImGui::MenuItem("Zoom out of the timeline", "-", false, timelineView_.zoom > 1.0)) timelineView_.zoomAround(pivot, 1.0 / 1.5, total);
+            if (ImGui::MenuItem("Show the whole timeline", "\\", false, timelineView_.zoom > 1.0)) timelineView_.fit();
+            if (ImGui::MenuItem("Show the whole picture", nullptr, false, previewZoom_ > 1.0f)) previewZoom_ = 1.0f;
+            ImGui::Separator();
+            if (ImGui::MenuItem("Larger text", "Ctrl +", false, interfaceZoom_ < 2.0f)) setInterfaceZoom(interfaceZoom_ + 0.1f);
+            if (ImGui::MenuItem("Smaller text", "Ctrl -", false, interfaceZoom_ > 0.7f)) setInterfaceZoom(interfaceZoom_ - 0.1f);
+            if (ImGui::MenuItem("Normal text size", "Ctrl 0", false, interfaceZoom_ != 1.0f)) setInterfaceZoom(1.0f);
+            ImGui::Separator();
+        }
         if (ImGui::MenuItem("Reset layout")) layoutBuilt_ = false;
         ImGui::MenuItem("System check", nullptr, &showChecks_);
         ImGui::EndMenu();
@@ -1248,6 +1394,24 @@ void Editor::shortcuts() {
             pause();
         } else {
             play();
+        }
+    }
+    {
+        // + and - zoom the timeline around the playhead; \ shows all of it.
+        // With Ctrl held they change the size of the interface's text instead.
+        const bool plus = ImGui::IsKeyPressed(ImGuiKey_Equal) || ImGui::IsKeyPressed(ImGuiKey_KeypadAdd);
+        const bool minus = ImGui::IsKeyPressed(ImGuiKey_Minus) || ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract);
+        const std::int64_t total = std::max<std::int64_t>(session_.cut().totalFrames(), 1);
+        const double at = timelineView_.fractionOf(static_cast<double>(frame_), total);
+        const double pivot = at >= 0.0 && at <= 1.0 ? at : 0.5;
+        if (io.KeyCtrl) {
+            if (plus) setInterfaceZoom(interfaceZoom_ + 0.1f);
+            if (minus) setInterfaceZoom(interfaceZoom_ - 0.1f);
+            if (ImGui::IsKeyPressed(ImGuiKey_0) || ImGui::IsKeyPressed(ImGuiKey_Keypad0)) setInterfaceZoom(1.0f);
+        } else {
+            if (plus) timelineView_.zoomAround(pivot, 1.5, total);
+            if (minus) timelineView_.zoomAround(pivot, 1.0 / 1.5, total);
+            if (ImGui::IsKeyPressed(ImGuiKey_Backslash)) timelineView_.fit();
         }
     }
     if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) seek(frame_ - (io.KeyShift ? 10 : 1));

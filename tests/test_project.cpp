@@ -56,7 +56,7 @@ Project sample(const fs::path& dir) {
     text.text = "BRUTAL 2.5D COMBAT\nNO MERCY";
     text.style = "title";
     text.anchor = Anchor::Center;
-    text.animation = TextAnimation::Slam;
+    text.animation = TextAnimation::Glitch;
     text.timelineFrame = 30;
     text.durationFrames = 60;
     Overlay logo;

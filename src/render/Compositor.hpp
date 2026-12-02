@@ -90,6 +90,12 @@ public:
     void drawText(const GpuImage& text, float x, float y, RgbaF fill, RgbaF outline, RgbaF shadow,
                   float opacity = 1.0f, float scale = 1.0f);
 
+    /// Draws only part of a text: the rectangle from (u0, v0) to (u1, v1),
+    /// given as fractions of its picture, moved sideways by `shiftX` pixels
+    /// from where it would normally sit. For reveals and tearing effects.
+    void drawTextPart(const GpuImage& text, float x, float y, float u0, float v0, float u1, float v1, float shiftX,
+                      RgbaF fill, RgbaF outline, RgbaF shadow, float opacity = 1.0f);
+
     /// Fills a rectangle with a color (for bars, fades and the end card).
     void drawFill(RectF target, RgbaF color);
 
