@@ -32,6 +32,12 @@ void logCallback(void* context, int level, const char* format, va_list arguments
     std::string text(line);
     while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
     if (text.empty()) return;
+    // An MP3 without a length header: the length is then an estimate, which is
+    // harmless here because sound is read and counted sample by sample.
+    if (text.find("Estimating duration from bitrate") != std::string::npos) {
+        log::debug("ffmpeg: {}", text);
+        return;
+    }
     if (level <= AV_LOG_ERROR) {
         log::error("ffmpeg: {}", text);
     } else {

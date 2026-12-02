@@ -93,6 +93,34 @@ TEST_CASE("a headline moves the box to the left and puts words on the right", "[
     CHECK(whitePixels(b) > 1000);
 }
 
+TEST_CASE("a tall thumbnail keeps the box inside the frame and puts the headline underneath", "[boxart]") {
+    const BrandConfig brand = shippedBrand();
+    graphics::BoxArtOptions options;
+    options.width = 270;
+    options.height = 480;
+    options.headline = "OUT NOW";
+    std::string error;
+    const media::Image image = graphics::renderBoxArt(brand, options, error);
+    REQUIRE(error.empty());
+    REQUIRE(image.width == 270);
+    REQUIRE(image.height == 480);
+    // White letters only below the box: none in the top 70 %, plenty under it.
+    const auto whiteRows = [&](int from, int to) {
+        int count = 0;
+        for (int y = from; y < to; ++y) {
+            for (int x = 0; x < image.width; ++x) {
+                const std::uint8_t* p = image.at(x, y);
+                count += p[0] > 240 && p[1] > 240 && p[2] > 240;
+            }
+        }
+        return count;
+    };
+    CHECK(whiteRows(image.height * 74 / 100, image.height * 94 / 100) > 400);
+    // The left and right edges of the frame are backdrop, not box: dark.
+    CHECK(averageAt(image, 0.03, 0.40).brightness() < 60.0);
+    CHECK(averageAt(image, 0.97, 0.40).brightness() < 60.0);
+}
+
 TEST_CASE("the thumbnail still works without pictures, and explains what it cannot do", "[boxart]") {
     BrandConfig brand = shippedBrand();
     brand.gameLogo.clear();

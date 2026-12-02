@@ -580,8 +580,13 @@ media::Image renderBoxArt(const BrandConfig& brand, const BoxArtOptions& options
     const double halfW = 0.40, halfH = 0.5, halfD = 0.105;
     const double turn = options.turnDegrees * std::numbers::pi / 180.0, tilt = options.tiltDegrees * std::numbers::pi / 180.0;
     const double distance = 2.7;                 // camera distance, in box heights
-    const double scale = h * 0.72 * distance;    // the box stands about 70 % of the frame tall
-    const double centerX = w * (hasHeadline ? 0.32 : 0.5), centerY = h * 0.49;
+    // In a wide picture the box stands about 70 % of the frame tall, with any
+    // headline beside it. In a tall one the width decides, and the headline
+    // goes underneath.
+    const bool tall = h > w;
+    const double boxHeight = std::min(h * (tall && hasHeadline ? 0.56 : 0.72), w * 0.86);
+    const double scale = boxHeight * distance;
+    const double centerX = w * (hasHeadline && !tall ? 0.32 : 0.5), centerY = h * (tall && hasHeadline ? 0.40 : 0.49);
     const auto project = [&](Vec3 p) {
         // Turn about the vertical axis, then tilt toward the camera.
         // A positive turn swings the left edge toward the camera, showing the left side.
@@ -611,16 +616,17 @@ media::Image renderBoxArt(const BrandConfig& brand, const BoxArtOptions& options
 
     // --- backdrop, glow, reflection, shadow, box --------------------------------
     paintBackdrop(canvas, brand, keyArt, floorY);
-    addGlow(canvas, centerX, centerY, h * 0.60, linear(brand.primary), 0.16f);
+    addGlow(canvas, centerX, centerY, boxHeight * 0.85, linear(brand.primary), 0.16f);
 
     const int frontH = static_cast<int>(std::lround(front[3].y - front[0].y));
     const int frontW = std::max(8, static_cast<int>(std::lround(frontH * halfW / halfH)));
     const int depth = std::max(4, static_cast<int>(std::lround(frontH * halfD / halfH)));
     const Faces faces = printFaces(brand, keyArt, logo, text, frontW, std::max(8, frontH), depth);
 
-    // The floor is glossy: a faint reflection that fades with distance from the box.
-    drawFace(canvas, faces.spine, spineMirror, [](float u, float) { return Shade{0.45f, 0.0f, 0.30f * (1.0f - u) * (1.0f - u)}; });
-    drawFace(canvas, faces.front, frontMirror, [](float, float v) { return Shade{0.9f, 0.0f, 0.34f * (1.0f - v) * (1.0f - v)}; });
+    // The floor is glossy: a faint reflection, strongest where the box stands
+    // (the mirrored pictures' far ends are the top of the box) and gone quickly.
+    drawFace(canvas, faces.spine, spineMirror, [](float u, float) { return Shade{0.45f, 0.0f, 0.30f * u * u * u}; });
+    drawFace(canvas, faces.front, frontMirror, [](float, float v) { return Shade{0.9f, 0.0f, 0.34f * v * v * v}; });
     // Contact shadow, tight under the box, and a wider soft one.
     castShadow(canvas, footprint, std::max(1, h / 28), 0.55f);
     castShadow(canvas, footprint, std::max(1, h / 150), 0.65f);
@@ -644,24 +650,36 @@ media::Image renderBoxArt(const BrandConfig& brand, const BoxArtOptions& options
 
     // --- headline -----------------------------------------------------------------
     if (hasHeadline) {
-        const float left = static_cast<float>(w) * 0.56f, room = static_cast<float>(w) * 0.39f;
+        const float room = static_cast<float>(w) * (tall ? 0.84f : 0.39f);
+        const float maxHeight = static_cast<float>(h) * (tall ? 0.20f : 0.62f);
         TextStyle style;
         style.font = brand.displayFont;
-        style.size = static_cast<float>(h) * 0.22f;
+        style.size = (tall ? static_cast<float>(w) * 0.26f : static_cast<float>(h) * 0.22f);
         style.lineSpacing = 0.98f;
-        style.align = TextAlign::Left;
-        style.shadowBlur = static_cast<float>(h) * 0.012f;
-        style.shadowOffsetY = static_cast<float>(h) * 0.010f;
+        style.align = tall ? TextAlign::Center : TextAlign::Left;
+        style.shadowBlur = static_cast<float>(std::min(w, h)) * 0.012f;
+        style.shadowOffsetY = static_cast<float>(std::min(w, h)) * 0.010f;
         TextBlock block = fitText(text, upper(options.headline), style, room);
-        if (block.height() > static_cast<float>(h) * 0.62f) {
-            style.size *= static_cast<float>(h) * 0.62f / block.height();
+        if (block.height() > maxHeight) {
+            style.size *= maxHeight / block.height();
             block = fitText(text, upper(options.headline), style, room);
         }
-        const float y = (static_cast<float>(h) - block.height()) / 2.0f;
-        const int bar = std::max(2, h / 90);
-        canvas.fillRect(static_cast<int>(left) - bar * 3, static_cast<int>(y), static_cast<int>(left) - bar * 2,
-                        static_cast<int>(y + block.height()), linear(brand.secondary));
-        drawText(canvas, block, left, y, linear(brand.text), linear(brand.shadow), 0.9f);
+        if (tall) {
+            // Centered under the box, with an accent rule above it.
+            const float x = (static_cast<float>(w) - block.width()) / 2.0f;
+            const float y = static_cast<float>(h) * 0.74f + (maxHeight - block.height()) / 2.0f;
+            const int rule = std::max(2, w / 160);
+            canvas.fillRect(static_cast<int>(static_cast<float>(w) * 0.38f), static_cast<int>(static_cast<float>(h) * 0.725f) - rule,
+                            static_cast<int>(static_cast<float>(w) * 0.62f), static_cast<int>(static_cast<float>(h) * 0.725f), linear(brand.secondary));
+            drawText(canvas, block, x, y, linear(brand.text), linear(brand.shadow), 0.9f);
+        } else {
+            const float left = static_cast<float>(w) * 0.56f;
+            const float y = (static_cast<float>(h) - block.height()) / 2.0f;
+            const int bar = std::max(2, h / 90);
+            canvas.fillRect(static_cast<int>(left) - bar * 3, static_cast<int>(y), static_cast<int>(left) - bar * 2,
+                            static_cast<int>(y + block.height()), linear(brand.secondary));
+            drawText(canvas, block, left, y, linear(brand.text), linear(brand.shadow), 0.9f);
+        }
     }
 
     // --- average down, with a little noise against banding in the dark gradients ----

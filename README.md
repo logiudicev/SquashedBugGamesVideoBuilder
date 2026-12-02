@@ -393,6 +393,12 @@ From a terminal:
 tbr_studio thumbnail thumbnail.png --headline "WISHLIST|NOW"
 ```
 
+```bash
+tbr_studio thumbnail cover_vertical.png --size 1080x1920 --headline "OUT NOW"
+```
+
+In a tall picture the headline goes under the box instead of beside it.
+
 Text and logos in the videos stay clear of the buttons and captions that TikTok, Reels and Shorts
 draw over a video. Those margins are in `config/safe_zones.json`; edit that file if a platform
 changes its layout.
