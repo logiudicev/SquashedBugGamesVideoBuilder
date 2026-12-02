@@ -6,19 +6,27 @@ adjust it, and exports mastered videos for every common aspect ratio at up to 4K
 
 Standalone C++20 program for Windows, macOS and Linux, built with CMake and vcpkg.
 
-**Status: milestones 0 to 3 of 7.** In place and tested: the build system and every
+**Status: milestones 0 to 4 of 7, and the core of 5.** In place and tested: the build system and every
 third-party library, the exact timebase, output formats, the brand profile, the
 application shell, and the media layer (reading any capture with frame-rate conform
 and correct colour, sample-exact sound, writing H.264/AAC MP4 and ProRes/PCM MOV), and
 the GPU compositor (a project file rendered offscreen at any size up to 4K, with
 pixel-sharp or smooth scaling, fill or blurred-fit framing per output shape, kerned
 text with outline and shadow, logos, a colour grade from a `.cube` table, and the
-end card), and the editor (drop footage in, play it with sound in any format, adjust
-clips, framing, text and the end card with unlimited undo, export every format in the
-background). Footage and music analysis, automatic beat-synced editing and sound
-design are the following milestones: until then, the editor starts each clip at the
-first four seconds of its footage and you choose the moments yourself. The full plan, the technology choices and the open
-questions are in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
+end card), the editor (preview with sound in any format, adjust anything with undo,
+export every format in the background), music and footage analysis, and the automatic
+editor: **drop in captures and a music track, press Generate, and get a beat-synced
+cut** whose shots shorten as the music builds, with the most intense moments at the
+peak, menus and black frames left out, and vertical crops aimed at the action.
+
+Still to come: transitions and animated text, speed ramps, automatic sound effects,
+ducking and loudness mastering, action-tracked crops, and packaging. The plan, the
+technology choices and the open questions are in
+[docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
+
+**The automatic editor has so far only been tried on synthetic footage and synthetic
+drum tracks.** Its rules are tested, but nobody has yet judged a result made from
+real gameplay and real music. Expect to tell me what looks wrong.
 
 ![The editor: preview, timeline, inspector and export](docs/images/editor.png)
 
@@ -27,6 +35,8 @@ What you can run today:
 | Command | What it does |
 | --- | --- |
 | `tbr_studio [project.tbrproj]` | Opens the editor |
+| `tbr_studio new <project.tbrproj> <captures...> <music>` | Creates a project from files |
+| `tbr_studio autoedit <project.tbrproj> --profile trailer` | Builds the edit automatically (`teaser`, `trailer` or `loop`; `--seed` for another version; `--hud bars` to ignore HUD areas) |
 | `tbr_studio --doctor` | Checks every library, encoder, decoder, bundled font and the brand profile |
 | `tbr_studio --doctor --gpu` | Also starts the GPU backend and renders a 3840x2160 16-bit frame offscreen, the path 4K export will use |
 | `tbr_studio --list-presets` | Prints the output formats |
@@ -248,19 +258,43 @@ Then the application itself:
 
 ### Using the editor
 
-1. **Drop gameplay captures onto the window** (or *Timeline > Add footage*). Each one
-   becomes a clip at the end of the timeline. Drop an audio file to set the music.
-2. **Choose a format** above the preview and press **Space** to play. Sound and
-   picture stay in step because the picture follows the sound card's clock.
-3. **Click a clip** to adjust it in the Inspector: where it starts in the footage,
-   its length, speed, framing for the format you are looking at (each output shape
-   keeps its own), its sound, and whether the footage is pixel art.
-4. **Add text** puts a callout at the playhead; click it to edit the words, style,
-   position and timing. With nothing selected the Inspector shows the project: name,
-   music, end card.
-5. **Export** ticks: the formats you want, then one button. Exports run in the
-   background, one after another, as files named
-   `TBR_<project>_<cut>_<format>_<fps>fps_v01.mp4` that never overwrite each other.
+The short way:
+
+1. **Drop your gameplay captures and one music file onto the window.**
+2. Open the **Auto Edit** tab, choose Teaser, Trailer or Loop, and press **Generate**.
+   The first time, each capture is watched once (roughly a tenth of its playing
+   time); after that it is instant.
+3. Press **Space** to watch it. Not quite right? **Another version** keeps the rhythm
+   and changes the shots; **Ctrl+Z** brings the previous one back. Tick **Lock** on
+   the shots you like and they stay through every further version.
+4. In **Export**, tick the formats and press **Export**. Files are written in the
+   background as `TBR_<project>_<cut>_<format>_<fps>fps_v01.mp4` and never overwrite
+   each other.
+
+Adjusting by hand:
+
+- **Choose a format** above the preview: every output shape keeps its own framing.
+- **Click a shot** to change it in the Inspector: where it starts in the footage, its
+  length, speed, framing, sound, and whether the footage is pixel art.
+- **Add text** puts a callout at the playhead; click it to edit the words, style,
+  position and timing. With nothing selected the Inspector shows the project: name,
+  music, end card.
+- If cuts feel off the beat, set **Tempo** in Auto Edit by hand. If health bars or
+  timers are being mistaken for action, set **Ignore HUD**.
+
+The same from a terminal, for scripts:
+
+```bash
+tbr_studio new trailer.tbrproj captures/*.mp4 music.wav
+```
+
+```bash
+tbr_studio autoedit trailer.tbrproj --profile trailer
+```
+
+```bash
+tbr_studio render trailer.tbrproj trailer_vertical.mp4 --preset 9x16-1080p
+```
 
 Clips sit end to end: removing, trimming or reordering one closes the gap by itself.
 Everything can be undone (Ctrl+Z, Ctrl+Shift+Z). The project is backed up every 30
@@ -425,6 +459,8 @@ src/graphics/                       text rasterising (FreeType + HarfBuzz)
 src/render/                         GPU device, compositor, project renderer
 src/ui/                             Dear ImGui renderer for bgfx
 src/audio/                          preview sound output
+src/analysis/                       beat tracking, footage scoring
+src/editor/                         the automatic editor
 src/app/                            entry point, editor, export queue, system check
 src/platform/                       locating resources at run time
 third_party/imgui_backends/         Dear ImGui SDL3 platform files

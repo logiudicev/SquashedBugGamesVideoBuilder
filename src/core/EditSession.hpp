@@ -85,6 +85,10 @@ public:
     bool updateOverlay(const Overlay& overlay, bool coalesce = false);  ///< Matched by id.
     bool removeOverlay(const std::string& overlayId);
 
+    /// Replaces the current cut with an automatically made one, and sets where
+    /// the music starts and the seed that made it. One undo step.
+    bool applyAutoEdit(const Cut& cut, Time musicIn, std::uint64_t seed);
+
     bool setEndCard(const EndCard& endCard, bool coalesce = false);
     bool setMusic(const std::filesystem::path& file, double gainDb, Time musicIn, bool coalesce = false);
     bool setName(const std::string& name);

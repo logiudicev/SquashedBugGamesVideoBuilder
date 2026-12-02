@@ -7,6 +7,7 @@
 #include "audio/AudioOutput.hpp"
 #include "core/BrandConfig.hpp"
 #include "core/EditSession.hpp"
+#include "editor/AutoEditJob.hpp"
 #include "media/MediaInfo.hpp"
 #include "render/ProjectRenderer.hpp"
 
@@ -14,7 +15,9 @@
 
 #include <map>
 #include <memory>
+#include <atomic>
 #include <mutex>
+#include <thread>
 #include <string>
 #include <vector>
 
@@ -62,6 +65,9 @@ private:
     void timelinePanel();
     void inspectorPanel();
     void exportPanel();
+    void autoEditPanel();
+    void startAutoEdit(bool newSeed);
+    void finishAutoEdit();
     void checksWindow();
     void popups(bool& quit);
     void shortcuts();
@@ -117,6 +123,25 @@ private:
     std::vector<bool> exportPresets_;
     bool exportDraft_ = false;
     std::filesystem::path exportFolder_;
+
+    // Automatic edit: runs on a worker thread; the result is applied on this one.
+    struct AutoEditState {
+        std::thread worker;
+        std::atomic<bool> running{false}, done{false}, cancel{false};
+        std::atomic<double> progress{0.0};
+        std::mutex mutex;
+        std::string stage;                  // guarded by mutex
+        editor::AutoEditJobResult result;   // written by the worker, read after done
+        std::uint64_t seed = 1;
+        std::uint64_t revisionAtStart = 0;
+    };
+    AutoEditState autoEdit_;
+    int autoProfile_ = 1;       // Trailer
+    float autoLength_ = 0.0f;   // 0 = the profile's own length
+    int autoMask_ = 0;
+    float autoBpm_ = 0.0f;
+    std::vector<std::string> autoNotes_;
+    double autoFoundBpm_ = 0.0;
 
     // Dialogs and messages
     std::mutex dialogMutex_;

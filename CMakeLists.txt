@@ -236,9 +236,11 @@ target_link_libraries(tbr_analysis PUBLIC tbr_core tbr_media PRIVATE tbr_warning
 # tbr_autoedit: the automatic editor.
 # ---------------------------------------------------------------------------
 add_library(tbr_autoedit STATIC
+  src/editor/AutoEditJob.cpp
+  src/editor/AutoEditJob.hpp
   src/editor/AutoEditor.cpp
   src/editor/AutoEditor.hpp)
-target_link_libraries(tbr_autoedit PUBLIC tbr_core tbr_analysis PRIVATE tbr_warnings)
+target_link_libraries(tbr_autoedit PUBLIC tbr_core tbr_analysis tbr_media PRIVATE tbr_warnings)
 
 # ---------------------------------------------------------------------------
 # tbr_audio: sound output for the preview.
@@ -271,6 +273,7 @@ target_link_libraries(tbr_studio PRIVATE
   tbr_graphics
   tbr_render
   tbr_audio
+  tbr_autoedit
   tbr_warnings
   tbr_imgui_sdl3
   tbr_miniaudio

@@ -315,6 +315,20 @@ bool EditSession::removeOverlay(const std::string& overlayId) {
     return commit();
 }
 
+bool EditSession::applyAutoEdit(const Cut& cut, Time musicIn, std::uint64_t seed) {
+    begin("Automatic edit", false);
+    const std::string id = editCut().id, name = editCut().name;
+    const EndCard endCard = editCut().endCard;
+    editCut() = cut;
+    // The cut keeps its identity and its end card; only its contents are new.
+    editCut().id = id;
+    editCut().name = name;
+    editCut().endCard = endCard;
+    project_.musicIn = musicIn;
+    project_.seed = seed;
+    return commit();
+}
+
 bool EditSession::setEndCard(const EndCard& endCard, bool coalesce) {
     if (editCut().endCard == endCard) return true;
     begin("Change end card", coalesce);

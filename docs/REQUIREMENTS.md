@@ -254,22 +254,22 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 
 | Id | Requirement | Status |
 | --- | --- | --- |
-| FR-3.1 | Each source is analysed once at low resolution. For every quarter second: motion amount, flash intensity (sudden brightness change), audio transient strength, and where in the frame the activity is. | M4 |
-| FR-3.2 | Ignore masks: rectangles excluded from analysis so that health bars, timers and counters do not register as action. Presets (none, top and bottom bars, corners) and a mask editor. Masks are stored per source and can be saved as a named preset for the game. | M4 |
+| FR-3.1 | Each source is analysed once at low resolution. For every quarter second: motion amount, flash intensity (sudden brightness change), audio transient strength, and where in the frame the activity is. | Done |
+| FR-3.2 | Ignore masks: rectangles excluded from analysis so that health bars, timers and counters do not register as action. Presets (none, top and bottom bars, corners) and a mask editor. Masks are stored per source and can be saved as a named preset for the game. | Analysis honours masks; presets (bars, corners) done; mask editor M7 |
 | FR-3.3 | Optional HUD crop: enlarge 100 % to 115 % on export to push edge-of-screen interface or debug text out of frame. | Done |
-| FR-3.4 | Rejection of unusable footage: static screens, near-black frames, fades, very low activity. Rejected ranges are shown on the source and can be re-enabled. | M4 |
-| FR-3.5 | Manual marks: you can mark any range of a source as "must use", "never use", or tag it (for example "gore", "boss", "finisher"). Marks outrank scores. | M4 |
-| FR-3.6 | Results are cached beside the project. Changing a mask re-scores without decoding again where possible. | M4 |
+| FR-3.4 | Rejection of unusable footage: static screens, near-black frames, fades, very low activity. Rejected ranges are shown on the source and can be re-enabled. | Rejection done, with a quarter-second margin around each rejected stretch; display and override M7 |
+| FR-3.5 | Manual marks: you can mark any range of a source as "must use", "never use", or tag it (for example "gore", "boss", "finisher"). Marks outrank scores. | M7 (locking a shot covers "must use" today) |
+| FR-3.6 | Results are cached beside the project. Changing a mask re-scores without decoding again where possible. | Cache done; a mask change re-analyses |
 
 ### FR-4 Music analysis and automatic editing
 
 | Id | Requirement | Status |
 | --- | --- | --- |
-| FR-4.1 | From the music: tempo, beat times, bar lines, and an energy curve with section boundaries. | M4 |
-| FR-4.2 | Every detected value can be corrected by hand: tempo (typed or tapped), first-downbeat position, half or double time, section boundaries. Heavy music defeats automatic tempo detection often enough that this is required, not optional. | M4 |
-| FR-4.3 | Pacing profiles, stored as data: **Teaser** (15 to 30 s), **Gameplay trailer** (60 to 90 s, three acts), **Social loop** (10 to 15 s, last frame cuts cleanly to the first). | M5 |
-| FR-4.4 | Generation is controlled by a 64-bit seed. Same inputs and seed give the same edit on every system. | M5 |
-| FR-4.5 | The music is edited to length when the video is shorter than the track: the editor chooses a start bar and an ending (natural end, or a cut on a bar line with a tail). | M5 |
+| FR-4.1 | From the music: tempo, beat times, bar lines, and an energy curve with section boundaries. | Tempo, beats, bar lines and per-beat energy done; explicit section boundaries not needed so far |
+| FR-4.2 | Every detected value can be corrected by hand: tempo (typed or tapped), first-downbeat position, half or double time, section boundaries. Heavy music defeats automatic tempo detection often enough that this is required, not optional. | Tempo override done; tap tempo and downbeat nudge M7 |
+| FR-4.3 | Pacing profiles, stored as data: **Teaser** (15 to 30 s), **Gameplay trailer** (60 to 90 s, three acts), **Social loop** (10 to 15 s, last frame cuts cleanly to the first). | Done as built-in profiles |
+| FR-4.4 | Generation is controlled by a 64-bit seed. Same inputs and seed give the same edit on every system. | Done |
+| FR-4.5 | The music is edited to length when the video is shorter than the track: the editor chooses a start bar and an ending (natural end, or a cut on a bar line with a tail). | Starts on the first bar line and ends on a bar line; choosing the best passage of a long track M6 |
 | FR-4.6 | A project can hold several cuts (for example a 60 s trailer and a 15 s loop) that share sources and analysis. | M5 |
 
 ### FR-5 Timeline and manual control
@@ -277,7 +277,7 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 | Id | Requirement | Status |
 | --- | --- | --- |
 | FR-5.1 | Tracks: video, overlays (text, logos), music with waveform and beat grid, game audio, trailer sound effects, voice-over. | Video and overlay rows done; sound rows with waveforms M4 to M6 |
-| FR-5.2 | Lock any clip, transition, overlay or sound event. "Re-roll unlocked" regenerates everything else around the locked items, keeping cuts on beats. | M5 |
+| FR-5.2 | Lock any clip, transition, overlay or sound event. "Re-roll unlocked" regenerates everything else around the locked items, keeping cuts on beats. | Done for clips and text overlays |
 | FR-5.3 | Direct editing: trim, slip, move and replace clips; snap to beats or frames; change a transition; edit text in place. | Done through the inspector on a magnetic timeline (clips always end to end); beat snapping M4, transitions M5 |
 | FR-5.4 | Transitions: hard cut, whip pan (four directions), zoom punch, RGB glitch, flash, luma wipe, dip to black. Each has a length in frames and a matching sound. | M5 |
 | FR-5.5 | Speed ramps per clip with a curve. Slow motion repeats frames rather than blending them. | M5 |
@@ -319,6 +319,7 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 | FR-8.1 | `tbr_studio --doctor` reports library versions, available encoders and decoders, bundled fonts and the brand profile, and exits non-zero if anything required is missing. | Done |
 | FR-8.2 | `--doctor --gpu` starts the graphics backend, renders a 3840x2160 16-bit float frame offscreen, reads it back and checks the pixels. | Done |
 | FR-8.3 | A log file per session with enough detail to diagnose a failed export without reproducing it. | Logger done; session file M3 |
+| FR-8.6 | `tbr_studio new` creates a project from files and `tbr_studio autoedit` builds its edit, so a folder of captures becomes a trailer without opening the window. | Done |
 | FR-8.5 | `tbr_studio render <project> <output>` renders a cut to a movie, or with `--still N` one frame to a PNG, in any output format. | Done |
 | FR-8.4 | `tbr_studio probe <file>` describes a media file as the studio sees it. `tbr_studio testpattern` writes a reference movie (bars, ramp, moving marker, beep and flash) for checking colour and sync through any player or upload. `tbr_studio transcode` converts one capture to one output format. | Done |
 
@@ -357,8 +358,8 @@ Each milestone ends with something you can run and judge.
 | **M1 Media in and out** (done) | Probe, decode with frame-rate conform and colour handling, audio decode and resample, H.264 and ProRes export | A capture goes in and comes out in every format with correct colour and sample-exact sync |
 | **M2 Compositor** (done) | Offscreen pipeline, scaling filters, reframing modes, LUT grade, text, logos, static end card | A hand-written project renders from the command line in all formats |
 | **M3 Editor** (done as a review-and-adjust editor) | Timeline, proxies, playback with sound, trimming, undo, save, autosave, relink | A trailer can be cut by hand |
-| **M4 Analysis** | Clip scoring, masks, rejection, marks, beat and section detection with manual correction | Scores and beat grid are visible and correctable in the interface |
-| **M5 Auto-editor** | Pacing profiles, seeded generation, locks and re-roll, transitions, animated text, speed ramps | One click gives a watchable first cut |
+| **M4 Analysis** (done) | Clip scoring, masks, rejection, marks, beat and section detection with manual correction | Scores and beat grid are visible and correctable in the interface |
+| **M5 Auto-editor** (generation, profiles, seeds, locks done; transitions, animated text, speed ramps to do) | Pacing profiles, seeded generation, locks and re-roll, transitions, animated text, speed ramps | One click gives a watchable first cut |
 | **M6 Sound** | Sound bank, automatic placement, buses, ducking, limiter, loudness | Exports meet the loudness target and sound finished |
 | **M7 Delivery** | Batch export, command line, safe zones, tracked reframing, reports, poster frames, packaging | One command produces every deliverable |
 

@@ -78,6 +78,8 @@ Editor::Editor(const StudioOptions& options, SDL_Window* window) : options_(opti
 }
 
 Editor::~Editor() {
+    autoEdit_.cancel = true;
+    if (autoEdit_.worker.joinable()) autoEdit_.worker.join();
     exports_.cancelAll();
     audio_.stop();
 }
@@ -833,6 +835,120 @@ void Editor::exportPanel() {
     ImGui::End();
 }
 
+// --- automatic edit -----------------------------------------------------------------
+
+void Editor::startAutoEdit(bool newSeed) {
+    if (autoEdit_.running) return;
+    if (autoEdit_.worker.joinable()) autoEdit_.worker.join();
+    pause();
+    editor::AutoEditJobOptions options;
+    options.project = session_.project();
+    options.cutIndex = session_.cutIndex();
+    options.profile = static_cast<editor::PacingProfile>(autoProfile_);
+    options.bodySeconds = autoLength_;
+    options.forcedBpm = autoBpm_;
+    options.masks = editor::maskPreset(static_cast<editor::MaskPreset>(autoMask_));
+    if (const BrandConfig* b = brand()) options.callouts = b->featureCallouts;
+    // A new seed for "another version"; the project's own seed to repeat it.
+    autoEdit_.seed = newSeed ? (SDL_GetPerformanceCounter() ^ (session_.project().seed * 0x9E3779B97F4A7C15ull)) % 1000000u + 1u
+                             : session_.project().seed;
+    options.seed = autoEdit_.seed;
+    // Analyses are kept beside the project, or in the temporary folder for an unsaved one.
+    options.cacheDir = session_.file().empty() ? fs::temp_directory_path() / "tbr_trailer_studio_cache"
+                                               : session_.file().parent_path() / ".tbr_cache";
+    options.progress = [this](double progress, const std::string& stage) {
+        autoEdit_.progress = progress;
+        {
+            const std::lock_guard lock(autoEdit_.mutex);
+            autoEdit_.stage = stage;
+        }
+        return !autoEdit_.cancel.load();
+    };
+    autoEdit_.cancel = false;
+    autoEdit_.done = false;
+    autoEdit_.progress = 0.0;
+    autoEdit_.running = true;
+    autoEdit_.revisionAtStart = session_.revision();
+    autoEdit_.worker = std::thread([this, options = std::move(options)] {
+        autoEdit_.result = editor::runAutoEdit(options);
+        autoEdit_.done = true;
+    });
+}
+
+void Editor::finishAutoEdit() {
+    if (!autoEdit_.running || !autoEdit_.done) return;
+    autoEdit_.worker.join();
+    autoEdit_.running = false;
+    const editor::AutoEditJobResult& result = autoEdit_.result;
+    if (!result.error.empty()) {
+        if (result.error != "cancelled") status(result.error, true);
+        return;
+    }
+    if (session_.revision() != autoEdit_.revisionAtStart) {
+        status("The project changed while the edit was being made; press Generate again.", true);
+        return;
+    }
+    if (!session_.applyAutoEdit(result.cut, result.musicIn, autoEdit_.seed)) {
+        status("The automatic edit could not be applied.", true);
+        return;
+    }
+    autoNotes_ = result.notes;
+    autoFoundBpm_ = result.bpm;
+    selectedClip_.clear();
+    selectedOverlay_.clear();
+    selectedEndCard_ = false;
+    frame_ = 0;
+    status("New edit made: " + std::to_string(result.cut.clips.size()) + " shots");
+}
+
+void Editor::autoEditPanel() {
+    ImGui::Begin("Auto Edit");
+    ImGui::PushItemWidth(-ImGui::GetFontSize() * 6.5f);
+    const bool running = autoEdit_.running;
+    const bool noFootage = session_.project().sources.empty();
+    ImGui::BeginDisabled(running);
+    ImGui::Combo("Kind", &autoProfile_, "Teaser (about 20 s)\0Trailer (about 60 s)\0Loop (about 12 s)\0");
+    ImGui::SliderFloat("Length", &autoLength_, 0.0f, 120.0f, autoLength_ <= 0.0f ? "usual for this kind" : "%.0f s");
+    ImGui::Combo("Ignore HUD", &autoMask_, "Nothing\0Bars at top and bottom\0The four corners\0");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Parts of the screen to disregard when judging how much is happening,\nso health bars and timers do not count as action.");
+    ImGui::SliderFloat("Tempo", &autoBpm_, 0.0f, 220.0f, autoBpm_ <= 0.0f ? "detect from the music" : "%.1f BPM");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Leave on \"detect\" unless cuts land off the beat. Ctrl+click to type a value.");
+    ImGui::EndDisabled();
+
+    if (running) {
+        std::string stage;
+        {
+            const std::lock_guard lock(autoEdit_.mutex);
+            stage = autoEdit_.stage;
+        }
+        ImGui::ProgressBar(static_cast<float>(autoEdit_.progress.load()), ImVec2(-FLT_MIN, 0), stage.c_str());
+        if (ImGui::Button("Cancel")) autoEdit_.cancel = true;
+    } else {
+        ImGui::BeginDisabled(noFootage);
+        const bool hasCut = !session_.cut().clips.empty();
+        if (ImGui::Button(hasCut ? "Generate again" : "Generate", ImVec2(ImGui::GetFontSize() * 9, 0))) startAutoEdit(false);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Builds the edit from the footage and the music.\nLocked clips and texts stay where they are.");
+        ImGui::SameLine();
+        if (ImGui::Button("Another version")) startAutoEdit(true);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The same rhythm with different shots. Undo brings the previous version back.");
+        ImGui::EndDisabled();
+        if (noFootage) {
+            ImGui::TextDisabled("Drop gameplay captures and a music file on the window first.");
+        } else {
+            ImGui::TextDisabled("%d captures, %s", static_cast<int>(session_.project().sources.size()),
+                                session_.project().music.empty() ? "no music (even 120 BPM pulse)" : fileLabel(session_.project().music).c_str());
+            if (autoFoundBpm_ > 0.0) ImGui::TextDisabled("Tempo found: %.1f BPM. Version %llu.", autoFoundBpm_, static_cast<unsigned long long>(session_.project().seed));
+        }
+    }
+    for (const std::string& note : autoNotes_) {
+        ImGui::PushStyleColor(ImGuiCol_Text, kWarnColor);
+        ImGui::TextWrapped("%s", note.c_str());
+        ImGui::PopStyleColor();
+    }
+    ImGui::PopItemWidth();
+    ImGui::End();
+}
+
 // --- chrome ----------------------------------------------------------------------
 
 void Editor::checksWindow() {
@@ -1017,6 +1133,7 @@ void Editor::popups(bool& quit) {
 
 void Editor::frame(const char* rendererName, bool& quit) {
     handleDialogResults();
+    finishAutoEdit();
     exports_.update();
     if (SDL_GetTicks() - lastAutosaveTicks_ > 30000) {
         lastAutosaveTicks_ = SDL_GetTicks();
@@ -1039,6 +1156,7 @@ void Editor::frame(const char* rendererName, bool& quit) {
         const ImGuiID rightBottom = ImGui::DockBuilderSplitNode(rightTop, ImGuiDir_Down, 0.36f, nullptr, &rightTop);
         ImGui::DockBuilderDockWindow("Preview", centre);
         ImGui::DockBuilderDockWindow("Timeline", bottom);
+        ImGui::DockBuilderDockWindow("Auto Edit", rightTop);
         ImGui::DockBuilderDockWindow("Inspector", rightTop);
         ImGui::DockBuilderDockWindow("Export", rightBottom);
         ImGui::DockBuilderFinish(dockspace);
@@ -1046,6 +1164,7 @@ void Editor::frame(const char* rendererName, bool& quit) {
     previewPanel();
     timelinePanel();
     inspectorPanel();
+    autoEditPanel();
     exportPanel();
     checksWindow();
     popups(quit);

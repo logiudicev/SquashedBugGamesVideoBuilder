@@ -301,6 +301,17 @@ AnalyzeResult analyzeFootage(const fs::path& file, const AnalyzeOptions& options
         const bool blank = w.brightness < 0.03 || w.contrast < 0.01;
         out.usable = w.pictures > 0 && !still && !blank;
     }
+    // A window that borders a menu or a black stretch usually contains a few
+    // frames of it. Give every unusable stretch a quarter second of margin
+    // on both sides, so that not one such frame can reach an edit.
+    {
+        std::vector<bool> original;
+        for (const FootageWindow& w : analysis.windows) original.push_back(w.usable);
+        for (std::size_t i = 0; i < windowCount; ++i) {
+            const bool before = i > 0 && !original[i - 1], after = i + 1 < windowCount && !original[i + 1];
+            if (before || after) analysis.windows[i].usable = false;
+        }
+    }
     if (options.progress) (void)options.progress(1.0);
     result.analysis = std::move(analysis);
     return result;

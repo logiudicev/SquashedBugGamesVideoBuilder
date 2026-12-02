@@ -4,6 +4,8 @@
 #include "app/StudioApp.hpp"
 #include "core/OutputPreset.hpp"
 #include "core/PathText.hpp"
+#include "core/EditSession.hpp"
+#include "editor/AutoEditJob.hpp"
 #include "media/FFmpeg.hpp"
 #include "media/MediaInfo.hpp"
 #include "media/TestPattern.hpp"
@@ -82,6 +84,29 @@ int main(int argc, char** argv) {
     patternCommand->add_option("--fps", patternFps, "Frame rate: 24, 25, 30, 50 or 60")->capture_default_str();
     patternCommand->add_flag("--draft", patternDraft, "Encode fast instead of at master quality");
 
+    // tbr_studio new <project> <files...>
+    std::string newProjectFile, newName;
+    std::vector<std::string> newFiles;
+    bool newForce = false;
+    CLI::App* newCommand = cli.add_subcommand("new", "Create a project from gameplay captures and a music file");
+    newCommand->add_option("project", newProjectFile, "The .tbrproj file to create")->required();
+    newCommand->add_option("files", newFiles, "Video files become footage; the first audio file becomes the music")->required();
+    newCommand->add_option("--name", newName, "Project name (default: the file name)");
+    newCommand->add_flag("--force", newForce, "Replace the project file if it exists");
+
+    // tbr_studio autoedit <project> ...
+    std::string autoProject, autoOutput, autoProfileText = "trailer", autoHud = "none";
+    unsigned long long autoSeed = 0;
+    double autoLength = 0.0, autoBpm = 0.0;
+    CLI::App* autoCommand = cli.add_subcommand("autoedit", "Build the edit of a project automatically from its footage and music");
+    autoCommand->add_option("project", autoProject, "The .tbrproj file")->required();
+    autoCommand->add_option("-o,--output", autoOutput, "Write the result here instead of back to the project");
+    autoCommand->add_option("--profile", autoProfileText, "teaser (20 s), trailer (60 s) or loop (12 s)")->capture_default_str();
+    autoCommand->add_option("--seed", autoSeed, "Which version to make (default: the project's seed)");
+    autoCommand->add_option("--length", autoLength, "Length of the clips part in seconds (default: the profile's)");
+    autoCommand->add_option("--bpm", autoBpm, "Use this tempo instead of detecting it");
+    autoCommand->add_option("--hud", autoHud, "Screen areas to ignore: none, bars or corners")->capture_default_str();
+
     // tbr_studio render <project> <output> ...
     std::string renderProject, renderOutput, renderPreset = "16x9-1080p", renderCutId, renderEncoder;
     long long renderStill = -1, renderFirst = 0, renderCount = 0;
@@ -106,6 +131,109 @@ int main(int argc, char** argv) {
 
     CLI11_PARSE(cli, argc, argv);
     tbr::media::routeLogging();
+
+    if (*newCommand) {
+        const std::filesystem::path file = tbr::pathFromUtf8(newProjectFile);
+        std::error_code ec;
+        if (std::filesystem::exists(file, ec) && !newForce) {
+            std::fprintf(stderr, "%s already exists; use --force to replace it\n", newProjectFile.c_str());
+            return 1;
+        }
+        tbr::EditSession session;
+        session.setName(newName.empty() ? tbr::pathToUtf8(file.stem()) : newName);
+        int footage = 0;
+        bool music = false;
+        for (const std::string& text : newFiles) {
+            const std::filesystem::path path = tbr::pathFromUtf8(text);
+            const tbr::media::ProbeResult probed = tbr::media::probe(path);
+            if (!probed.ok()) {
+                std::fprintf(stderr, "%s\n", probed.error.c_str());
+                return 1;
+            }
+            if (probed.info->video) {
+                if (probed.info->video->hdr) {
+                    std::fprintf(stderr, "%s is HDR, which is not supported; record in SDR\n", text.c_str());
+                    return 1;
+                }
+                session.addSource(std::filesystem::absolute(path, ec));
+                ++footage;
+            } else if (!music) {
+                session.setMusic(std::filesystem::absolute(path, ec), 0.0, tbr::Time{});
+                music = true;
+            } else {
+                std::fprintf(stderr, "warning: %s ignored; the project already has music\n", text.c_str());
+            }
+        }
+        if (footage == 0) {
+            std::fprintf(stderr, "None of the files is a video.\n");
+            return 1;
+        }
+        if (const auto error = session.saveAs(file)) {
+            std::fprintf(stderr, "%s\n", error->c_str());
+            return 1;
+        }
+        std::printf("Created %s: %d captures, %s\n", newProjectFile.c_str(), footage, music ? "with music" : "no music");
+        return 0;
+    }
+
+    if (*autoCommand) {
+        tbr::EditSession session;
+        if (const auto error = session.open(tbr::pathFromUtf8(autoProject))) {
+            std::fprintf(stderr, "%s\n", error->c_str());
+            return 1;
+        }
+        tbr::editor::AutoEditJobOptions job;
+        job.project = session.project();
+        job.cacheDir = session.file().parent_path() / ".tbr_cache";
+        job.seed = autoSeed != 0 ? autoSeed : session.project().seed;
+        job.bodySeconds = autoLength;
+        job.forcedBpm = autoBpm;
+        if (autoProfileText == "teaser") {
+            job.profile = tbr::editor::PacingProfile::Teaser;
+        } else if (autoProfileText == "loop") {
+            job.profile = tbr::editor::PacingProfile::Loop;
+        } else if (autoProfileText != "trailer") {
+            std::fprintf(stderr, "--profile must be teaser, trailer or loop\n");
+            return 2;
+        }
+        if (autoHud == "bars") {
+            job.masks = tbr::editor::maskPreset(tbr::editor::MaskPreset::TopAndBottomBars);
+        } else if (autoHud == "corners") {
+            job.masks = tbr::editor::maskPreset(tbr::editor::MaskPreset::Corners);
+        } else if (autoHud != "none") {
+            std::fprintf(stderr, "--hud must be none, bars or corners\n");
+            return 2;
+        }
+        const auto root = tbr::findResourceRoot(tbr::pathFromUtf8(rootText));
+        const std::filesystem::path brandPath = !brandText.empty() ? tbr::pathFromUtf8(brandText)
+                                                                   : root.value_or(std::filesystem::path{}) / "config" / "brand_config.json";
+        if (const tbr::BrandLoadResult brand = tbr::loadBrandConfig(brandPath); brand.ok()) job.callouts = brand.config->featureCallouts;
+        std::string lastStage;
+        job.progress = [&](double, const std::string& stage) {
+            if (stage != lastStage) {
+                std::fprintf(stderr, "%s\n", stage.c_str());
+                lastStage = stage;
+            }
+            return true;
+        };
+        const tbr::editor::AutoEditJobResult result = tbr::editor::runAutoEdit(job);
+        if (!result.error.empty()) {
+            std::fprintf(stderr, "%s\n", result.error.c_str());
+            return 1;
+        }
+        for (const std::string& note : result.notes) std::fprintf(stderr, "note: %s\n", note.c_str());
+        session.applyAutoEdit(result.cut, result.musicIn, job.seed);
+        const auto error = autoOutput.empty() ? session.save() : session.saveAs(tbr::pathFromUtf8(autoOutput));
+        if (error) {
+            std::fprintf(stderr, "%s\n", error->c_str());
+            return 1;
+        }
+        std::printf("%d shots, %.1f s plus the end card", static_cast<int>(result.cut.clips.size()),
+                    static_cast<double>(result.cut.bodyFrames()) / session.project().frameRate.perSecond());
+        if (result.bpm > 0.0) std::printf(", music at %.1f BPM", result.bpm);
+        std::printf("\nSaved %s\n", autoOutput.empty() ? autoProject.c_str() : autoOutput.c_str());
+        return 0;
+    }
 
     if (*renderCommand) {
         const auto preset = tbr::findOutputPreset(renderPreset);

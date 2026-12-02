@@ -1,0 +1,47 @@
+// The whole automatic-edit pipeline for a project: analyse every capture
+// (using the cache), find the music's beats, and build the cut. Runs without
+// touching the GPU, so it can be called from a worker thread or the command line.
+#pragma once
+
+#include "analysis/FootageAnalysis.hpp"
+#include "core/Project.hpp"
+#include "editor/AutoEditor.hpp"
+
+#include <filesystem>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace tbr::editor {
+
+struct AutoEditJobOptions {
+    Project project;                      ///< A copy: the caller may keep editing.
+    std::size_t cutIndex = 0;             ///< Which cut locked items are kept from.
+    bool keepLocked = true;
+    std::filesystem::path cacheDir;       ///< Where footage analyses are stored.
+    PacingProfile profile = PacingProfile::Trailer;
+    std::uint64_t seed = 1;
+    double bodySeconds = 0.0;
+    double forcedBpm = 0.0;               ///< Above zero: use this tempo instead of detecting it.
+    std::vector<std::string> callouts;
+    std::vector<analysis::MaskRect> masks;
+    /// Progress 0 to 1 and what is being done. Return false to cancel.
+    std::function<bool(double, const std::string&)> progress;
+};
+
+struct AutoEditJobResult {
+    std::string error;
+    Cut cut;
+    Time musicIn{};
+    std::vector<std::string> notes;
+    double bpm = 0.0;          ///< 0 when the project has no music.
+    double beatConfidence = 0.0;
+};
+
+[[nodiscard]] AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options);
+
+/// Ready-made ignore masks for common HUD layouts.
+enum class MaskPreset { None, TopAndBottomBars, Corners };
+[[nodiscard]] std::vector<analysis::MaskRect> maskPreset(MaskPreset preset);
+
+}  // namespace tbr::editor
