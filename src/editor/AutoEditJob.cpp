@@ -57,6 +57,7 @@ AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
     edit.frameRate = project.frameRate;
     edit.bodySeconds = options.bodySeconds;
     edit.callouts = options.callouts;
+    edit.studioCard = options.studioCard;
     // The song credit occupies the bottom of the frame for the first six seconds.
     if (!project.music.empty() && project.musicCredit.visible()) edit.calloutsNotBeforeSeconds = 6.0;
     if (options.keepLocked && options.cutIndex < project.cuts.size()) edit.keepLockedFrom = &project.cuts[options.cutIndex];

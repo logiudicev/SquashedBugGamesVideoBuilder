@@ -141,6 +141,7 @@ private:
     float autoLength_ = 0.0f;   // 0 = the profile's own length
     int autoMask_ = 0;
     float autoBpm_ = 0.0f;
+    bool autoStudioCard_ = true;
     std::vector<std::string> autoNotes_;
     double autoFoundBpm_ = 0.0;
 

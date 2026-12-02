@@ -24,6 +24,7 @@ struct AutoEditJobOptions {
     double bodySeconds = 0.0;
     double forcedBpm = 0.0;               ///< Above zero: use this tempo instead of detecting it.
     std::vector<std::string> callouts;
+    bool studioCard = false;              ///< Open trailers with the studio card.
     std::vector<analysis::MaskRect> masks;
     /// Progress 0 to 1 and what is being done. Return false to cancel.
     std::function<bool(double, const std::string&)> progress;

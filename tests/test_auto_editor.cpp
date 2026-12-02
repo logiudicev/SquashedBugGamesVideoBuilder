@@ -256,6 +256,30 @@ TEST_CASE("transitions are rare, fit their shots, and each has its sound", "[aut
     CHECK(autoEdit(s.sources, s.options).cut == cut);
 }
 
+TEST_CASE("a trailer can open with the studio card, which ends on a beat", "[autoedit]") {
+    Setup s;
+    s.options.studioCard = true;
+    s.options.calloutsNotBeforeSeconds = 6.0;
+    const AutoEditResult result = autoEdit(s.sources, s.options);
+    REQUIRE(result.error.empty());
+    REQUIRE(validateProject(s.asProject(result.cut)).empty());
+    const auto card = std::find_if(result.cut.overlays.begin(), result.cut.overlays.end(),
+                                   [](const Overlay& o) { return o.kind == OverlayKind::StudioCard; });
+    REQUIRE(card != result.cut.overlays.end());
+    CHECK(card->timelineFrame == 0);
+    CHECK(card->durationFrames == 120);  // two seconds: four beats at 120 BPM
+    CHECK(card->durationFrames <= result.cut.clips.front().durationFrames);
+    // Callouts wait for the card and then for the music credit.
+    for (const Overlay& overlay : result.cut.overlays) {
+        if (overlay.kind == OverlayKind::Text) CHECK(overlay.timelineFrame >= 480);
+    }
+    // Teasers and loops go straight to the action.
+    s.options.profile = PacingProfile::Teaser;
+    const AutoEditResult teaser = autoEdit(s.sources, s.options);
+    CHECK(std::none_of(teaser.cut.overlays.begin(), teaser.cut.overlays.end(),
+                       [](const Overlay& o) { return o.kind == OverlayKind::StudioCard; }));
+}
+
 TEST_CASE("re-rolling keeps locked clips exactly where they are", "[autoedit]") {
     Setup s;
     AutoEditResult first = autoEdit(s.sources, s.options);

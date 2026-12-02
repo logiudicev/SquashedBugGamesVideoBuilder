@@ -527,6 +527,23 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
             if (overlay.locked) result.cut.overlays.push_back(overlay);
         }
     }
+    // The studio card covers the first shot and ends on its cut, a bar line.
+    double calloutsNotBefore = options.calloutsNotBeforeSeconds;
+    const bool cardKept = std::any_of(result.cut.overlays.begin(), result.cut.overlays.end(),
+                                      [](const Overlay& o) { return o.kind == OverlayKind::StudioCard; });
+    if (options.studioCard && options.profile == PacingProfile::Trailer && !cardKept && result.cut.clips.size() > 2) {
+        Overlay card;
+        card.id = "studio_card";
+        card.kind = OverlayKind::StudioCard;
+        card.timelineFrame = 0;
+        // About two seconds: the first shot if it is that short, else part of it,
+        // ending on a beat so the cut to the footage is on the music.
+        std::size_t endBeat = first;
+        while (endBeat < last && (grid.beats[endBeat] - result.musicIn).seconds() < 1.9) ++endBeat;
+        card.durationFrames = std::clamp<std::int64_t>(beatFrame(endBeat), 1, result.cut.clips.front().durationFrames);
+        calloutsNotBefore += static_cast<double>(card.durationFrames) / rate.perSecond();
+        result.cut.overlays.push_back(std::move(card));
+    }
     const std::int64_t body = result.cut.bodyFrames();
     const std::size_t bars = (last - first) / 4;
     const std::size_t calloutCount = std::min<std::size_t>(options.callouts.size(), options.profile == PacingProfile::Loop ? 1 : bars / 4);
@@ -534,7 +551,7 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
         // Spread across the middle of the edit.
         std::size_t bar = 1 + (i * (bars > 3 ? bars - 3 : 1)) / std::max<std::size_t>(calloutCount, 1);
         // Leave the opening seconds clear when the music credit is shown there.
-        while (bar + 1 < bars && (grid.beats[first + bar * 4] - result.musicIn).seconds() < options.calloutsNotBeforeSeconds) ++bar;
+        while (bar + 1 < bars && (grid.beats[first + bar * 4] - result.musicIn).seconds() < calloutsNotBefore) ++bar;
         const std::size_t beat = first + std::min(bar, bars - 1) * 4;
         Overlay overlay;
         overlay.id = "callout" + std::to_string(i + 1);
@@ -545,7 +562,8 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
         const std::size_t endBeat = std::min(beat + 6, last);
         overlay.durationFrames = std::max<std::int64_t>(1, beatFrame(endBeat) - overlay.timelineFrame);
         const bool clash = std::any_of(result.cut.overlays.begin(), result.cut.overlays.end(), [&](const Overlay& o) {
-            return o.id == overlay.id || (overlay.timelineFrame < o.endFrame() && o.timelineFrame < overlay.endFrame());
+            return o.id == overlay.id || (o.kind != OverlayKind::StudioCard && overlay.timelineFrame < o.endFrame() &&
+                                          o.timelineFrame < overlay.endFrame());
         });
         if (!clash && overlay.endFrame() <= body) result.cut.overlays.push_back(std::move(overlay));
     }

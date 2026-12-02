@@ -533,7 +533,7 @@ void Editor::timelinePanel() {
         const bool selected = overlay.id == selectedOverlay_;
         draw->AddRectFilled(a, b, selected ? accent : IM_COL32(90, 110, 160, 255), 3.0f);
         draw->PushClipRect(a, b, true);
-        const std::string label = overlay.kind == OverlayKind::Text ? overlay.text : overlay.kind == OverlayKind::GameLogo ? "Game logo" : "Studio logo";
+        const std::string label = overlay.kind == OverlayKind::Text ? overlay.text : overlay.kind == OverlayKind::GameLogo ? "Game logo" : overlay.kind == OverlayKind::StudioCard ? "Studio card" : "Studio logo";
         draw->AddText(ImVec2(a.x + 4, a.y + (laneHeight - 2.0f - em) * 0.5f), IM_COL32(255, 255, 255, 230), label.c_str(), label.c_str() + std::min(label.find('\n'), label.size()));
         draw->PopClipRect();
         if (clicked && mouse.x >= a.x && mouse.x < b.x && mouse.y >= a.y && mouse.y < b.y) clickedOverlay = overlay.id;
@@ -667,7 +667,7 @@ void Editor::overlayInspector(const Overlay& original) {
     const double fps = rate.perSecond();
     Overlay overlay = original;
     bool changed = false;
-    ImGui::SeparatorText(overlay.kind == OverlayKind::Text ? "Text" : "Logo");
+    ImGui::SeparatorText(overlay.kind == OverlayKind::Text ? "Text" : overlay.kind == OverlayKind::StudioCard ? "Studio card" : "Logo");
     if (overlay.kind == OverlayKind::Text) {
         std::string text = overlay.text;
         if (ImGui::InputTextMultiline("##text", &text, ImVec2(-FLT_MIN, ImGui::GetFontSize() * 4.5f)) && !text.empty()) {
@@ -889,7 +889,11 @@ void Editor::startAutoEdit(bool newSeed) {
     options.bodySeconds = autoLength_;
     options.forcedBpm = autoBpm_;
     options.masks = editor::maskPreset(static_cast<editor::MaskPreset>(autoMask_));
-    if (const BrandConfig* b = brand()) options.callouts = b->featureCallouts;
+    if (const BrandConfig* b = brand()) {
+        options.callouts = b->featureCallouts;
+        std::error_code logoError;
+        options.studioCard = autoStudioCard_ && fs::is_regular_file(b->studioLogo, logoError);
+    }
     // A new seed for "another version"; the project's own seed to repeat it.
     autoEdit_.seed = newSeed ? (SDL_GetPerformanceCounter() ^ (session_.project().seed * 0x9E3779B97F4A7C15ull)) % 1000000u + 1u
                              : session_.project().seed;
@@ -952,6 +956,8 @@ void Editor::autoEditPanel() {
     ImGui::SliderFloat("Length", &autoLength_, 0.0f, 120.0f, autoLength_ <= 0.0f ? "usual for this kind" : "%.0f s");
     ImGui::Combo("Ignore HUD", &autoMask_, "Nothing\0Bars at top and bottom\0The four corners\0");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Parts of the screen to disregard when judging how much is happening,\nso health bars and timers do not count as action.");
+    ImGui::Checkbox("Open with the studio card", &autoStudioCard_);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Trailers start with the studio's logo for about two seconds, cutting to gameplay on the beat.");
     ImGui::SliderFloat("Tempo", &autoBpm_, 0.0f, 220.0f, autoBpm_ <= 0.0f ? "detect from the music" : "%.1f BPM");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Leave on \"detect\" unless cuts land off the beat. Ctrl+click to type a value.");
     ImGui::EndDisabled();

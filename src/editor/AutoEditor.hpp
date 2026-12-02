@@ -38,6 +38,8 @@ struct AutoEditOptions {
     analysis::BeatGrid beats;
     /// Feature callouts to place as text overlays (from the brand profile).
     std::vector<std::string> callouts;
+    /// Open with the studio's card over the first shot (trailers only).
+    bool studioCard = false;
     /// No callout starts before this many seconds, to leave the corner free
     /// for the music credit when one is shown.
     double calloutsNotBeforeSeconds = 0.0;

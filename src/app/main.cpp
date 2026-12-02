@@ -109,6 +109,8 @@ int main(int argc, char** argv) {
     autoCommand->add_option("--seed", autoSeed, "Which version to make (default: the project's seed)");
     autoCommand->add_option("--length", autoLength, "Length of the clips part in seconds (default: the profile's)");
     autoCommand->add_option("--bpm", autoBpm, "Use this tempo instead of detecting it");
+    bool autoNoCard = false;
+    autoCommand->add_flag("--no-studio-card", autoNoCard, "Do not open a trailer with the studio's logo card");
     autoCommand->add_option("--hud", autoHud, "Screen areas to ignore: none, bars or corners")->capture_default_str();
 
     // tbr_studio render <project> <output> ...
@@ -216,7 +218,11 @@ int main(int argc, char** argv) {
         const auto root = tbr::findResourceRoot(tbr::pathFromUtf8(rootText));
         const std::filesystem::path brandPath = !brandText.empty() ? tbr::pathFromUtf8(brandText)
                                                                    : root.value_or(std::filesystem::path{}) / "config" / "brand_config.json";
-        if (const tbr::BrandLoadResult brand = tbr::loadBrandConfig(brandPath); brand.ok()) job.callouts = brand.config->featureCallouts;
+        if (const tbr::BrandLoadResult brand = tbr::loadBrandConfig(brandPath); brand.ok()) {
+            job.callouts = brand.config->featureCallouts;
+            std::error_code logoError;
+            job.studioCard = !autoNoCard && std::filesystem::is_regular_file(brand.config->studioLogo, logoError);
+        }
         std::string lastStage;
         job.progress = [&](double, const std::string& stage) {
             if (stage != lastStage) {

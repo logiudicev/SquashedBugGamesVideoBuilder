@@ -132,8 +132,9 @@ public:
                 report_.warnings.push_back("Colour grade not applied: " + lut.error);
             }
         }
-        studioLogo_ = loadLogo(brand_.studioLogo, "Studio logo");
-        gameLogo_ = loadLogo(brand_.gameLogo, "Game logo");
+        studioLogo_ = loadLogo(brand_.studioLogo, "Studio logo", studioLogoTransparent_);
+        bool gameLogoTransparent = false;
+        gameLogo_ = loadLogo(brand_.gameLogo, "Game logo", gameLogoTransparent);
         return {};
     }
 
@@ -274,13 +275,22 @@ private:
         return it->second;
     }
 
-    GpuImage loadLogo(const std::filesystem::path& file, const char* what) {
+    /// `transparent` reports whether the picture has see-through parts. One
+    /// that has none is a full picture, not a mark that can sit over footage.
+    GpuImage loadLogo(const std::filesystem::path& file, const char* what, bool& transparent) {
+        transparent = false;
         if (file.empty()) return {};
         std::string error;
         const media::Image image = media::loadImage(file, error);
         if (image.empty()) {
             report_.warnings.push_back(std::string(what) + " not used: " + error);
             return {};
+        }
+        for (std::size_t i = 3; i < image.pixels.size(); i += 4) {
+            if (image.pixels[i] < 250) {
+                transparent = true;
+                break;
+            }
         }
         GpuImage gpu = compositor_.createImage(image.width, image.height);
         compositor_.updateImage(gpu, image);
@@ -554,7 +564,14 @@ private:
         const MusicCredit& credit = project_.musicCredit;
         if (!credit.visible() || project_.music.empty()) return;
         const float fps = static_cast<float>(project_.frameRate.perSecond());
-        const float start = fps * 0.6f, length = fps * 5.0f;
+        // After the studio card, if the edit opens with one.
+        float start = fps * 0.6f;
+        for (const Overlay& overlay : cut_->overlays) {
+            if (overlay.kind == OverlayKind::StudioCard && overlay.timelineFrame == 0) {
+                start = static_cast<float>(overlay.endFrame()) + fps * 0.3f;
+            }
+        }
+        const float length = fps * 5.0f;
         const float local = static_cast<float>(frame) - start;
         if (local < 0.0f || local >= length || frame >= cut_->bodyFrames()) return;
         const float in = easeOut(local / (fps * 0.4f));
@@ -568,7 +585,9 @@ private:
             RgbaF fill;
         };
         const std::string title = credit.title.empty() ? std::string{} : "\xE2\x80\x9C" + credit.title + "\xE2\x80\x9D";  // curly quotes
-        const Line lines[] = {{&title, "callout", 0.62, toRgba(brand_.text)},
+        // All three lines in the body face: the credit is small print, and
+        // must not compete with the callouts set in the display face.
+        const Line lines[] = {{&title, "small", 1.45, toRgba(brand_.text)},
                               {&credit.artist, "small", 1.0, toRgba(brand_.secondary)},
                               {&credit.album, "small", 0.82, toRgba(brand_.text, 0.8f)}};
         // Measure first: the block is laid out from its bottom edge upwards.
@@ -578,6 +597,7 @@ private:
             if (lines[i].text->empty()) continue;
             Style style = styleFor(lines[i].style, lines[i].scale);
             style.text.align = graphics::TextAlign::Left;
+            style.text.tracking = 20.0f;
             if (const TextEntry* entry = text(*lines[i].text, style)) {
                 heights[i] = entry->metrics.blockHeight;
                 widths[i] = entry->metrics.blockWidth;
@@ -591,14 +611,20 @@ private:
         const float left = static_cast<float>(safe.x) - (1.0f - in) * 70.0f * unit_;
         const float bottom = static_cast<float>(safe.y + safe.height);
         const float top = bottom - total;
+        // A dark plate behind the lines keeps them readable over any footage.
+        const float widest = std::max({widths[0], widths[1], widths[2]});
+        const float pad = 16.0f * unit_;
+        compositor_.drawFill({std::round(left), std::round(top - pad), std::round(barWidth + barGap + widest + pad * 1.5f), std::round(total + pad * 2)},
+                             {0, 0, 0, 0.55f * opacity});
         // The bar grows from the middle as the text arrives.
-        const float barHeight = total * in;
-        compositor_.drawFill({std::round(left), std::round(top + (total - barHeight) / 2.0f), barWidth, barHeight}, toRgba(brand_.primary, out));
+        const float fullBar = total + pad * 2;
+        compositor_.drawFill({std::round(left), std::round(top - pad + (fullBar - fullBar * in) / 2.0f), barWidth, fullBar * in}, toRgba(brand_.primary, out));
         float y = top;
         for (int i = 0; i < 3; ++i) {
             if (heights[i] <= 0.0f) continue;
             Style style = styleFor(lines[i].style, lines[i].scale);
             style.text.align = graphics::TextAlign::Left;
+            style.text.tracking = 20.0f;
             style.fill = lines[i].fill;
             const float x = left + barWidth + barGap;
             drawTextBlock(*lines[i].text, style, x + widths[i] / 2.0f, y, opacity, false);
@@ -626,10 +652,16 @@ private:
 
     void drawOverlay(const Overlay& overlay, std::int64_t frame) {
         const float opacity = fadeFor(frame, overlay.timelineFrame, overlay.endFrame());
+        if (overlay.kind == OverlayKind::StudioCard) {
+            drawStudioCard(overlay, frame);
+            return;
+        }
         if (overlay.kind != OverlayKind::Text) {
             const bool studio = overlay.kind == OverlayKind::StudioLogo;
             const GpuImage& logo = studio ? studioLogo_ : gameLogo_;
-            if (logo.valid()) {
+            // A logo without transparency is a whole picture; shown small in
+            // a corner it would be a postage stamp, so the name is used instead.
+            if (logo.valid() && (!studio || studioLogoTransparent_)) {
                 drawLogo(logo, 160.0 * overlay.scale, overlay.anchor, opacity);
                 return;
             }
@@ -680,6 +712,42 @@ private:
             const float centre = x + metrics->blockWidth / 2.0f;
             compositor_.drawFill({std::round(centre - barWidth / 2.0f), std::round(y + metrics->blockHeight + 6.0f * unit_), barWidth, barHeight},
                                  toRgba(brand_.primary, leaving));
+        }
+    }
+
+    /// The studio's logo filling the frame. It appears at once (it opens the
+    /// video) and ends on a hard cut, which the editor puts on a downbeat.
+    void drawStudioCard(const Overlay& overlay, std::int64_t frame) {
+        const float w = static_cast<float>(width_), h = static_cast<float>(height_);
+        compositor_.drawFill({0, 0, w, h}, {0, 0, 0, 1});
+        if (!studioLogo_.valid()) {
+            // No picture: the studio's name, large and widely spaced.
+            Style style = styleFor("callout", 1.0);
+            style.text.tracking = 120.0f;
+            drawTextBlock(upper(brand_.studioName), style, w / 2.0f, h * 0.44f, 1.0f, true);
+            return;
+        }
+        const float iw = static_cast<float>(studioLogo_.width), ih = static_cast<float>(studioLogo_.height);
+        // A slow push-in over the card's life keeps a still picture alive.
+        const float life = static_cast<float>(frame - overlay.timelineFrame) / static_cast<float>(std::max<std::int64_t>(overlay.durationFrames, 1));
+        const float zoom = 1.0f + 0.05f * life;
+        if (!studioLogoTransparent_) {
+            // A full picture: fit it whole, over a blurred copy of itself
+            // where the frame has a different shape.
+            const Box usable = usableSource(studioLogo_.width, studioLogo_.height, 1.0);
+            const Box cover = cropToShape(usable, width_, height_, 1.0, 0.5, 0.5);
+            const bool sameShape = std::fabs(iw / ih - w / h) < 0.02f;
+            if (!sameShape) {
+                compositor_.drawBlurredBackground(studioLogo_, {static_cast<float>(cover.x), static_cast<float>(cover.y), static_cast<float>(cover.width), static_cast<float>(cover.height)}, 0.45f);
+            }
+            const float fit = std::min(w / iw, h / ih) * zoom;
+            const float dw = iw * fit, dh = ih * fit;
+            compositor_.drawImage(studioLogo_, {0, 0, iw, ih}, {(w - dw) / 2, (h - dh) / 2, dw, dh}, ImageFilter::Smooth);
+        } else {
+            const Box safe = safeArea();
+            const float fit = std::min(static_cast<float>(safe.width) * 0.8f / iw, static_cast<float>(safe.height) * 0.6f / ih) * zoom;
+            const float dw = iw * fit, dh = ih * fit;
+            compositor_.drawImage(studioLogo_, {0, 0, iw, ih}, {(w - dw) / 2, (h - dh) / 2, dw, dh}, ImageFilter::Smooth);
         }
     }
 
@@ -808,7 +876,7 @@ private:
 
         // --- the studio, small and widely spaced, at the foot ----
         const float late = ease((static_cast<float>(cardFrame) - fps * 0.5f) / (fps * 0.4f));
-        if (studioLogo_.valid()) {
+        if (studioLogo_.valid() && studioLogoTransparent_) {
             const float markHeight = 100.0f * unit_;
             const float markWidth = markHeight * static_cast<float>(studioLogo_.width) / static_cast<float>(studioLogo_.height);
             compositor_.drawImage(studioLogo_, {0, 0, static_cast<float>(studioLogo_.width), static_cast<float>(studioLogo_.height)},
@@ -838,6 +906,7 @@ private:
     std::map<TextKey, TextEntry> texts_;
     std::unique_ptr<media::AudioReader> music_;
     GpuImage studioLogo_, gameLogo_;
+    bool studioLogoTransparent_ = false;
     std::vector<float> scratch_;
     int width_ = 0, height_ = 0;
     float unit_ = 1.0f;

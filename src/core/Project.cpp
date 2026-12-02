@@ -35,7 +35,8 @@ constexpr Name<ColorOverride> kColorOverrides[] = {
 constexpr Name<RangeOverride> kRangeOverrides[] = {
     {RangeOverride::Auto, "auto"}, {RangeOverride::Limited, "limited"}, {RangeOverride::Full, "full"}};
 constexpr Name<OverlayKind> kOverlayKinds[] = {
-    {OverlayKind::Text, "text"}, {OverlayKind::StudioLogo, "studio_logo"}, {OverlayKind::GameLogo, "game_logo"}};
+    {OverlayKind::Text, "text"}, {OverlayKind::StudioLogo, "studio_logo"}, {OverlayKind::GameLogo, "game_logo"},
+    {OverlayKind::StudioCard, "studio_card"}};
 constexpr Name<Anchor> kAnchors[] = {
     {Anchor::TopLeft, "top_left"},       {Anchor::Top, "top"},       {Anchor::TopRight, "top_right"},
     {Anchor::Left, "left"},              {Anchor::Centre, "centre"}, {Anchor::Right, "right"},

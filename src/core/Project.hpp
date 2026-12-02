@@ -81,7 +81,12 @@ struct Clip {
     bool operator==(const Clip&) const = default;
 };
 
-enum class OverlayKind { Text, StudioLogo, GameLogo };
+enum class OverlayKind {
+    Text,
+    StudioLogo,  ///< The studio's logo, small, at an anchor.
+    GameLogo,    ///< The game's logo, small, at an anchor.
+    StudioCard,  ///< The studio's logo filling the frame: the opening card.
+};
 
 /// Where an overlay is pinned inside the title-safe area.
 enum class Anchor { TopLeft, Top, TopRight, Left, Centre, Right, BottomLeft, Bottom, BottomRight };
