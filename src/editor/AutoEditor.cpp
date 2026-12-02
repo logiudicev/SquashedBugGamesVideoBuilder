@@ -356,7 +356,9 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
         std::int64_t lastRamp = -apart;
         for (std::size_t i = 0; i < slots.size(); ++i) {
             const std::int64_t frames = slots[i].end - slots[i].start;
-            if (slots[i].locked >= 0 || frames < minimum || want[i] < 0.6 || slots[i].start - lastRamp < apart) continue;
+            // The opening shot is covered by the studio card when there is one.
+            const bool underCard = options.studioCard && options.profile == PacingProfile::Trailer && slots[i].start == 0;
+            if (slots[i].locked >= 0 || underCard || frames < minimum || want[i] < 0.6 || slots[i].start - lastRamp < apart) continue;
             ramps[i] = defaultRamp(frames);
             lastRamp = slots[i].start;
         }
