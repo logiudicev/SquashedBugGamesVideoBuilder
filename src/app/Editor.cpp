@@ -150,7 +150,8 @@ void Editor::showDialog(DialogKind kind) {
         case DialogKind::SaveProject: SDL_ShowSaveFileDialog(dialogCallback, request, window_, kProjectFilter, 1, start); break;
         case DialogKind::AddFootage: SDL_ShowOpenFileDialog(dialogCallback, request, window_, kVideoFilter, 2, start, true); break;
         case DialogKind::ChooseMusic: SDL_ShowOpenFileDialog(dialogCallback, request, window_, kAudioFilter, 2, start, false); break;
-        case DialogKind::ExportFolder: SDL_ShowOpenFolderDialog(dialogCallback, request, window_, start, false); break;
+        case DialogKind::ExportFolder:
+        case DialogKind::RelinkFolder: SDL_ShowOpenFolderDialog(dialogCallback, request, window_, start, false); break;
     }
 }
 
@@ -179,6 +180,7 @@ void Editor::handleDialogResults() {
                 break;
             case DialogKind::ChooseMusic: setMusicFile(pathFromUtf8(result.paths.front())); break;
             case DialogKind::ExportFolder: exportFolder_ = pathFromUtf8(result.paths.front()); break;
+            case DialogKind::RelinkFolder: findMissingFiles({pathFromUtf8(result.paths.front())}, false); break;
         }
     }
 }
@@ -202,6 +204,24 @@ void Editor::openProject(const fs::path& file, bool checkAutosave) {
     frame_ = 0;
     exportFolder_.clear();
     status("Opened " + fileLabel(file));
+    // Footage that was moved along with the project, or into a folder beside it, is found without asking.
+    findMissingFiles({file.parent_path()}, true);
+}
+
+void Editor::findMissingFiles(const std::vector<fs::path>& folders, bool quietWhenNothingMissing) {
+    if (missingFiles(session_.project()).empty()) {
+        if (!quietWhenNothingMissing) status("No files are missing.");
+        return;
+    }
+    const RelinkResult result = session_.relink(folders);
+    if (result.stillMissing.empty()) {
+        status("Found " + std::to_string(result.found) + (result.found == 1 ? " moved file" : " moved files"));
+        return;
+    }
+    std::string names;
+    for (std::size_t i = 0; i < result.stillMissing.size() && i < 3; ++i) names += (i ? ", " : "") + result.stillMissing[i];
+    if (result.stillMissing.size() > 3) names += ", ...";
+    status("Cannot find " + names + ". Use Footage > Find missing files and choose the folder they are in.", true);
 }
 
 void Editor::saveOrAsk() {
@@ -1150,6 +1170,7 @@ void Editor::menuBar(const char* rendererName, bool& quit) {
     if (ImGui::BeginMenu("Footage")) {
         if (ImGui::MenuItem("Add footage...")) showDialog(DialogKind::AddFootage);
         if (ImGui::MenuItem("Choose music...")) showDialog(DialogKind::ChooseMusic);
+        if (ImGui::MenuItem("Find missing files...")) showDialog(DialogKind::RelinkFolder);
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("View")) {

@@ -317,6 +317,8 @@ Adjusting by hand:
   the frame, in every format. **Use this trim for all footage** applies it to every
   capture. Trimmed strips are also ignored when the editor looks for action.
   For a read-out too far in from the edge to trim, **Add a blur patch** and place it over it.
+- **Moved files:** if footage or music was moved after the project was saved, the editor looks
+  beside the project by itself; otherwise use **Footage > Find missing files** and choose the folder.
 - If cuts feel off the beat, set **Tempo** in Auto Edit by hand. If health bars or
   timers are being mistaken for action, set **Ignore HUD**.
 

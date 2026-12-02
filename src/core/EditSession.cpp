@@ -219,6 +219,18 @@ bool EditSession::setSourceTrim(const std::string& sourceId, const EdgeTrim& tri
     return commit();
 }
 
+RelinkResult EditSession::relink(const std::vector<fs::path>& folders) {
+    Project updated = project_;
+    const RelinkResult result = relinkMissing(updated, folders);
+    if (result.found > 0) {
+        begin("Find missing files", false);
+        project_.sources = updated.sources;
+        project_.music = updated.music;
+        commit();
+    }
+    return result;
+}
+
 bool EditSession::setSourceCovers(const std::string& sourceId, const std::vector<CoverRect>& covers, bool coalesce) {
     if (!sourceId.empty() && !project_.findSource(sourceId)) return false;
     begin("Cover part of the footage", coalesce);

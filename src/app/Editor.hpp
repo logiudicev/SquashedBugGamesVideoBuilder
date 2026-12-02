@@ -51,7 +51,7 @@ public:
     EditorFonts fonts;
 
 private:
-    enum class DialogKind { OpenProject, SaveProject, AddFootage, ChooseMusic, ExportFolder };
+    enum class DialogKind { OpenProject, SaveProject, AddFootage, ChooseMusic, ExportFolder, RelinkFolder };
     struct DialogResult {
         DialogKind kind;
         std::vector<std::string> paths;
@@ -86,6 +86,8 @@ private:
     void saveOrAsk();
     void setMusicFile(const std::filesystem::path& file);
     void status(const std::string& message, bool isError = false);
+    /// Looks for missing footage and music under `folders` and reports the outcome.
+    void findMissingFiles(const std::vector<std::filesystem::path>& folders, bool quietWhenNothingMissing);
     [[nodiscard]] const media::MediaInfo* sourceInfo(const std::string& sourceId);
     [[nodiscard]] const OutputPreset& preset() const;
     [[nodiscard]] std::filesystem::path defaultExportFolder() const;

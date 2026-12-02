@@ -7,6 +7,7 @@
 #pragma once
 
 #include "core/Project.hpp"
+#include "core/Relink.hpp"
 
 #include <filesystem>
 #include <optional>
@@ -69,6 +70,9 @@ public:
     bool setSourceOptions(const std::string& sourceId, bool pixelArt, double hudCrop, bool coalesce = false);
     /// Sets the edge trim of one capture, or of every capture when `sourceId` is empty.
     bool setSourceTrim(const std::string& sourceId, const EdgeTrim& trim, bool coalesce = false);
+    /// Looks under `folders` for footage and music that no longer exist where
+    /// the project says, and re-points the project at what it finds. One undo step.
+    RelinkResult relink(const std::vector<std::filesystem::path>& folders);
     /// Sets the areas to blur out on one capture, or on all when `sourceId` is empty.
     bool setSourceCovers(const std::string& sourceId, const std::vector<CoverRect>& covers, bool coalesce = false);
 

@@ -134,6 +134,8 @@ add_library(tbr_core STATIC
   src/core/Random.hpp
   src/core/ExportReport.cpp
   src/core/ExportReport.hpp
+  src/core/Relink.cpp
+  src/core/Relink.hpp
   src/core/SafeZones.cpp
   src/core/SafeZones.hpp
   src/core/SpeedRamp.cpp
@@ -337,6 +339,7 @@ if(TBR_BUILD_TESTS)
     tests/test_media.cpp
     tests/test_output_preset.cpp
     tests/test_project.cpp
+    tests/test_relink.cpp
     tests/test_safe_zones.cpp
     tests/test_sound_design.cpp
     tests/test_speed_ramp.cpp
