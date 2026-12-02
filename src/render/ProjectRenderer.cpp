@@ -335,8 +335,10 @@ private:
                 !error.empty()) {
                 return error;
             }
+            const EdgeTrim& trim = player.source->trim;
+            const media::VisibleArea visible{trim.left, trim.top, 1.0 - trim.right, 1.0 - trim.bottom};
             for (const CoverRect& cover : player.source->covers) {
-                media::blurPatch(player.pixels, cover.x, cover.y, cover.width, cover.height);
+                media::hidePatch(player.pixels, cover.x, cover.y, cover.width, cover.height, visible);
             }
             compositor_.updateImage(player.gpu, player.pixels);
             player.uploadedTime = player.video->sourceTime();
