@@ -97,6 +97,7 @@ std::string Compositor::init() {
     sampler_ = bgfx::createUniform("s_tex", bgfx::UniformType::Sampler);
     imageSize_ = bgfx::createUniform("u_imageSize", bgfx::UniformType::Vec4);
     imageParams_ = bgfx::createUniform("u_imageParams", bgfx::UniformType::Vec4);
+    imageEffect_ = bgfx::createUniform("u_imageEffect", bgfx::UniformType::Vec4);
     blurStep_ = bgfx::createUniform("u_blurStep", bgfx::UniformType::Vec4);
     textFill_ = bgfx::createUniform("u_textFill", bgfx::UniformType::Vec4);
     textOutline_ = bgfx::createUniform("u_textOutline", bgfx::UniformType::Vec4);
@@ -132,6 +133,7 @@ void Compositor::shutdown() {
     release(sampler_);
     release(imageSize_);
     release(imageParams_);
+    release(imageEffect_);
     release(blurStep_);
     release(textFill_);
     release(textOutline_);
@@ -272,14 +274,16 @@ void Compositor::begin(int width, int height) {
 }
 
 void Compositor::drawImage(const GpuImage& image, RectF source, RectF target, ImageFilter filter, float opacity,
-                           float brightness) {
+                           float brightness, const ImageEffect& effect) {
     if (!image.valid() || target.width <= 0 || target.height <= 0) return;
     const float iw = static_cast<float>(image.width), ih = static_cast<float>(image.height);
     quad(target, source.x / iw, source.y / ih, (source.x + source.width) / iw, (source.y + source.height) / ih);
     const float size[4] = {iw, ih, 1.0f / iw, 1.0f / ih};
     const float params[4] = {opacity, brightness, filter == ImageFilter::PixelSharp ? 1.0f : 0.0f, 0.0f};
+    const float effects[4] = {effect.motionX / iw, effect.motionY / ih, effect.glitch, effect.glitchSeed};
     bgfx::setUniform(imageSize_, size);
     bgfx::setUniform(imageParams_, params);
+    bgfx::setUniform(imageEffect_, effects);
     bgfx::setTexture(0, sampler_, image.texture, kClamp);  // bilinear; the shader builds the filter from it
     bgfx::setState(kBlendOver);
     bgfx::submit(kViewScene, imageProgram_);
@@ -302,8 +306,10 @@ void Compositor::drawBlurredBackground(const GpuImage& image, RectF source, floa
         quad(whole, source.x / iw, source.y / ih, (source.x + source.width) / iw, (source.y + source.height) / ih);
         const float size[4] = {iw, ih, 1.0f / iw, 1.0f / ih};
         const float params[4] = {1.0f, 1.0f, 0.0f, 0.0f};
+        const float noEffect[4] = {0.0f, 0.0f, 0.0f, 0.0f};
         bgfx::setUniform(imageSize_, size);
         bgfx::setUniform(imageParams_, params);
+        bgfx::setUniform(imageEffect_, noEffect);
         bgfx::setTexture(0, sampler_, image.texture, kClamp);
         bgfx::setState(kBlendReplace);
         bgfx::submit(view, imageProgram_);

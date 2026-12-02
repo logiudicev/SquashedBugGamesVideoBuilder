@@ -47,6 +47,20 @@ struct ProjectSource {
     bool operator==(const ProjectSource&) const = default;
 };
 
+/// How a clip arrives. The effect plays across the cut: its first half on
+/// the end of the previous clip, its second half on the start of this one.
+enum class TransitionType { Cut, WhipLeft, WhipRight, WhipUp, WhipDown, ZoomPunch, Flash, Glitch, DipToBlack };
+
+struct Transition {
+    TransitionType type = TransitionType::Cut;
+    std::int64_t frames = 0;  ///< Whole length across the cut; 0 for a plain cut.
+    bool operator==(const Transition&) const = default;
+};
+
+/// The default length of each kind of transition, in seconds.
+[[nodiscard]] double defaultTransitionSeconds(TransitionType type);
+[[nodiscard]] const char* transitionLabel(TransitionType type);
+
 struct Clip {
     std::string id;
     std::string source;              ///< A ProjectSource id.
@@ -57,6 +71,7 @@ struct Clip {
     double gameAudioGainDb = -12.0;  ///< The capture's own sound under the music.
     bool gameAudioMuted = false;
     bool locked = false;             ///< Kept as is when the automatic editor re-rolls.
+    Transition transition;           ///< How this clip arrives from the one before.
     /// Framing per output shape, keyed "16:9", "9:16", "1:1", "4:5". A shape
     /// without an entry uses the default: Fill, centred.
     std::map<std::string, Framing> framing;
@@ -85,6 +100,21 @@ struct Overlay {
     bool operator==(const Overlay&) const = default;
 };
 
+enum class SfxKind {
+    Whoosh,  ///< Centred on its frame: for whip pans and zoom punches.
+    Impact,  ///< Starts on its frame: for flashes, title slams and hard hits.
+    Riser,   ///< Ends on its frame: builds into a drop or the end card.
+};
+
+struct SoundEffect {
+    std::string id;
+    SfxKind kind = SfxKind::Impact;
+    std::int64_t timelineFrame = 0;  ///< The moment the effect is aimed at (see SfxKind).
+    double gainDb = 0.0;
+    bool locked = false;
+    bool operator==(const SoundEffect&) const = default;
+};
+
 struct EndCard {
     bool enabled = true;
     std::int64_t durationFrames = 210;       ///< 3.5 s at 60 fps.
@@ -98,6 +128,7 @@ struct Cut {
     std::string name;
     std::vector<Clip> clips;        ///< Sorted by timelineFrame; never overlapping.
     std::vector<Overlay> overlays;
+    std::vector<SoundEffect> soundEffects;
     EndCard endCard;
 
     /// Frames of clips, i.e. where the end card starts.

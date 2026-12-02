@@ -42,6 +42,7 @@ Project sample(const fs::path& dir) {
     b.speed = 0.4;
     b.gameAudioMuted = true;
     b.framing["9:16"] = Framing{FramingMode::Fill, 0.62, 0.5, 1.25};
+    b.transition = Transition{TransitionType::WhipLeft, 12};
     cut.clips = {a, b};
     Overlay text;
     text.id = "t1";
@@ -57,6 +58,8 @@ Project sample(const fs::path& dir) {
     logo.scale = 0.5;
     logo.durationFrames = 135;
     cut.overlays = {text, logo};
+    cut.soundEffects.push_back({"fx1", SfxKind::Whoosh, 90, -3.0, true});
+    cut.soundEffects.push_back({"fx2", SfxKind::Riser, 135, 0.0, false});
     cut.endCard.callToAction = 2;
     project.cuts.push_back(cut);
     return project;
@@ -148,6 +151,12 @@ TEST_CASE("mistakes are reported with the exact location", "[project]") {
                ContainsSubstring("expected one of: fill, blur_fit, fit"));
     CHECK_THAT(errorOf(R"({"schema_version":1,"cuts":[{"id":"m","overlays":[{"id":"o","timeline_frame":0,"duration_frames":5}]}]})"),
                ContainsSubstring("cuts[0].overlays[0] is a text overlay with no text"));
+    CHECK_THAT(errorOf(head + R"({"id":"c","source":"a","timeline_frame":0,"duration_frames":10,"transition":{"type":"wipe"}})" + tail),
+               ContainsSubstring("expected one of: cut, whip_left"));
+    CHECK_THAT(errorOf(head + R"({"id":"c","source":"a","timeline_frame":0,"duration_frames":10,"transition":{"type":"cut","frames":5}})" + tail),
+               ContainsSubstring("is a cut, so its frames must be 0"));
+    CHECK_THAT(errorOf(R"({"schema_version":1,"cuts":[{"id":"m","sound_effects":[{"id":"f","kind":"boom","timeline_frame":0}]}]})"),
+               ContainsSubstring("expected one of: whoosh, impact, riser"));
     CHECK_THAT(loadProject("/no/such/file.tbrproj").error, ContainsSubstring("cannot open"));
 
     // An invalid project built in memory is refused rather than written.

@@ -278,10 +278,98 @@ private:
             return RectF{static_cast<float>(b.x), static_cast<float>(b.y), static_cast<float>(b.width),
                          static_cast<float>(b.height)};
         };
-        if (framing.background) compositor_.drawBlurredBackground(player.gpu, rect(framing.backgroundSource), 0.35f);
-        compositor_.drawImage(player.gpu, rect(framing.source), rect(framing.target),
-                              player.source->pixelArt ? ImageFilter::PixelSharp : ImageFilter::Smooth);
+        RectF source = rect(framing.source);
+        const TransitionLook look = transitionLook(clip, frame);
+        // Slide and zoom by moving the sampled area; the picture's own edge
+        // pixels fill whatever would otherwise be empty.
+        const float cx = source.x + source.width / 2, cy = source.y + source.height / 2;
+        source.width /= look.zoom;
+        source.height /= look.zoom;
+        source.x = cx - source.width / 2 + look.slideX * source.width;
+        source.y = cy - source.height / 2 + look.slideY * source.height;
+        ImageEffect effect;
+        effect.motionX = look.blurX * source.width;
+        effect.motionY = look.blurY * source.height;
+        effect.glitch = look.glitch;
+        effect.glitchSeed = static_cast<float>(frame % 97);
+
+        if (framing.background) {
+            compositor_.drawBlurredBackground(player.gpu, rect(framing.backgroundSource), 0.35f * look.brightness);
+        }
+        compositor_.drawImage(player.gpu, source, rect(framing.target),
+                              player.source->pixelArt ? ImageFilter::PixelSharp : ImageFilter::Smooth, 1.0f,
+                              look.brightness, effect);
+        if (look.flash > 0.0f) {
+            compositor_.drawFill({0, 0, static_cast<float>(width_), static_cast<float>(height_)}, {1, 1, 1, look.flash});
+        }
         return {};
+    }
+
+    /// What a transition does to the picture on one frame.
+    struct TransitionLook {
+        float slideX = 0, slideY = 0;  ///< In picture widths and heights.
+        float blurX = 0, blurY = 0;    ///< Streak length, same units.
+        float zoom = 1.0f;
+        float flash = 0;               ///< White over the picture, 0 to 1.
+        float glitch = 0;
+        float brightness = 1.0f;
+    };
+
+    /// Where `frame` is within a transition: 0 at its start, 0.5 at the cut,
+    /// 1 at its end; negative when no transition touches this frame.
+    static float transitionProgress(const Transition& transition, std::int64_t cutFrame, std::int64_t frame, float shift = 0.0f) {
+        if (transition.type == TransitionType::Cut || transition.frames <= 0) return -1.0f;
+        const std::int64_t before = transition.frames / 2, after = transition.frames - before;
+        const std::int64_t offset = frame - cutFrame;  // negative on the outgoing clip
+        if (offset < -before || offset >= after) return -1.0f;
+        const float position = static_cast<float>(offset) + 0.5f + shift;
+        return position < 0 ? 0.5f + 0.5f * position / static_cast<float>(std::max<std::int64_t>(before, 1))
+                            : 0.5f + 0.5f * position / static_cast<float>(after);
+    }
+
+    TransitionLook transitionLook(const Clip& clip, std::int64_t frame) const {
+        // The transition into this clip, or the one into the next clip.
+        const Transition* transition = nullptr;
+        std::int64_t cutFrame = 0;
+        if (transitionProgress(clip.transition, clip.timelineFrame, frame) >= 0.0f && clip.timelineFrame > 0) {
+            transition = &clip.transition;
+            cutFrame = clip.timelineFrame;
+        } else if (const Clip* next = cut_->clipAt(clip.endFrame()); next && transitionProgress(next->transition, next->timelineFrame, frame) >= 0.0f) {
+            transition = &next->transition;
+            cutFrame = next->timelineFrame;
+        }
+        TransitionLook look;
+        if (!transition) return look;
+        const float p = std::clamp(transitionProgress(*transition, cutFrame, frame), 0.0f, 1.0f);
+        const bool outgoing = frame < cutFrame;
+        // 0 far from the cut, 1 at the cut, on either side.
+        const float nearCut = outgoing ? p * 2.0f : (1.0f - p) * 2.0f;
+        const float eased = nearCut * nearCut;  // slow far from the cut, fast at it
+        switch (transition->type) {
+            case TransitionType::WhipLeft:
+            case TransitionType::WhipRight:
+            case TransitionType::WhipUp:
+            case TransitionType::WhipDown: {
+                const bool horizontal = transition->type == TransitionType::WhipLeft || transition->type == TransitionType::WhipRight;
+                const float direction = (transition->type == TransitionType::WhipLeft || transition->type == TransitionType::WhipUp) ? 1.0f : -1.0f;
+                // The camera swings one way throughout: the old picture leaves
+                // in that direction and the new one arrives from the other side.
+                const float slide = direction * 0.9f * eased * (outgoing ? 1.0f : -1.0f);
+                const float blur = 0.9f * nearCut;  // speed is highest at the cut
+                (horizontal ? look.slideX : look.slideY) = slide;
+                (horizontal ? look.blurX : look.blurY) = blur;
+                break;
+            }
+            case TransitionType::ZoomPunch:
+                // Push in on the way out, land from closer on the way in.
+                look.zoom = outgoing ? 1.0f + 0.18f * eased : 1.0f + 0.35f * eased;
+                break;
+            case TransitionType::Flash: look.flash = outgoing ? eased * 0.85f : nearCut * nearCut * nearCut; break;
+            case TransitionType::Glitch: look.glitch = nearCut; break;
+            case TransitionType::DipToBlack: look.brightness = 1.0f - nearCut; break;
+            case TransitionType::Cut: break;
+        }
+        return look;
     }
 
     struct Style {

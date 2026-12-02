@@ -37,6 +37,13 @@ struct RgbaF {
     float r = 1, g = 1, b = 1, a = 1;  ///< Display-encoded colour, straight alpha, 0 to 1.
 };
 
+/// Optional effects for drawImage, used by transitions.
+struct ImageEffect {
+    float motionX = 0, motionY = 0;  ///< Motion blur, as a streak length in source pixels.
+    float glitch = 0;                ///< 0 (none) to 1 (strongest).
+    float glitchSeed = 0;            ///< Changes the glitch pattern; vary it per frame.
+};
+
 class Compositor {
 public:
     Compositor() = default;
@@ -68,8 +75,9 @@ public:
     void begin(int width, int height);
 
     /// Draws the part `source` (in source pixels) of `image` into `target`.
+    /// `source` may reach beyond the picture: the edge pixels are repeated.
     void drawImage(const GpuImage& image, RectF source, RectF target, ImageFilter filter, float opacity = 1.0f,
-                   float brightness = 1.0f);
+                   float brightness = 1.0f, const ImageEffect& effect = {});
 
     /// Fills the whole frame with a blurred copy of the part `source` of
     /// `image`, scaled to cover. `brightness` below 1 darkens it. Call before
@@ -111,7 +119,8 @@ private:
                         copyProgram_ = BGFX_INVALID_HANDLE, textProgram_ = BGFX_INVALID_HANDLE,
                         outputProgram_ = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle sampler_ = BGFX_INVALID_HANDLE, imageSize_ = BGFX_INVALID_HANDLE,
-                        imageParams_ = BGFX_INVALID_HANDLE, blurStep_ = BGFX_INVALID_HANDLE,
+                        imageParams_ = BGFX_INVALID_HANDLE, imageEffect_ = BGFX_INVALID_HANDLE,
+                        blurStep_ = BGFX_INVALID_HANDLE,
                         textFill_ = BGFX_INVALID_HANDLE, textOutline_ = BGFX_INVALID_HANDLE,
                         textShadow_ = BGFX_INVALID_HANDLE, outputParams_ = BGFX_INVALID_HANDLE,
                         lutSampler_ = BGFX_INVALID_HANDLE, lutParams_ = BGFX_INVALID_HANDLE;

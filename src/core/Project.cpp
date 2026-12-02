@@ -40,6 +40,11 @@ constexpr Name<Anchor> kAnchors[] = {
     {Anchor::TopLeft, "top_left"},       {Anchor::Top, "top"},       {Anchor::TopRight, "top_right"},
     {Anchor::Left, "left"},              {Anchor::Centre, "centre"}, {Anchor::Right, "right"},
     {Anchor::BottomLeft, "bottom_left"}, {Anchor::Bottom, "bottom"}, {Anchor::BottomRight, "bottom_right"}};
+constexpr Name<TransitionType> kTransitions[] = {
+    {TransitionType::Cut, "cut"},           {TransitionType::WhipLeft, "whip_left"},   {TransitionType::WhipRight, "whip_right"},
+    {TransitionType::WhipUp, "whip_up"},    {TransitionType::WhipDown, "whip_down"},   {TransitionType::ZoomPunch, "zoom_punch"},
+    {TransitionType::Flash, "flash"},       {TransitionType::Glitch, "glitch"},        {TransitionType::DipToBlack, "dip_to_black"}};
+constexpr Name<SfxKind> kSfxKinds[] = {{SfxKind::Whoosh, "whoosh"}, {SfxKind::Impact, "impact"}, {SfxKind::Riser, "riser"}};
 constexpr const char* kAspectKeys[] = {"16:9", "9:16", "1:1", "4:5"};
 constexpr const char* kStyles[] = {"title", "callout", "small"};
 
@@ -105,6 +110,12 @@ Clip readClip(const Node& node) {
     clip.gameAudioGainDb = node.number("game_audio_gain_db", -96.0, 24.0, -12.0);
     clip.gameAudioMuted = node.boolean("game_audio_muted", false);
     clip.locked = node.boolean("locked", false);
+    if (node.has("transition")) {
+        const Node transition = node.at("transition");
+        transition.requireObject();
+        clip.transition.type = readEnum(transition, "type", kTransitions, TransitionType::Cut);
+        clip.transition.frames = transition.integer("frames", 0, 240, 0);
+    }
     node.members("framing", [&](const std::string& key, const Node& value) {
         if (std::find(std::begin(kAspectKeys), std::end(kAspectKeys), key) == std::end(kAspectKeys)) {
             value.fail("is not an output shape; expected one of: 16:9, 9:16, 1:1, 4:5");
@@ -140,6 +151,16 @@ Cut readCut(const Node& node) {
     cut.name = node.string("name", cut.id);
     node.each("clips", [&](const Node& item) { cut.clips.push_back(readClip(item)); });
     node.each("overlays", [&](const Node& item) { cut.overlays.push_back(readOverlay(item)); });
+    node.each("sound_effects", [&](const Node& item) {
+        item.requireObject();
+        SoundEffect effect;
+        effect.id = readId(item);
+        effect.kind = readEnum(item, "kind", kSfxKinds, SfxKind::Impact);
+        effect.timelineFrame = item.integer("timeline_frame", 0, kMaxFrames);
+        effect.gainDb = item.number("gain_db", -60.0, 12.0, 0.0);
+        effect.locked = item.boolean("locked", false);
+        cut.soundEffects.push_back(std::move(effect));
+    });
     if (node.has("end_card")) {
         const Node card = node.at("end_card");
         card.requireObject();
@@ -208,6 +229,36 @@ OrderedJson framingToJson(const Framing& framing) {
 }
 
 }  // namespace
+
+double defaultTransitionSeconds(TransitionType type) {
+    switch (type) {
+        case TransitionType::Cut: return 0.0;
+        case TransitionType::WhipLeft:
+        case TransitionType::WhipRight:
+        case TransitionType::WhipUp:
+        case TransitionType::WhipDown: return 0.20;
+        case TransitionType::ZoomPunch: return 0.20;
+        case TransitionType::Flash: return 0.17;
+        case TransitionType::Glitch: return 0.20;
+        case TransitionType::DipToBlack: return 0.40;
+    }
+    return 0.0;
+}
+
+const char* transitionLabel(TransitionType type) {
+    switch (type) {
+        case TransitionType::Cut: return "Cut";
+        case TransitionType::WhipLeft: return "Whip pan left";
+        case TransitionType::WhipRight: return "Whip pan right";
+        case TransitionType::WhipUp: return "Whip pan up";
+        case TransitionType::WhipDown: return "Whip pan down";
+        case TransitionType::ZoomPunch: return "Zoom punch";
+        case TransitionType::Flash: return "Flash";
+        case TransitionType::Glitch: return "Glitch";
+        case TransitionType::DipToBlack: return "Dip to black";
+    }
+    return "?";
+}
 
 std::string aspectKey(AspectClass aspect) { return std::string(aspectLabel(aspect)); }
 
@@ -284,6 +335,10 @@ std::string validateProject(const Project& project) {
                        ", before the previous clip ends at frame " + std::to_string(previousEnd) +
                        "; clips must be in order and must not overlap";
             }
+            if (clip.transition.frames < 0 || clip.transition.frames > 240) return where + ".transition.frames must be between 0 and 240";
+            if (clip.transition.type == TransitionType::Cut && clip.transition.frames != 0) {
+                return where + ".transition is a cut, so its frames must be 0";
+            }
             previousEnd = clip.endFrame();
             for (const auto& [key, framing] : clip.framing) {
                 if (std::find(std::begin(kAspectKeys), std::end(kAspectKeys), key) == std::end(kAspectKeys)) {
@@ -306,6 +361,14 @@ std::string validateProject(const Project& project) {
             if (std::find(std::begin(kStyles), std::end(kStyles), overlay.style) == std::end(kStyles)) {
                 return where + ".style \"" + overlay.style + "\" is not one of: title, callout, small";
             }
+        }
+        for (std::size_t i = 0; i < cut.soundEffects.size(); ++i) {
+            const SoundEffect& effect = cut.soundEffects[i];
+            const std::string where = cutWhere + ".sound_effects[" + std::to_string(i) + "]";
+            if (effect.id.empty()) return where + ".id must not be empty";
+            if (!itemIds.insert(effect.id).second) return where + ".id \"" + effect.id + "\" is used twice in this cut";
+            if (effect.timelineFrame < 0) return where + ".timeline_frame must not be negative";
+            if (!(effect.gainDb >= -60.0 && effect.gainDb <= 12.0)) return where + ".gain_db must be between -60 and 12";
         }
         if (cut.endCard.enabled && cut.endCard.durationFrames < 1) return cutWhere + ".end_card.duration_frames must be at least 1";
     }
@@ -377,7 +440,8 @@ std::string projectToJson(const Project& project, const fs::path& baseDir) {
                                 {"speed", clip.speed},
                                 {"game_audio_gain_db", clip.gameAudioGainDb},
                                 {"game_audio_muted", clip.gameAudioMuted},
-                                {"locked", clip.locked}};
+                                {"locked", clip.locked},
+                                {"transition", {{"type", toText(kTransitions, clip.transition.type)}, {"frames", clip.transition.frames}}}};
             OrderedJson framing = OrderedJson::object();
             for (const auto& [key, value] : clip.framing) framing[key] = framingToJson(value);
             item["framing"] = std::move(framing);
@@ -394,6 +458,14 @@ std::string projectToJson(const Project& project, const fs::path& baseDir) {
                                            {"timeline_frame", overlay.timelineFrame},
                                            {"duration_frames", overlay.durationFrames},
                                            {"locked", overlay.locked}});
+        }
+        cutJson["sound_effects"] = OrderedJson::array();
+        for (const SoundEffect& effect : cut.soundEffects) {
+            cutJson["sound_effects"].push_back({{"id", effect.id},
+                                                {"kind", toText(kSfxKinds, effect.kind)},
+                                                {"timeline_frame", effect.timelineFrame},
+                                                {"gain_db", effect.gainDb},
+                                                {"locked", effect.locked}});
         }
         cutJson["end_card"] = {{"enabled", cut.endCard.enabled},
                                {"duration_frames", cut.endCard.durationFrames},

@@ -10,6 +10,38 @@ SAMPLER2D(s_tex, 0);
 
 uniform vec4 u_imageSize;   // xy: texture size in pixels, zw: 1 / size
 uniform vec4 u_imageParams; // x: opacity, y: brightness, z: filter (0 smooth, 1 pixel-sharp), w: unused
+uniform vec4 u_imageEffect; // xy: motion blur vector in texture coordinates, z: glitch amount 0 to 1, w: glitch seed
+
+float hash11(float n)
+{
+	return fract(sin(n * 12.9898) * 43758.5453);
+}
+
+// Motion blur for whip pans: the picture averaged along its direction of travel.
+vec4 sampleMotion(vec2 uv)
+{
+	vec4 sum = vec4_splat(0.0);
+	for (int i = 0; i < 16; i++)
+	{
+		float t = (float(i) + 0.5) / 16.0 - 0.5;
+		sum += texture2DLod(s_tex, uv + u_imageEffect.xy * t, 0.0);
+	}
+	return sum / 16.0;
+}
+
+// Digital glitch: horizontal bands jump sideways and the colour channels separate.
+vec4 sampleGlitch(vec2 uv)
+{
+	float amount = u_imageEffect.z;
+	float band = floor(uv.y * 18.0) + u_imageEffect.w * 7.0;
+	float jump = hash11(band) > 0.55 ? (hash11(band + 31.0) - 0.5) * 0.25 * amount : 0.0;
+	vec2 p = vec2(uv.x + jump, uv.y);
+	float split = 0.012 * amount;
+	vec4 centre = texture2DLod(s_tex, p, 0.0);
+	float red  = texture2DLod(s_tex, p + vec2(split, 0.0), 0.0).r;
+	float blue = texture2DLod(s_tex, p - vec2(split, 0.0), 0.0).b;
+	return vec4(red, centre.g, blue, centre.a);
+}
 
 // Catmull-Rom filtering in nine bilinear fetches (after Jimenez and Pettineo).
 // Sharper than bilinear when enlarging and free of its diamond artefacts.
@@ -58,7 +90,23 @@ vec4 samplePixelSharp(vec2 uv)
 
 void main()
 {
-	vec4 texel = u_imageParams.z > 0.5 ? samplePixelSharp(v_texcoord0) : sampleCatmullRom(v_texcoord0);
+	vec4 texel;
+	if (u_imageEffect.z > 0.0)
+	{
+		texel = sampleGlitch(v_texcoord0);
+	}
+	else if (abs(u_imageEffect.x) + abs(u_imageEffect.y) > 0.0)
+	{
+		texel = sampleMotion(v_texcoord0);
+	}
+	else if (u_imageParams.z > 0.5)
+	{
+		texel = samplePixelSharp(v_texcoord0);
+	}
+	else
+	{
+		texel = sampleCatmullRom(v_texcoord0);
+	}
 	float alpha = texel.a * u_imageParams.x;
 	gl_FragColor = vec4(toLinear(texel.rgb) * u_imageParams.y * alpha, alpha);
 }
