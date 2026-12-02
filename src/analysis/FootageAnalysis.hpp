@@ -1,0 +1,84 @@
+// Watches a capture once, at low resolution, and records for every quarter
+// second how much is happening and where, so the automatic editor can choose
+// the exciting moments, skip menus and black frames, and aim vertical crops.
+#pragma once
+
+#include "core/Time.hpp"
+
+#include <filesystem>
+#include <functional>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace tbr::analysis {
+
+/// A rectangle in fractions of the picture (0 to 1), top-left origin. Used to
+/// keep health bars, timers and counters from being mistaken for action.
+struct MaskRect {
+    double x = 0, y = 0, width = 0, height = 0;
+    bool operator==(const MaskRect&) const = default;
+};
+
+struct FootageWindow {
+    float motion = 0;      ///< Average change between frames, 0 to 1 within this file.
+    float flash = 0;       ///< Strongest sudden brightening (hit sparks, explosions), 0 to 1.
+    float sound = 0;       ///< Strongest sudden rise in loudness, 0 to 1.
+    float intensity = 0;   ///< The three combined: the editor's measure of excitement.
+    float centerX = 0.5f;  ///< Where the movement is, 0 (left) to 1 (right).
+    float centerY = 0.5f;  ///< 0 (top) to 1 (bottom).
+    float brightness = 0;  ///< Average picture brightness, 0 to 1.
+    bool usable = true;    ///< False for still screens (pause, menus) and black frames.
+    bool operator==(const FootageWindow&) const = default;
+};
+
+struct FootageAnalysis {
+    static constexpr int kVersion = 1;
+    Time windowLength = Time{kTicksPerSecond / 4};
+    std::vector<FootageWindow> windows;
+    std::vector<MaskRect> masks;  ///< The masks the analysis was made with.
+
+    [[nodiscard]] Time duration() const { return windowLength * static_cast<std::int64_t>(windows.size()); }
+    [[nodiscard]] std::size_t windowAt(Time t) const;
+    /// Mean intensity over [start, start + length), counting unusable windows as zero.
+    [[nodiscard]] double intensityOver(Time start, Time length) const;
+    /// True if every window touching [start, start + length) is usable.
+    [[nodiscard]] bool usableOver(Time start, Time length) const;
+    /// Intensity-weighted position of the action over the range.
+    void centerOver(Time start, Time length, double& x, double& y) const;
+};
+
+/// A good place to cut to: a peak of excitement.
+struct Moment {
+    Time peak{};        ///< Centre of the most intense window.
+    double score = 0;   ///< Intensity around the peak, 0 to 1.
+};
+
+/// The peaks of intensity, strongest first, at least `minimumGap` apart.
+[[nodiscard]] std::vector<Moment> findMoments(const FootageAnalysis& analysis, Time minimumGap);
+
+struct AnalyzeOptions {
+    std::vector<MaskRect> masks;
+    /// Called with progress 0 to 1. Return false to cancel.
+    std::function<bool(double)> progress;
+};
+
+struct AnalyzeResult {
+    std::optional<FootageAnalysis> analysis;
+    std::string error;
+    [[nodiscard]] bool ok() const { return analysis.has_value(); }
+};
+
+/// Decodes the whole file once. Takes roughly a tenth of its playing time.
+[[nodiscard]] AnalyzeResult analyzeFootage(const std::filesystem::path& file, const AnalyzeOptions& options = {});
+
+/// Loads a cached analysis of `file` from `cacheDir`, or analyses it and
+/// stores the result there. The cache entry is tied to the file's size and
+/// modification time and to the masks, so changing either re-analyses.
+[[nodiscard]] AnalyzeResult analyzeFootageCached(const std::filesystem::path& file, const std::filesystem::path& cacheDir,
+                                                 const AnalyzeOptions& options = {});
+
+[[nodiscard]] std::string analysisToJson(const FootageAnalysis& analysis);
+[[nodiscard]] AnalyzeResult analysisFromJson(std::string_view json);
+
+}  // namespace tbr::analysis

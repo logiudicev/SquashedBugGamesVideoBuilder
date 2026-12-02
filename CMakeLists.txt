@@ -226,8 +226,10 @@ set_target_properties(tbr_miniaudio PROPERTIES FOLDER "third_party")
 # ---------------------------------------------------------------------------
 add_library(tbr_analysis STATIC
   src/analysis/BeatTracker.cpp
-  src/analysis/BeatTracker.hpp)
-target_link_libraries(tbr_analysis PUBLIC tbr_core PRIVATE tbr_warnings kissfft::kissfft)
+  src/analysis/BeatTracker.hpp
+  src/analysis/FootageAnalysis.cpp
+  src/analysis/FootageAnalysis.hpp)
+target_link_libraries(tbr_analysis PUBLIC tbr_core tbr_media PRIVATE tbr_warnings kissfft::kissfft)
 
 # ---------------------------------------------------------------------------
 # tbr_audio: sound output for the preview.
@@ -294,6 +296,7 @@ if(TBR_BUILD_TESTS)
     tests/test_brand_config.cpp
     tests/test_cube_lut.cpp
     tests/test_edit_session.cpp
+    tests/test_footage_analysis.cpp
     tests/test_frame_conform.cpp
     tests/test_framing.cpp
     tests/test_media.cpp
