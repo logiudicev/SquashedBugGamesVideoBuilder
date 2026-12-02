@@ -54,6 +54,7 @@ constexpr Backend kBackends[] = {
 /// Fills in the native handles bgfx needs. Returns an error text, or empty.
 std::string platformData(SDL_Window* window, bgfx::PlatformData& out, void*& metalView) {
     const SDL_PropertiesID props = SDL_GetWindowProperties(window);
+    (void)props;  // not needed on macOS, where the Metal layer is the handle
 #if defined(SDL_PLATFORM_WIN32)
     out.nwh = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
     (void)metalView;

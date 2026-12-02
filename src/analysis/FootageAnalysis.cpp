@@ -52,7 +52,8 @@ std::vector<std::uint8_t> buildMask(const std::vector<MaskRect>& masks) {
 std::string cacheKey(const fs::path& file, const std::vector<MaskRect>& masks) {
     std::error_code ec;
     const auto size = fs::file_size(file, ec);
-    const auto time = fs::last_write_time(file, ec).time_since_epoch().count();
+    // The tick count is a 128-bit integer on some standard libraries.
+    const auto time = static_cast<long long>(fs::last_write_time(file, ec).time_since_epoch().count());
     std::string text = pathToUtf8(fs::absolute(file, ec)) + "|" + std::to_string(size) + "|" + std::to_string(time) +
                        "|v" + std::to_string(FootageAnalysis::kVersion);
     for (const MaskRect& m : masks) {

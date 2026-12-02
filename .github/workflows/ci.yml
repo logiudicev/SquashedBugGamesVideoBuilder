@@ -105,7 +105,8 @@ jobs:
           key: vcpkg-${{ matrix.os }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json') }}
 
       - name: Build
-        run: cmake --build --preset release
+        # Keep going after an error so one run shows every problem.
+        run: cmake --build --preset release -- -k 0
 
       - name: Test
         run: ctest --preset release
