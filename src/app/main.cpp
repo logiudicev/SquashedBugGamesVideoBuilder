@@ -14,6 +14,7 @@
 #include "core/BrandConfig.hpp"
 #include "core/Project.hpp"
 #include "app/MakeAll.hpp"
+#include "core/ExportReport.hpp"
 #include "core/SafeZones.hpp"
 #include "graphics/BoxArt.hpp"
 #include "media/ImageFile.hpp"
@@ -27,6 +28,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <fstream>
 #include <string>
 
 int main(int argc, char** argv) {
@@ -473,6 +475,35 @@ int main(int argc, char** argv) {
                 std::printf("  sound: %.1f LUFS, true peak %.1f dBTP\n", report.loudnessLufs, report.truePeakDb);
             } else {
                 std::printf("  sound: silent\n");
+            }
+            // The report beside the movie: which version this is and how it was made.
+            const std::filesystem::path moviePath = tbr::pathFromUtf8(renderOutput);
+            const tbr::Cut* cut = renderCutId.empty() ? &loaded.project->cuts.front() : loaded.project->findCut(renderCutId);
+            tbr::ExportReport summary;
+            summary.programVersion = tbr::kVersionString;
+            summary.writtenUtc = tbr::utcNow();
+            summary.file = tbr::pathToUtf8(moviePath.filename());
+            summary.project = loaded.project->name;
+            summary.cut = cut ? cut->id : renderCutId;
+            summary.seed = loaded.project->seed;
+            summary.preset = std::string(preset->id);
+            summary.width = preset->width;
+            summary.height = preset->height;
+            summary.framesPerSecond = loaded.project->frameRate.perSecond();
+            summary.frames = report.framesWritten;
+            summary.seconds = static_cast<double>(report.framesWritten) / summary.framesPerSecond;
+            summary.container = renderProRes ? "mov" : "mp4";
+            summary.videoEncoder = report.videoEncoder;
+            summary.draft = renderDraft;
+            summary.gpu = headless.device().rendererName();
+            summary.hasSound = report.loudnessMeasured;
+            summary.loudnessLufs = report.loudnessLufs;
+            summary.truePeakDb = report.truePeakDb;
+            summary.warnings = report.warnings;
+            std::filesystem::path reportPath = moviePath;
+            reportPath.replace_extension(".json");
+            if (std::ofstream stream(reportPath, std::ios::binary); !(stream << tbr::exportReportToJson(summary))) {
+                std::fprintf(stderr, "warning: could not write the report %s\n", tbr::pathToUtf8(reportPath).c_str());
             }
         }
         return 0;

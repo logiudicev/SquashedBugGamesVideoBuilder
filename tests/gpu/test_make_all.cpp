@@ -10,6 +10,9 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
 
 using namespace tbr;
 namespace fs = std::filesystem;
@@ -41,6 +44,15 @@ TEST_CASE("make turns captures into rendered movies, a thumbnail and a project",
     REQUIRE(movie.ok());
     CHECK(movie.info->video->width == 1080);
     CHECK(movie.info->video->height == 1080);
+    // A report beside the movie records how it was made and what the sound measured.
+    {
+        std::ifstream stream(options.folder / "TBR_Out-there_main_1x1-1080p_60fps_v01.json");
+        const std::string text((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+        CHECK(text.find("\"preset\": \"1x1-1080p\"") != std::string::npos);
+        CHECK(text.find("\"project\": \"Out there\"") != std::string::npos);
+        CHECK(text.find("\"loudness_lufs\": -14.0") != std::string::npos);
+        CHECK(text.find("\"draft\": true") != std::string::npos);
+    }
     std::string error;
     CHECK(media::loadImage(options.folder / "TBR_Out-there_thumbnail_v01.png", error).width == 1280);
 

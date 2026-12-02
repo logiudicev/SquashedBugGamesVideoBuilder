@@ -364,6 +364,7 @@ That writes into `out/Launch trailer/`:
 
 - one movie per shape (16:9, 9:16, 1:1, 4:5) at 1080p; add `--4k` for 4K, or pick with `--presets 16x9-2160p,9x16-1080p`
 - the box-art thumbnail
+- a small `.json` report beside each movie: settings, length, and the measured loudness and peak
 - the project file, which you can open in the editor to adjust anything and export again
 
 `--profile teaser` makes a 20-second cut and `--profile loop` a 12-second one; `--seed 2` gives a

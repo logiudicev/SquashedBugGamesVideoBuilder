@@ -310,8 +310,8 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 | FR-7.6 | Command line: one command (`tbr_studio make <files> -o <folder>`) goes from captures and a song to every format plus the thumbnail, with `--presets`, `--4k`, `--seed`, `--profile`. Exit code is non-zero on any failure, and one failed format does not stop the others. | Done |
 | FR-7.7 | Output is written to a temporary name and renamed when complete and verified, so a partial file is never mistaken for a finished one. Free disk space is checked first. | Atomic write done; disk-space check M7 |
 | FR-7.8 | File names follow a pattern, default `TBR_<cut>_<format>_<fps>fps_v<nn>.mp4`. Existing files are never overwritten without asking. | Done: a new version number is used instead |
-| FR-7.9 | An export report (JSON) beside each file: project, seed, program version, encoder settings, duration, measured loudness and peak. | M7 |
-| FR-7.10 | Poster frame export (PNG) from any frame, at any format, for thumbnails. | M7 |
+| FR-7.9 | An export report (JSON) beside each file: project, cut, seed, program version, format and encoder, duration, measured loudness and peak, warnings. | Done |
+| FR-7.10 | Poster frame export (PNG) from any frame, at any format, for thumbnails. | Done from the command line (`render --still N`); a button in the editor: M7 |
 | FR-7.11 | A box-art thumbnail (PNG, 1280 x 720 by default) written with every export: the game as a big-box release at an angle, built from the brand profile's key art, logo, colors and fonts, with an optional headline. Also `tbr_studio thumbnail`. | Done |
 
 ### FR-8 Diagnostics

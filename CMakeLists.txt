@@ -132,6 +132,8 @@ add_library(tbr_core STATIC
   src/core/OutputPreset.hpp
   src/core/PathText.hpp
   src/core/Random.hpp
+  src/core/ExportReport.cpp
+  src/core/ExportReport.hpp
   src/core/SafeZones.cpp
   src/core/SafeZones.hpp
   src/core/SpeedRamp.cpp
@@ -325,6 +327,7 @@ if(TBR_BUILD_TESTS)
     tests/test_cover_up.cpp
     tests/test_cube_lut.cpp
     tests/test_edit_session.cpp
+    tests/test_export_report.cpp
     tests/test_footage_analysis.cpp
     tests/test_frame_conform.cpp
     tests/test_framing.cpp
