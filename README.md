@@ -87,14 +87,30 @@ the badge of truth for the other two systems is the latest run there.
 
 ## 0. Or skip building: download a ready-made copy
 
-Every successful run of the checks on GitHub also packages the program. On the repository page
-open **Actions**, pick the latest green run, and under **Artifacts** download `tbr-studio-Windows`,
-`tbr-studio-macOS` or `tbr-studio-Linux`. Unpack it and run `tbr_studio` from the
+On the repository page open **Releases** and download the file for your computer from the
+latest release: `TBR-Trailer-Studio-linux.tar.gz`, `TBR-Trailer-Studio-windows.zip` or
+`TBR-Trailer-Studio-macos.tar.gz`. Unpack it and run `tbr_studio` from the
 `TBR-Trailer-Studio` folder; the fonts, brand profile and settings sit next to it.
 
+- **Linux:** it is built on Ubuntu 24.04 and needs that or something newer (Fedora 40,
+  Debian 13 and the like). Nothing has to be installed:
+
+  ```bash
+  tar xzf TBR-Trailer-Studio-linux.tar.gz
+  ```
+
+  ```bash
+  ./TBR-Trailer-Studio/tbr_studio
+  ```
+
+  If something looks wrong, `./TBR-Trailer-Studio/tbr_studio --doctor --gpu` prints what
+  the program found on the machine.
 - **macOS:** the copy is not signed, so the first time run `xattr -dr com.apple.quarantine TBR-Trailer-Studio`
   in Terminal, or right-click the program and choose Open.
-- **Linux:** it is built on Ubuntu 24.04 and needs that or something newer.
+
+For the very latest state between releases: every successful run of the checks also packages
+the program. Open **Actions**, pick the latest green run, and under **Artifacts** download
+`tbr-studio-Linux`, `tbr-studio-Windows` or `tbr-studio-macOS`.
 
 Artifacts are kept for 30 days. To change the program, build it yourself as described below.
 

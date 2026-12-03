@@ -13,6 +13,12 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # Publishing a release builds it and attaches the ready-to-run programs.
+  release:
+    types: [published]
+
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.head_ref || github.ref_name }}
@@ -195,3 +201,22 @@ jobs:
           name: studio-screenshot
           path: studio.png
           if-no-files-found: ignore
+
+  # For a published release: attach the ready-to-run programs to it.
+  attach:
+    name: Attach to the release
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: tbr-studio-*
+          merge-multiple: true
+      - name: Attach
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" TBR-Trailer-Studio-*.* --clobber --repo "$GITHUB_REPOSITORY"
