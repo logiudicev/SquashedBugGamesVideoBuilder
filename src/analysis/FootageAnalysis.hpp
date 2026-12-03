@@ -21,10 +21,11 @@ struct MaskRect {
 };
 
 struct FootageWindow {
-    float motion = 0;      ///< Average change between frames, 0 to 1 within this file.
+    float motion = 0;      ///< Change between frames once camera travel is taken out, 0 to 1 within this file.
+    float travel = 0;      ///< How steadily the camera is scrolling (running, walking on), 0 to 1.
     float flash = 0;       ///< Strongest sudden brightening (hit sparks, explosions), 0 to 1.
     float sound = 0;       ///< Strongest sudden rise in loudness, 0 to 1.
-    float intensity = 0;   ///< The three combined: the editor's measure of excitement.
+    float intensity = 0;   ///< Combined: the editor's measure of excitement. Hits count, travel does not.
     float centerX = 0.5f;  ///< Where the movement is, 0 (left) to 1 (right).
     float centerY = 0.5f;  ///< 0 (top) to 1 (bottom).
     float brightness = 0;  ///< Average picture brightness, 0 to 1.
@@ -33,7 +34,7 @@ struct FootageWindow {
 };
 
 struct FootageAnalysis {
-    static constexpr int kVersion = 2;  ///< Raise when the analysis changes, so caches are redone.
+    static constexpr int kVersion = 3;  ///< Raise when the analysis changes, so caches are redone.
     Time windowLength = Time{kTicksPerSecond / 4};
     std::vector<FootageWindow> windows;
     std::vector<MaskRect> masks;  ///< The masks the analysis was made with.

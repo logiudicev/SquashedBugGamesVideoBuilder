@@ -20,10 +20,12 @@ namespace fs = std::filesystem;
 
 constexpr int kWidth = 160, kHeight = 90;
 constexpr double kAnalysisRate = 15.0;  // pictures compared per second
+constexpr int kMaxShift = 16;           // the most camera travel looked for, in analysis pixels per picture
+constexpr double kFullTravel = 3.0;     // this much shift per picture is plain running
 
 /// Raw measurements for one window, before scaling to 0..1.
 struct Raw {
-    double motion = 0, flash = 0, sound = 0, weightX = 0, weightY = 0, weight = 0, brightness = 0, contrast = 0;
+    double motion = 0, flash = 0, sound = 0, weightX = 0, weightY = 0, weight = 0, brightness = 0, contrast = 0, shift = 0;
     int pictures = 0;
 };
 
@@ -212,12 +214,79 @@ AnalyzeResult analyzeFootage(const fs::path& file, const AnalyzeOptions& options
         const auto index = static_cast<std::size_t>(std::clamp<std::int64_t>(floorDiv(pts.ticks(), window.ticks()), 0, static_cast<std::int64_t>(windowCount) - 1));
         Raw& w = raw[index];
         if (!previous.empty()) {
+            // Camera travel: the sideways shift at which this picture best
+            // matches the last one. Running and walking on scroll the whole
+            // view; that is movement, but it is not action.
+            // Differences this small are compression noise; they would only
+            // blur the comparison between one shift and another.
+            const auto quiet = [](int difference) { return difference < 6 ? 0 : difference; };
+            int bestShift = 0;
+            double bestCost = 1e300, stillCost = 0.0;
+            for (int magnitude = 0; magnitude <= kMaxShift; ++magnitude) {
+                for (const int shift : {magnitude, -magnitude}) {
+                    if (magnitude == 0 && shift != 0) continue;
+                    std::int64_t cost = 0, counted = 0;
+                    const int x0 = std::max(0, shift), x1 = std::min(kWidth, kWidth + shift);
+                    // Every other row and column is plenty to find the shift.
+                    for (int y = 0; y < kHeight; y += 2) {
+                        const std::size_t row = static_cast<std::size_t>(y) * kWidth;
+                        for (int x = x0; x < x1; x += 2) {
+                            const std::size_t i = row + static_cast<std::size_t>(x), j = row + static_cast<std::size_t>(x - shift);
+                            if (!keep[i] || !keep[j]) continue;
+                            cost += quiet(std::abs(static_cast<int>(luma[i]) - static_cast<int>(previous[j])));
+                            ++counted;
+                        }
+                    }
+                    if (counted == 0) continue;
+                    // A shift must be clearly better than standing still to count.
+                    const double perPixel = static_cast<double>(cost) / static_cast<double>(counted);
+                    if (magnitude == 0) stillCost = perPixel;
+                    if (perPixel < bestCost) bestCost = perPixel, bestShift = shift;
+                }
+            }
+            // A shift must explain the change clearly better than a camera
+            // standing still does; otherwise a repeating background, or one
+            // large moving thing, would pass for travel.
+            if (bestCost > stillCost * 0.85) bestShift = 0;
+            // Travel moves the whole view. One big thing crossing a plain or
+            // repeating background can be "explained" by a shift too, so look
+            // region by region: the shift must help in most of the regions
+            // that changed, and a good part of the picture must have changed.
+            if (bestShift != 0) {
+                constexpr int kColumns = 8, kRows = 4;
+                int changed = 0, helped = 0;
+                for (int by = 0; by < kRows; ++by) {
+                    for (int bx = 0; bx < kColumns; ++bx) {
+                        std::int64_t still = 0, moved = 0, counted = 0;
+                        const int left = std::max(bx * kWidth / kColumns, std::max(0, bestShift));
+                        const int right = std::min((bx + 1) * kWidth / kColumns, std::min(kWidth, kWidth + bestShift));
+                        for (int y = by * kHeight / kRows; y < (by + 1) * kHeight / kRows; ++y) {
+                            const std::size_t row = static_cast<std::size_t>(y) * kWidth;
+                            for (int x = left; x < right; ++x) {
+                                const std::size_t i = row + static_cast<std::size_t>(x), j = row + static_cast<std::size_t>(x - bestShift);
+                                if (!keep[i] || !keep[j]) continue;
+                                still += quiet(std::abs(static_cast<int>(luma[i]) - static_cast<int>(previous[i])));
+                                moved += quiet(std::abs(static_cast<int>(luma[i]) - static_cast<int>(previous[j])));
+                                ++counted;
+                            }
+                        }
+                        if (counted == 0 || still < counted * 3) continue;  // nothing much changed here
+                        ++changed;
+                        if (moved * 100 < still * 85) ++helped;
+                    }
+                }
+                if (changed * 100 < kColumns * kRows * 30 || helped * 100 < changed * 50) bestShift = 0;
+            }
+            w.shift += std::abs(bestShift);
+            // What still changes with the travel taken out: the characters and effects.
             double change = 0, wx = 0, wy = 0;
+            const int x0 = std::max(0, bestShift), x1 = std::min(kWidth, kWidth + bestShift);
             for (int y = 0; y < kHeight; ++y) {
-                for (int x = 0; x < kWidth; ++x) {
+                for (int x = x0; x < x1; ++x) {
                     const std::size_t i = static_cast<std::size_t>(y) * kWidth + x;
-                    if (!keep[i]) continue;
-                    const int d = std::abs(static_cast<int>(luma[i]) - static_cast<int>(previous[i]));
+                    const std::size_t j = static_cast<std::size_t>(y) * kWidth + static_cast<std::size_t>(x - bestShift);
+                    if (!keep[i] || !keep[j]) continue;
+                    const int d = std::abs(static_cast<int>(luma[i]) - static_cast<int>(previous[j]));
                     if (d < 6) continue;  // below this is compression noise
                     change += d;
                     wx += d * (x + 0.5);
@@ -271,6 +340,7 @@ AnalyzeResult analyzeFootage(const fs::path& file, const AnalyzeOptions& options
     for (Raw& w : raw) {
         if (w.pictures > 0) {
             w.motion /= w.pictures;
+            w.shift /= w.pictures;
             w.brightness /= w.pictures;
             w.contrast /= w.pictures;
         }
@@ -290,7 +360,7 @@ AnalyzeResult analyzeFootage(const fs::path& file, const AnalyzeOptions& options
         out.motion = static_cast<float>(std::clamp(w.motion / motionTop, 0.0, 1.0));
         out.flash = static_cast<float>(std::clamp(w.flash / flashTop, 0.0, 1.0));
         out.sound = static_cast<float>(std::clamp(w.sound / soundTop, 0.0, 1.0));
-        out.intensity = 0.55f * out.motion + 0.20f * out.flash + 0.25f * out.sound;
+        out.travel = static_cast<float>(std::clamp(w.shift / kFullTravel, 0.0, 1.0));
         out.brightness = static_cast<float>(w.brightness);
         if (w.weight > 0) {
             out.centerX = static_cast<float>(std::clamp(w.weightX / w.weight, 0.0, 1.0));
@@ -301,6 +371,20 @@ AnalyzeResult analyzeFootage(const fs::path& file, const AnalyzeOptions& options
         const bool still = w.motion < 0.0002;
         const bool blank = w.brightness < 0.03 || w.contrast < 0.01;
         out.usable = w.pictures > 0 && !still && !blank;
+    }
+    // Excitement. A hit is heard and seen (a thump, a spark, bodies flying),
+    // so sound and flashes weigh as much as movement. Travel that goes on,
+    // judged over a second and a quarter, is running or walking on, and is
+    // marked down; a camera that only jolts with a blow is not, and a window
+    // with a clear hit in it keeps most of its score even while traveling.
+    for (std::size_t i = 0; i < windowCount; ++i) {
+        float sum = 0.0f;
+        int n = 0;
+        for (std::size_t j = i >= 2 ? i - 2 : 0; j <= std::min(windowCount - 1, i + 2); ++j) sum += analysis.windows[j].travel, ++n;
+        FootageWindow& out = analysis.windows[i];
+        const float steady = std::clamp((sum / static_cast<float>(n) - 0.15f) / 0.45f, 0.0f, 1.0f);
+        const float hit = std::max(out.flash, out.sound);
+        out.intensity = (0.40f * out.motion + 0.25f * out.flash + 0.35f * out.sound) * (1.0f - 0.8f * steady * (1.0f - 0.7f * hit));
     }
     // A window that borders a menu or a black stretch usually contains a few
     // frames of it. Give every unusable stretch a quarter second of margin
@@ -324,10 +408,10 @@ std::string analysisToJson(const FootageAnalysis& analysis) {
     root["window_ticks"] = analysis.windowLength.ticks();
     root["masks"] = nlohmann::ordered_json::array();
     for (const MaskRect& m : analysis.masks) root["masks"].push_back({m.x, m.y, m.width, m.height});
-    // One compact row per window: motion, flash, sound, intensity, x, y, brightness, usable.
+    // One compact row per window: motion, flash, sound, intensity, x, y, brightness, usable, travel.
     root["windows"] = nlohmann::ordered_json::array();
     for (const FootageWindow& w : analysis.windows) {
-        root["windows"].push_back({w.motion, w.flash, w.sound, w.intensity, w.centerX, w.centerY, w.brightness, w.usable ? 1 : 0});
+        root["windows"].push_back({w.motion, w.flash, w.sound, w.intensity, w.centerX, w.centerY, w.brightness, w.usable ? 1 : 0, w.travel});
     }
     return root.dump();
 }
@@ -356,6 +440,7 @@ AnalyzeResult analysisFromJson(std::string_view text) {
             w.centerY = row.at(5).get<float>();
             w.brightness = row.at(6).get<float>();
             w.usable = row.at(7).get<int>() != 0;
+            w.travel = row.at(8).get<float>();
             analysis.windows.push_back(w);
         }
         result.analysis = std::move(analysis);

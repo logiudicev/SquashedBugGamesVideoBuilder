@@ -13,6 +13,7 @@
 #include "platform/Resources.hpp"
 #include "core/BrandConfig.hpp"
 #include "core/Project.hpp"
+#include "analysis/FootageAnalysis.hpp"
 #include "analysis/HudDetect.hpp"
 #include "app/MakeAll.hpp"
 #include "core/ExportReport.hpp"
@@ -73,6 +74,10 @@ int main(int argc, char** argv) {
     std::string transcodeInput, transcodeOutput, transcodePreset = "16x9-1080p", transcodeEncoder;
     int transcodeFps = 60, transcodeQuality = 0;
     bool transcodeProRes = false, transcodeDraft = false, transcodePixelSharp = false;
+    std::string momentsFile;
+    CLI::App* momentsCommand = cli.add_subcommand("moments", "Show what the automatic editor sees in a capture: its best moments, and how each quarter second scores");
+    momentsCommand->add_option("file", momentsFile, "The capture to look at")->required();
+
     CLI::App* transcodeCommand = cli.add_subcommand(
         "transcode", "Convert one capture to an output format: conform the frame rate, fit the picture, keep sync");
     transcodeCommand->add_option("input", transcodeInput, "Source file")->required();
@@ -604,6 +609,29 @@ int main(int argc, char** argv) {
             return 1;
         }
         std::fputs(probed.info->describe().c_str(), stdout);
+        return 0;
+    }
+
+    if (*momentsCommand) {
+        const tbr::analysis::AnalyzeResult analyzed = tbr::analysis::analyzeFootage(tbr::pathFromUtf8(momentsFile));
+        if (!analyzed.ok()) {
+            std::fprintf(stderr, "%s\n", analyzed.error.c_str());
+            return 1;
+        }
+        const tbr::analysis::FootageAnalysis& footage = *analyzed.analysis;
+        std::printf("Best moments (the automatic editor cuts to these):\n");
+        int shown = 0;
+        for (const tbr::analysis::Moment& moment : tbr::analysis::findMoments(footage, tbr::Time::fromSecondsRounded(1.0))) {
+            std::printf("  %7.2f s   score %.2f\n", moment.peak.seconds(), moment.score);
+            if (++shown == 12) break;
+        }
+        std::printf("\n   time  score  movement  travel  flash  sound\n");
+        for (std::size_t i = 0; i < footage.windows.size(); ++i) {
+            const tbr::analysis::FootageWindow& w = footage.windows[i];
+            std::printf("%7.2f  %5.2f  %8.2f  %6.2f  %5.2f  %5.2f%s\n", static_cast<double>(i) * footage.windowLength.seconds(),
+                        static_cast<double>(w.intensity), static_cast<double>(w.motion), static_cast<double>(w.travel),
+                        static_cast<double>(w.flash), static_cast<double>(w.sound), w.usable ? "" : "   (not used: still or black)");
+        }
         return 0;
     }
 

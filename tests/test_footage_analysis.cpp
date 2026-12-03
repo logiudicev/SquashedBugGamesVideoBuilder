@@ -212,3 +212,93 @@ TEST_CASE("analysis is cached per file and per mask, and the cache round-trips e
     CHECK(third.analysis->windows == first.analysis->windows);
     CHECK_FALSE(analysisFromJson(R"({"version": 999})").ok());
 }
+
+TEST_CASE("running across the level is told apart from a fight", "[footage]") {
+    // 0-3 s: the camera scrolls steadily over a detailed level, with footsteps.
+    // 3-6 s: the camera holds while a fighter-sized box lunges about, with thumps.
+    Dir dir;
+    const fs::path file = dir.path / "brawl.mp4";
+    media::MovieSettings settings;
+    settings.width = kW;
+    settings.height = kH;
+    settings.frameRate = Rate{kFps, 1};
+    settings.speed = media::EncodeSpeed::Draft;
+    settings.quality = 14;
+    std::string error;
+    auto writer = media::MovieWriter::create(file, settings, error);
+    REQUIRE(writer);
+    // A level four screens wide with no repeating pattern: blocks of varying gray.
+    const int levelWidth = kW * 4;
+    std::vector<std::uint8_t> level(static_cast<std::size_t>(levelWidth) * kH);
+    std::uint32_t seed = 12345;
+    for (int by = 0; by < kH; by += 12) {
+        for (int bx = 0; bx < levelWidth; bx += 12) {
+            seed = seed * 1664525u + 1013904223u;
+            const auto value = static_cast<std::uint8_t>(40 + (seed >> 24) % 120);
+            for (int y = by; y < std::min(kH, by + 12); ++y) {
+                for (int x = bx; x < std::min(levelWidth, bx + 12); ++x) level[static_cast<std::size_t>(y) * levelWidth + x] = value;
+            }
+        }
+    }
+    media::Image image(kW, kH);
+    std::vector<float> audio;
+    for (int f = 0; f < 6 * kFps; ++f) {
+        const double t = static_cast<double>(f) / kFps;
+        const int scroll = std::min(f, 3 * kFps) * 6;  // 180 pixels a second, then still
+        for (int y = 0; y < kH; ++y) {
+            for (int x = 0; x < kW; ++x) {
+                std::uint8_t* px = image.at(x, y);
+                px[0] = px[1] = px[2] = level[static_cast<std::size_t>(y) * levelWidth + x + scroll];
+                px[3] = 255;
+            }
+        }
+        if (t >= 3.0) {
+            const double a = (t - 3.0) * 8.0;
+            const int cx = 160 + static_cast<int>(60 * std::cos(a)), cy = 110 + static_cast<int>(30 * std::sin(a * 1.7));
+            for (int y = cy - 24; y < cy + 24; ++y) {
+                for (int x = cx - 14; x < cx + 14; ++x) {
+                    std::uint8_t* px = image.at(x, y);
+                    px[0] = 250, px[1] = 60, px[2] = 40;
+                }
+            }
+        }
+        REQUIRE(writer->writeVideo(image));
+        audio.clear();
+        for (int n = 0; n < 48000 / kFps; ++n) {
+            const double at = t + static_cast<double>(n) / 48000.0;
+            // Soft footsteps while running; hard thumps twice a second in the fight.
+            const double phase = std::fmod(at, at < 3.0 ? 0.3 : 0.5);
+            const double level01 = at < 3.0 ? 0.05 : 0.8;
+            const auto v = static_cast<float>(level01 * std::exp(-phase * 30.0) * std::sin(2.0 * std::numbers::pi * 90.0 * phase));
+            audio.push_back(v);
+            audio.push_back(v);
+        }
+        REQUIRE(writer->writeAudio(audio));
+    }
+    REQUIRE(writer->finish());
+
+    const AnalyzeResult result = analyzeFootage(file);
+    INFO(result.error);
+    REQUIRE(result.ok());
+    const FootageAnalysis& a = *result.analysis;
+    REQUIRE(a.windows.size() == 24);
+    // Travel is seen while running (windows 1 to 10) and not during the fight (14 to 22).
+    for (std::size_t i = 1; i <= 10; ++i) {
+        INFO("window " << i);
+        CHECK(a.windows[i].travel > 0.6f);
+    }
+    for (std::size_t i = 14; i <= 22; ++i) {
+        INFO("window " << i);
+        CHECK(a.windows[i].travel < 0.2f);
+    }
+    // The fight scores far above the run, although the run changes far more of the picture.
+    const double run = a.intensityOver(Time::fromSecondsRounded(0.5), Time::fromSeconds(2));
+    const double fight = a.intensityOver(Time::fromSecondsRounded(3.5), Time::fromSeconds(2));
+    INFO("run " << run << ", fight " << fight);
+    CHECK(fight > run * 2.5);
+    // ...so the best moments are all in the fight.
+    const std::vector<Moment> moments = findMoments(a, Time::fromSeconds(1));
+    REQUIRE(moments.size() >= 2);
+    CHECK(moments[0].peak >= Time::fromSeconds(3));
+    CHECK(moments[1].peak >= Time::fromSeconds(3));
+}

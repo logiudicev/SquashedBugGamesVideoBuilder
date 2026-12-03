@@ -254,7 +254,7 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 
 | Id | Requirement | Status |
 | --- | --- | --- |
-| FR-3.1 | Each source is analyzed once at low resolution. For every quarter second: motion amount, flash intensity (sudden brightness change), audio transient strength, and where in the frame the activity is. | Done |
+| FR-3.1 | Each source is analyzed once at low resolution. For every quarter second: motion amount, flash intensity (sudden brightness change), audio transient strength, and where in the frame the activity is. | Done. Also measured: steady camera travel (running, walking on), which is taken out of the motion amount and marks a moment down unless a hit is heard or seen in it, so that shots are chosen for blows rather than for scrolling |
 | FR-3.2 | Ignore masks: rectangles excluded from analysis so that health bars, timers and counters do not register as action. Presets (none, top and bottom bars, corners) and a mask editor. Masks are stored per source and can be saved as a named preset for the game. | Analysis honors masks; presets (bars, corners) done; mask editor M7 |
 | FR-3.3 | Optional HUD crop: enlarge 100 % to 115 % on export to push edge-of-screen interface or debug text out of frame. | Done |
 | FR-3.3a | A HUD the game cannot hide: per-capture edge trims (the rest is enlarged to fill the frame) and up to 8 blur patches for elements too far in from the edge to trim. Both apply in every format, the preview and the export. | Done |
