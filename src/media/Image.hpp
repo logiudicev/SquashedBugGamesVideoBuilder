@@ -37,6 +37,7 @@ struct Image {
 enum class ScaleFilter {
     Smooth,      ///< Lanczos: for ordinary footage.
     PixelSharp,  ///< Nearest neighbor: for pixel art.
+    Fast,        ///< Bilinear, speed over exactness: for the live preview only.
 };
 
 /// How a source frame should be interpreted. Filled from MediaInfo, so that

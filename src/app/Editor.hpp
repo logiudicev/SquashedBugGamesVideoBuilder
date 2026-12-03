@@ -53,6 +53,10 @@ public:
 
     /// How much larger or smaller than normal the user wants the interface (1 = normal).
     [[nodiscard]] float interfaceZoom() const { return interfaceZoom_; }
+    /// True while the picture changes without the user doing anything
+    /// (playback, an edit being built, an export running). Otherwise the
+    /// window only needs redrawing when something is clicked or typed.
+    [[nodiscard]] bool animating() const { return playing_ || autoEditWanted_ || autoEdit_.running.load() || exports_.busy(); }
 
     [[nodiscard]] const BrandConfig* brand() const { return brand_.ok() ? &*brand_.config : nullptr; }
     [[nodiscard]] std::string windowTitle() const;

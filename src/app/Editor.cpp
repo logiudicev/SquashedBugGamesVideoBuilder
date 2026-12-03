@@ -423,6 +423,8 @@ void Editor::ensureRenderer() {
     const double scale = static_cast<double>(kPreviewLongSide) / std::max(options.preset.width, options.preset.height);
     options.preset.width = std::max(2, static_cast<int>(std::lround(options.preset.width * scale / 2.0)) * 2);
     options.preset.height = std::max(2, static_cast<int>(std::lround(options.preset.height * scale / 2.0)) * 2);
+    // Footage is handled at the size it is shown, not the size it was recorded.
+    options.sourceHeightLimit = std::max(540, options.preset.height);
     auto renderer = std::make_unique<CutRenderer>(session_.project(), *brand_.config, options);
     if (std::string error = renderer->prepare(); !error.empty()) {
         previewError_ = error;
@@ -1960,7 +1962,13 @@ void Editor::finishAutoEdit() {
         return;
     }
     if (session_.revision() != autoEdit_.revisionAtStart) {
-        status("The project changed while the edit was being made; press Generate again.", true);
+        // More footage or other music arrived meanwhile: make the edit again
+        // with everything, without being asked. Hand-made timelines are not touched.
+        if (cutIsAutomatic()) {
+            autoEditWanted_ = true;
+        } else {
+            status("The project changed while the edit was being made; press Generate again.", true);
+        }
         return;
     }
     if (!session_.applyAutoEdit(result.cut, result.musicIn, autoEdit_.seed)) {
@@ -1974,6 +1982,7 @@ void Editor::finishAutoEdit() {
     selectedEndCard_ = false;
     frame_ = 0;
     status("New edit made: " + std::to_string(result.cut.clips.size()) + " shots");
+    autoPlay_ = true;  // show the result straight away
 }
 
 void Editor::autoEditPanel() {
