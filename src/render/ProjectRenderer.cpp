@@ -199,7 +199,7 @@ public:
         if (music_) {
             const std::size_t got = music_->read(scratch_.data(), count);
             if (!music_->error().empty()) return music_->error();
-            const float gain = decibelsToGain(project_.musicGainDb);
+            const float gain = project_.muted.music ? 0.0f : decibelsToGain(project_.musicGainDb);
             // The music fades over the last second and a half rather than stopping dead.
             const std::int64_t last = audioIndexOfFrame(cut_->totalFrames());
             constexpr std::int64_t kFadeOut = 72000;
@@ -224,7 +224,7 @@ public:
                 }
                 const std::size_t got = player.audio->read(scratch_.data(), count);
                 if (!player.audio->error().empty()) return player.audio->error();
-                const float gain = decibelsToGain(clip->gameAudioGainDb + project_.gameSoundGainDb);
+                const float gain = project_.muted.gameSound ? 0.0f : decibelsToGain(clip->gameAudioGainDb + project_.gameSoundGainDb);
                 // A 5 ms fade at each end of the clip prevents clicks at cuts.
                 constexpr std::int64_t kFade = 240;
                 for (std::size_t i = 0; i < got; ++i) {
@@ -242,6 +242,7 @@ public:
             const audio::SfxSound& sound = effectSound(e);
             const std::int64_t start = audioIndexOfFrame(effect.timelineFrame) - sound.anchor;
             const std::int64_t from = std::max(begin, start), to = std::min(end, start + sound.frames());
+            if (project_.muted.effects) break;
             const float gain = decibelsToGain(effect.gainDb + project_.effectsGainDb);
             for (std::int64_t at = from; at < to; ++at) {
                 const auto in = static_cast<std::size_t>(at - start), o = static_cast<std::size_t>(at - begin);
@@ -251,6 +252,7 @@ public:
         }
         // The user's own sounds on the timeline: read as streams, each from its start.
         for (const AudioClip& sound : cut_->audioClips) {
+            if (project_.muted.sounds) break;
             const std::int64_t clipBegin = audioIndexOfFrame(sound.timelineFrame), clipEnd = audioIndexOfFrame(sound.endFrame());
             const std::int64_t from = std::max(begin, clipBegin), to = std::min(end, clipEnd);
             if (from >= to) continue;
@@ -273,7 +275,7 @@ public:
             const auto wanted = static_cast<std::size_t>(to - from);
             const std::size_t got = extra.reader->read(scratch_.data(), wanted);
             extra.next = from + static_cast<std::int64_t>(got);
-            const float gain = decibelsToGain(sound.gainDb);
+            const float gain = decibelsToGain(sound.gainDb + project_.soundsGainDb);
             constexpr std::int64_t kFade = 240;  // 5 ms at each end, against clicks
             std::vector<float>& into = sound.duckMusic ? effectsMix_ : out;
             for (std::size_t i = 0; i < got; ++i) {

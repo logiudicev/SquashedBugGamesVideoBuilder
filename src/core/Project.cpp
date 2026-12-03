@@ -231,6 +231,11 @@ Project readProject(const Node& root, const fs::path& baseDir) {
         mix.requireObject();
         project.gameSoundGainDb = mix.number("game_sound_gain_db", -96.0, 24.0, 0.0);
         project.effectsGainDb = mix.number("effects_gain_db", -96.0, 24.0, 0.0);
+        project.soundsGainDb = mix.number("sounds_gain_db", -96.0, 24.0, 0.0);
+        project.muted.music = mix.boolean("mute_music", false);
+        project.muted.gameSound = mix.boolean("mute_game_sound", false);
+        project.muted.effects = mix.boolean("mute_effects", false);
+        project.muted.sounds = mix.boolean("mute_sounds", false);
     }
     if (root.has("music")) {
         const Node music = root.at("music");
@@ -394,7 +399,7 @@ const Cut* Project::findCut(const std::string& id) const {
 
 std::string validateProject(const Project& project) {
     if (!project.frameRate.exact()) return "frame_rate is not a supported frame rate";
-    for (const double level : {project.gameSoundGainDb, project.effectsGainDb}) {
+    for (const double level : {project.gameSoundGainDb, project.effectsGainDb, project.soundsGainDb}) {
         if (!(level >= -96.0 && level <= 24.0)) return "mix levels must be between -96 and 24 dB";
     }
     if (project.sounds.size() > kMaxProjectSounds) return "there may be at most " + std::to_string(kMaxProjectSounds) + " sounds";
@@ -544,7 +549,13 @@ std::string projectToJson(const Project& project, const fs::path& baseDir) {
     root["name"] = project.name;
     root["frame_rate"] = {project.frameRate.num, project.frameRate.den};
     root["seed"] = project.seed;
-    root["mix"] = {{"game_sound_gain_db", project.gameSoundGainDb}, {"effects_gain_db", project.effectsGainDb}};
+    root["mix"] = {{"game_sound_gain_db", project.gameSoundGainDb}, {"effects_gain_db", project.effectsGainDb},
+                   {"sounds_gain_db", project.soundsGainDb}};
+    // Mutes are written only when set, so ordinary files stay short.
+    if (project.muted.music) root["mix"]["mute_music"] = true;
+    if (project.muted.gameSound) root["mix"]["mute_game_sound"] = true;
+    if (project.muted.effects) root["mix"]["mute_effects"] = true;
+    if (project.muted.sounds) root["mix"]["mute_sounds"] = true;
     root["music"] = {{"file", relativeTo(project.music, baseDir)},
                      {"gain_db", project.musicGainDb},
                      {"in_ticks", project.musicIn.ticks()},

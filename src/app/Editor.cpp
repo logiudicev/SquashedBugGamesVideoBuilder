@@ -1338,6 +1338,36 @@ void Editor::projectInspector() {
         changed |= ImGui::SliderFloat("Effects", &effects, -40.0f, 12.0f, "%+.1f dB");
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Raises or lowers all whooshes, impacts and risers at once.\nThe finished mix is still brought to -14 LUFS on export.");
         if (changed) session_.setMix(game, effects, true);
+        float sounds = static_cast<float>(project.soundsGainDb);
+        if (ImGui::SliderFloat("Your sounds", &sounds, -40.0f, 12.0f, "%+.1f dB")) session_.setSoundsGain(sounds, true);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Raises or lowers every sound you put on the timeline with Add sound...\nEach one also has its own level.");
+
+        // Silence a part, or hear one part alone, to judge the mix.
+        MixMutes muted = project.muted;
+        const std::pair<const char*, bool MixMutes::*> parts[] = {
+            {"Music", &MixMutes::music}, {"Game sound", &MixMutes::gameSound}, {"Effects", &MixMutes::effects}, {"Your sounds", &MixMutes::sounds}};
+        ImGui::TextDisabled("Silence a part, or hear one alone:");
+        if (ImGui::BeginTable("mutes", 3, ImGuiTableFlags_SizingFixedFit)) {
+            for (const auto& [label, member] : parts) {
+                ImGui::PushID(label);
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::AlignTextToFramePadding();
+                if (muted.*member) ImGui::TextDisabled("%s", label); else ImGui::TextUnformatted(label);
+                ImGui::TableNextColumn();
+                ImGui::Checkbox("Mute", &(muted.*member));
+                ImGui::TableNextColumn();
+                bool alone = !(muted.*member);
+                for (const auto& other : parts) alone = alone && (other.second == member || muted.*(other.second));
+                if (ImGui::SmallButton(alone ? "Hear all" : "Only this")) {
+                    for (const auto& other : parts) muted.*(other.second) = !alone && other.second != member;
+                }
+                ImGui::PopID();
+            }
+            ImGui::EndTable();
+        }
+        if (muted != project.muted) session_.setMuted(muted);
+        if (project.muted.any()) ImGui::TextColored(kErrorColor, "Muted parts are also left out of exports.");
     }
     soundsSection();
 
@@ -1760,6 +1790,15 @@ void Editor::exportPanel() {
 
     const bool empty = session_.cut().clips.empty();
     ImGui::BeginDisabled(empty);
+    if (session_.project().muted.any()) {
+        const MixMutes& muted = session_.project().muted;
+        std::string parts;
+        for (const auto& [label, on] : {std::pair{"music", muted.music}, std::pair{"game sound", muted.gameSound},
+                                        std::pair{"effects", muted.effects}, std::pair{"your sounds", muted.sounds}}) {
+            if (on) parts += (parts.empty() ? "" : ", ") + std::string(label);
+        }
+        ImGui::TextColored(kErrorColor, "Muted, and left out of the export: %s", parts.c_str());
+    }
     if (ImGui::Button("Export", ImVec2(ImGui::GetFontSize() * 8, 0))) {
         std::vector<OutputPreset> chosen;
         for (std::size_t i = 0; i < presets.size(); ++i) {

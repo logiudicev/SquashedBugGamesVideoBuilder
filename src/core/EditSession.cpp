@@ -507,6 +507,19 @@ bool EditSession::setMix(double gameSoundGainDb, double effectsGainDb, bool coal
     return commit();
 }
 
+bool EditSession::setSoundsGain(double gainDb, bool coalesce) {
+    begin("Change levels", coalesce);
+    project_.soundsGainDb = gainDb;
+    return commit();
+}
+
+bool EditSession::setMuted(const MixMutes& muted) {
+    if (project_.muted == muted) return true;
+    begin("Mute or unmute", false);
+    project_.muted = muted;
+    return commit();
+}
+
 bool EditSession::setMusic(const fs::path& file, double gainDb, Time musicIn, bool coalesce) {
     begin("Change music", coalesce);
     project_.music = file;

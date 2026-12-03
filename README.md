@@ -357,6 +357,10 @@ Adjusting by hand:
   and risers. Drag a tick to move it, click it for its kind and level, press Delete to
   remove it, and use **Add effect** to put a new one at the playhead. An effect you
   place or change is kept when the automatic edit is re-rolled.
+- **Judging the mix:** with nothing selected, the Inspector has a level for the music,
+  the game sound, the effects and your own sounds, and under them **Mute** and
+  **Only this** for each. Muted parts are left out of exports too, and the Export panel
+  says so in red.
 - **Add text** puts a callout at the playhead; click it to edit the words, style,
   position and timing. With nothing selected the Inspector shows the project: name,
   music, end card.

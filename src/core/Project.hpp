@@ -176,6 +176,16 @@ inline constexpr std::size_t kMaxProjectSounds = 64;
 /// The kind with that name (see sfxKindName), if there is one.
 [[nodiscard]] std::optional<SfxKind> sfxKindFromName(std::string_view name);
 
+/// Parts of the sound track that are silenced, in the preview and in exports.
+struct MixMutes {
+    bool music = false;
+    bool gameSound = false;
+    bool effects = false;
+    bool sounds = false;  ///< The user's own sounds on the timeline.
+    [[nodiscard]] bool any() const { return music || gameSound || effects || sounds; }
+    bool operator==(const MixMutes&) const = default;
+};
+
 /// Any sound file placed on the timeline: a voice-over, a stinger, a one-off
 /// effect. It plays at normal speed from its start.
 struct AudioClip {
@@ -238,6 +248,8 @@ struct Project {
     /// sound from the captures, and the trailer effects (whooshes, impacts).
     double gameSoundGainDb = 0.0;
     double effectsGainDb = 0.0;
+    double soundsGainDb = 0.0;       ///< The user's own sounds on the timeline.
+    MixMutes muted;
     Time musicIn{};                  ///< Where in the track the edit starts.
     MusicCredit musicCredit;
     std::vector<ProjectSource> sources;

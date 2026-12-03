@@ -122,6 +122,10 @@ public:
     bool addSound(SfxKind kind, const std::filesystem::path& file);
     bool removeSound(std::size_t index);
     bool setMix(double gameSoundGainDb, double effectsGainDb, bool coalesce = false);
+    /// Overall level of the user's own sounds on the timeline.
+    bool setSoundsGain(double gainDb, bool coalesce = false);
+    /// Which parts of the sound track are silenced.
+    bool setMuted(const MixMutes& muted);
     bool setMusicCredit(const MusicCredit& credit, bool coalesce = false);
     bool setName(const std::string& name);
 

@@ -294,3 +294,28 @@ TEST_CASE("sound effects are placed, moved and removed by hand", "[project][soun
     session.undo();
     CHECK(session.cut().soundEffects.size() == 3);
 }
+
+TEST_CASE("parts of the sound track can be muted, and that is kept with the project", "[project][sound]") {
+    const fs::path folder = freshFolder("tbr_project_mute_test");
+    EditSession session;
+    session.newProject();
+    CHECK_FALSE(session.project().muted.any());
+    MixMutes muted;
+    muted.music = true;
+    muted.sounds = true;
+    REQUIRE(session.setMuted(muted));
+    REQUIRE(session.setSoundsGain(-4.5));
+    CHECK_FALSE(session.setSoundsGain(99.0));
+    CHECK(session.project().soundsGainDb == -4.5);
+
+    REQUIRE_FALSE(session.saveAs(folder / "p.tbrproj"));
+    const ProjectLoadResult loaded = loadProject(folder / "p.tbrproj");
+    REQUIRE(loaded.ok());
+    CHECK(loaded.project->muted == muted);
+    CHECK(loaded.project->soundsGainDb == -4.5);
+
+    session.undo();  // the level
+    session.undo();  // the mutes
+    CHECK_FALSE(session.project().muted.any());
+    fs::remove_all(folder);
+}
