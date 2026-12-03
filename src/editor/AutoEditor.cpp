@@ -394,16 +394,19 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
         // on its own: the crop that holds the most of the action. (Captures
         // are taken to be 16:9; for other shapes the aim is still sensible.)
         for (const auto& [shape, aspect] : {std::pair{"9:16", 9.0 / 16.0}, std::pair{"1:1", 1.0}, std::pair{"4:5", 4.0 / 5.0}}) {
-            // A tall frame cut from a wide picture leaves the characters small,
-            // with empty scenery above them: push in a little, at the height
-            // where the action is. Wider shapes keep the whole height.
-            const double zoom = aspect < 0.7 ? 1.25 : 1.0;
-            const double cropWidth = aspect / (16.0 / 9.0) / zoom;
+            // Filling a phone-shaped frame from a wide capture means enlarging
+            // a narrow strip of it about two times over, which looks soft and
+            // grainy. So the tall shape shows a wider piece of the picture at
+            // close to its own sharpness, across the full width of the frame,
+            // over a blurred copy that fills the rest. Wider shapes are cropped
+            // to fill the frame; they need little enlarging.
+            const bool tall = aspect < 0.7;
+            const double cropWidth = tall ? 1.0 / kTallZoom : aspect / (16.0 / 9.0);
             Framing framing;
-            framing.mode = FramingMode::Fill;
-            framing.zoom = zoom;
+            framing.mode = tall ? FramingMode::BlurFit : FramingMode::Fill;
+            framing.zoom = tall ? kTallZoom : 1.0;
             framing.centerX = std::clamp(sources[bestSource].analysis->heroCropCenterOver(bestIn, length, cropWidth), cropWidth / 2.0, 1.0 - cropWidth / 2.0);
-            framing.centerY = zoom > 1.0 ? std::clamp(sources[bestSource].analysis->actionHeight(), 0.5 / zoom, 1.0 - 0.5 / zoom) : 0.5;
+            framing.centerY = 0.5;
             // Follow the hero through the shot where the capture has one to follow.
             const analysis::FootageAnalysis& footage = *sources[bestSource].analysis;
             const std::int64_t shotFrames = slot.end - slot.start;

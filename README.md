@@ -365,8 +365,10 @@ Adjusting by hand:
   says so in red.
 - **Vertical, square and portrait videos follow the hero.** The automatic edit finds the
   player's character in each capture and moves the crop with them through every shot;
-  vertical video is also pushed in a little at the height of the action, so the
-  characters fill the frame. Click a shot to see **Following the hero** under Framing;
+  phone-shaped (9:16) video shows a wide, sharp piece of the picture across the
+  full width over a blurred copy that fills the rest, because filling the whole
+  tall frame would enlarge the footage more than two times and look soft. To fill
+  the frame anyway, click a shot and set **Mode** to **Fill the frame**. Click a shot to see **Following the hero** under Framing;
   **Stop following** holds the crop still so you can place it by hand.
 - **Add text** puts a callout at the playhead; click it to edit the words, style,
   position and timing. With nothing selected the Inspector shows the project: name,

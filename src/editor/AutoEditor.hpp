@@ -21,6 +21,12 @@ enum class PacingProfile {
     Loop,     ///< About 12 s: constant energy, for feeds that replay.
 };
 
+/// How far the automatic edit enlarges the picture in a 9:16 frame, as a
+/// multiple of "the whole width fits". At 2.2 a 1080p capture is shown at
+/// 1.24 times its own size in a 1080 x 1920 frame: still sharp, and the
+/// picture takes up well over half the height.
+inline constexpr double kTallZoom = 2.2;
+
 struct AutoEditSource {
     std::string id;                       ///< The project source id.
     const analysis::FootageAnalysis* analysis = nullptr;
