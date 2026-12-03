@@ -22,13 +22,6 @@ struct Slot {
     int locked = -1;      ///< Index into the kept cut's clips, or -1.
 };
 
-struct Candidate {
-    std::size_t source = 0;
-    Time peak{};
-    double score = 0;
-    bool used = false;
-};
-
 struct UsedRange {
     std::size_t source;
     Time start, end;
@@ -82,32 +75,6 @@ double wantedIntensity(PacingProfile profile, double progress, double energy) {
 bool overlaps(const std::vector<UsedRange>& used, std::size_t source, Time start, Time end) {
     for (const UsedRange& range : used) {
         if (range.source == source && start < range.end && range.start < end) return true;
-    }
-    return false;
-}
-
-/// Finds an in-point for a shot that uses `length` of footage and shows
-/// `peak`, lies wholly in usable footage and overlaps nothing already used.
-/// `lead` is how far into the shot the peak should fall (a third of the way
-/// for an ordinary shot, so the action lands just after the cut; the slow
-/// section for a speed ramp). If that does not fit, nearby positions are tried.
-bool placeAround(const FootageAnalysis& footage, const std::vector<UsedRange>& used, std::size_t source, Time peak,
-                 Time length, Time lead, Time& in) {
-    const Time step = footage.windowLength;
-    const Time ideal = peak - lead;
-    for (int attempt = 0; attempt < 13; ++attempt) {
-        // 0, +1, -1, +2, -2, ... quarter seconds from the ideal position.
-        const std::int64_t offset = attempt == 0 ? 0 : (attempt % 2 == 1 ? (attempt + 1) / 2 : -(attempt / 2));
-        Time candidate = ideal + step * offset;
-        if (candidate < Time{}) candidate = Time{};
-        if (candidate + length > footage.duration()) candidate = footage.duration() - length;
-        if (candidate < Time{}) return false;
-        // The peak must still be inside the shot.
-        if (peak < candidate || peak >= candidate + length) continue;
-        if (!footage.usableOver(candidate, length)) continue;
-        if (overlaps(used, source, candidate, candidate + length)) continue;
-        in = candidate;
-        return true;
     }
     return false;
 }
@@ -299,21 +266,34 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
     }
 
     // --- the footage to choose from --------------------------------------------------
-    std::vector<Candidate> candidates;
+    // Every stretch of every capture is a possible shot; what counts is how
+    // much is happening in it. `topIntensity` is what this footage's action
+    // looks like: the level only its busiest tenth exceeds (one bright flash
+    // must not set the bar for everything else).
     std::vector<UsedRange> used;
     bool anyUsable = false;
-    for (std::size_t s = 0; s < sources.size(); ++s) {
-        if (!sources[s].analysis) continue;
-        for (const analysis::FootageWindow& window : sources[s].analysis->windows) anyUsable = anyUsable || window.usable;
-        for (const Moment& moment : analysis::findMoments(*sources[s].analysis, Time::fromSecondsRounded(1.0))) {
-            candidates.push_back({s, moment.peak, moment.score, false});
+    double topIntensity = 0;
+    {
+        std::vector<float> levels;
+        for (const AutoEditSource& source : sources) {
+            if (!source.analysis) continue;
+            for (const analysis::FootageWindow& window : source.analysis->windows) {
+                if (window.usable) levels.push_back(window.intensity);
+            }
+        }
+        anyUsable = !levels.empty();
+        if (anyUsable) {
+            const auto tenth = levels.begin() + static_cast<std::ptrdiff_t>((levels.size() - 1) * 9 / 10);
+            std::nth_element(levels.begin(), tenth, levels.end());
+            topIntensity = *tenth;
         }
     }
-    if (!anyUsable || candidates.empty()) {
+    if (!anyUsable) {
         result.error = sources.empty() ? "add some footage first"
                                        : "no usable footage was found: everything looks like a still screen or is black";
         return result;
     }
+    topIntensity = std::max(topIntensity, 1e-6);
     if (kept) {
         // Footage already shown by locked clips is off limits.
         for (const Clip& clip : kept->clips) {
@@ -325,21 +305,10 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
             }
         }
     }
-    // Rank the candidates within this set of footage, so "the best we have"
-    // scores 1 whatever the absolute numbers are.
-    {
-        std::vector<double> scores;
-        for (const Candidate& c : candidates) scores.push_back(c.score);
-        std::sort(scores.begin(), scores.end());
-        for (Candidate& c : candidates) {
-            const auto rank = std::lower_bound(scores.begin(), scores.end(), c.score) - scores.begin();
-            c.score = scores.size() > 1 ? static_cast<double>(rank) / static_cast<double>(scores.size() - 1) : 1.0;
-        }
-    }
-
     // --- fill the slots -----------------------------------------------------------------
-    // The most demanding shots choose first, so the best moments land on the
-    // music's peaks instead of being spent early.
+    // Every shot takes the most action-packed footage still unused. The most
+    // demanding shots choose first, so the very best moments land on the
+    // music's peaks; calmer stretches are used only when the action runs out.
     std::vector<std::size_t> order;
     std::vector<double> want(slots.size(), 0.0);
     for (std::size_t i = 0; i < slots.size(); ++i) {
@@ -366,51 +335,55 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
 
     std::vector<Clip> filled(slots.size());
     std::vector<int> slotSource(slots.size(), -1);
-    bool reusedFootage = false;
     int unfilled = 0;
+    std::vector<double> action(slots.size(), -1.0);  // of each chosen shot, as a share of the footage's best
     for (const std::size_t index : order) {
         const Slot& slot = slots[index];
         const std::int64_t frames = slot.end - slot.start;
         const SpeedRamp& ramp = ramps[index];
-        // How much footage the shot consumes, and where in it the peak belongs.
+        // How much footage the shot consumes, and where in it the peak belongs:
+        // a third of the way in, so the hit lands just after the cut, or in
+        // the slow section of a speed ramp.
         const Time length = sourceSpan(rate, frames, ramp, frames);
         const Time lead = ramp.enabled ? sourceSpan(rate, frames, ramp, ramp.slowAtFrame) : Time{length.ticks() / 3};
-        double bestCost = 1e9;
-        std::size_t best = candidates.size();
+        double bestScore = -1e9, bestAction = 0;
+        std::size_t bestSource = sources.size();
         Time bestIn{};
-        for (int pass = 0; pass < 2 && best == candidates.size(); ++pass) {
-            // Second pass: every moment has been used once; allow a second
-            // shot from near a used moment, still without repeating frames.
-            for (std::size_t c = 0; c < candidates.size(); ++c) {
-                Candidate& candidate = candidates[c];
-                if (candidate.used && pass == 0) continue;
-                const FootageAnalysis& footage = *sources[candidate.source].analysis;
-                Time in;
-                if (!placeAround(footage, used, candidate.source, candidate.peak, length, lead, in)) continue;
-                double cost = std::fabs(candidate.score - want[index]);
-                // Avoid the same capture twice in a row: neighbors on the timeline.
-                if (index > 0 && slotSource[index - 1] == static_cast<int>(candidate.source)) cost += 0.2;
-                if (index + 1 < slots.size() && slotSource[index + 1] == static_cast<int>(candidate.source)) cost += 0.2;
-                cost += random.range(0.0, 0.12);  // the seed's say in the matter
-                if (cost < bestCost) {
-                    bestCost = cost;
-                    best = c;
+        for (std::size_t s = 0; s < sources.size(); ++s) {
+            if (!sources[s].analysis) continue;
+            const FootageAnalysis& footage = *sources[s].analysis;
+            if (footage.windows.empty() || footage.windowLength <= Time{}) continue;
+            for (Time in{}; in + length <= footage.duration(); in = in + footage.windowLength) {
+                if (!footage.usableOver(in, length) || overlaps(used, s, in, in + length)) continue;
+                const std::size_t firstWindow = footage.windowAt(in), lastWindow = footage.windowAt(in + length - Time{1});
+                double sum = 0;
+                for (std::size_t w = firstWindow; w <= lastWindow; ++w) sum += footage.windows[w].intensity;
+                const double mean = sum / static_cast<double>(lastWindow - firstWindow + 1);
+                const double atPeak = footage.windows[footage.windowAt(in + lead)].intensity;
+                const double shotAction = (0.5 * mean + 0.5 * atPeak) / topIntensity;
+                double score = shotAction;
+                // Prefer not to show the same capture twice in a row, when the action is about equal.
+                if (index > 0 && slotSource[index - 1] == static_cast<int>(s)) score -= 0.05;
+                if (index + 1 < slots.size() && slotSource[index + 1] == static_cast<int>(s)) score -= 0.05;
+                score += random.range(0.0, 0.06);  // the seed's say in the matter
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestAction = shotAction;
+                    bestSource = s;
                     bestIn = in;
                 }
             }
-            if (best == candidates.size() && pass == 0) reusedFootage = true;
         }
-        if (best == candidates.size()) {
+        if (bestSource == sources.size()) {
             ++unfilled;
             continue;
         }
-        Candidate& chosen = candidates[best];
-        chosen.used = true;
-        used.push_back({chosen.source, bestIn, bestIn + length});
-        slotSource[index] = static_cast<int>(chosen.source);
+        used.push_back({bestSource, bestIn, bestIn + length});
+        slotSource[index] = static_cast<int>(bestSource);
+        action[index] = bestAction;
 
         Clip& clip = filled[index];
-        clip.source = sources[chosen.source].id;
+        clip.source = sources[bestSource].id;
         clip.sourceIn = bestIn;
         clip.durationFrames = slot.end - slot.start;
         clip.ramp = ramp;
@@ -429,10 +402,10 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
             Framing framing;
             framing.mode = FramingMode::Fill;
             framing.zoom = zoom;
-            framing.centerX = std::clamp(sources[chosen.source].analysis->heroCropCenterOver(bestIn, length, cropWidth), cropWidth / 2.0, 1.0 - cropWidth / 2.0);
-            framing.centerY = zoom > 1.0 ? std::clamp(sources[chosen.source].analysis->actionHeight(), 0.5 / zoom, 1.0 - 0.5 / zoom) : 0.5;
+            framing.centerX = std::clamp(sources[bestSource].analysis->heroCropCenterOver(bestIn, length, cropWidth), cropWidth / 2.0, 1.0 - cropWidth / 2.0);
+            framing.centerY = zoom > 1.0 ? std::clamp(sources[bestSource].analysis->actionHeight(), 0.5 / zoom, 1.0 - 0.5 / zoom) : 0.5;
             // Follow the hero through the shot where the capture has one to follow.
-            const analysis::FootageAnalysis& footage = *sources[chosen.source].analysis;
+            const analysis::FootageAnalysis& footage = *sources[bestSource].analysis;
             const std::int64_t shotFrames = slot.end - slot.start;
             double sum = 0;
             for (std::int64_t f = 0;; f += Framing::kFollowStep) {
@@ -488,8 +461,14 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
     if (unfilled > 0) {
         result.notes.push_back("There was not enough usable footage for " + std::to_string(unfilled) +
                                " of the shots, so the edit is shorter or some shots run longer. Add more footage.");
-    } else if (reusedFootage) {
-        result.notes.push_back("Some captures are used more than once (never the same frames). More footage gives more variety.");
+    } else {
+        // Shots well below the footage's action level are filler: say so, plainly.
+        const auto quiet = std::count_if(action.begin(), action.end(), [](double a) { return a >= 0.0 && a < 0.75; });
+        const auto chosen = std::count_if(action.begin(), action.end(), [](double a) { return a >= 0.0; });
+        if (quiet > 0) {
+            result.notes.push_back(std::to_string(quiet) + " of the " + std::to_string(chosen) +
+                                   " shots are quieter moments: the footage ran out of action. Add more fight footage, or make a shorter edit.");
+        }
     }
 
     // --- transitions: hard cuts by default; an effect where the pace changes -------------
