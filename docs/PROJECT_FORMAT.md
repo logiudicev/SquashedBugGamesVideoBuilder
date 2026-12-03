@@ -115,6 +115,7 @@ Framing:
 | --- | --- | --- |
 | `mode` | `fill` (crop to fill), `blur_fit` (whole picture over a blurred copy), `fit` (whole picture over black) | `fill` |
 | `center_x`, `center_y` | 0 to 1: which part of the picture the crop is centered on | `0.5` |
+| `follow_x` | The crop following a subject: a list of positions across the picture (0 to 1), one for every sixth frame of the clip from its first frame. The crop glides between them. When present it replaces `center_x` | none |
 | `zoom` | 1 to 8: crop further in | `1.0` |
 
 A source within 0.2 % of the project's frame rate (59.94 fps in a 60 fps project) is

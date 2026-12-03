@@ -32,6 +32,14 @@ struct Framing {
     double centerX = 0.5;  ///< 0 = left edge of the source, 1 = right edge.
     double centerY = 0.5;  ///< 0 = top, 1 = bottom.
     double zoom = 1.0;     ///< 1 = just fills (or fits); larger crops further in.
+    /// Following a subject: where the crop is centered across the picture at
+    /// every kFollowStep-th frame of the clip, from its first frame. Empty
+    /// means the crop stays at centerX. Between the points the crop glides.
+    std::vector<double> follow;
+    static constexpr int kFollowStep = 6;
+    static constexpr std::size_t kMaxFollowPoints = 4000;
+    /// The crop's center across the picture at a frame of the clip.
+    [[nodiscard]] double centerXAt(std::int64_t frameInClip) const;
     bool operator==(const Framing&) const = default;
 };
 

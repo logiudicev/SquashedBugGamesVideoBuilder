@@ -645,12 +645,13 @@ int main(int argc, char** argv) {
                 std::printf("No part of the picture stands out as the hero's place; crops follow the action.\n");
             }
         }
-        std::printf("\n   time  score  movement  travel  flash  sound\n");
+        std::printf("\n   time  score  movement  travel  flash  sound   hero\n");
         for (std::size_t i = 0; i < footage.windows.size(); ++i) {
             const tbr::analysis::FootageWindow& w = footage.windows[i];
-            std::printf("%7.2f  %5.2f  %8.2f  %6.2f  %5.2f  %5.2f%s\n", static_cast<double>(i) * footage.windowLength.seconds(),
+            std::printf("%7.2f  %5.2f  %8.2f  %6.2f  %5.2f  %5.2f  %5.2f%s\n", static_cast<double>(i) * footage.windowLength.seconds(),
                         static_cast<double>(w.intensity), static_cast<double>(w.motion), static_cast<double>(w.travel),
-                        static_cast<double>(w.flash), static_cast<double>(w.sound), w.usable ? "" : "   (not used: still or black)");
+                        static_cast<double>(w.flash), static_cast<double>(w.sound), static_cast<double>(w.heroX),
+                        w.usable ? "" : "   (not used: still or black)");
         }
         return 0;
     }

@@ -421,11 +421,33 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
         // on its own: the crop that holds the most of the action. (Captures
         // are taken to be 16:9; for other shapes the aim is still sensible.)
         for (const auto& [shape, aspect] : {std::pair{"9:16", 9.0 / 16.0}, std::pair{"1:1", 1.0}, std::pair{"4:5", 4.0 / 5.0}}) {
-            const double cropWidth = aspect / (16.0 / 9.0);
+            // A tall frame cut from a wide picture leaves the characters small,
+            // with empty scenery above them: push in a little, at the height
+            // where the action is. Wider shapes keep the whole height.
+            const double zoom = aspect < 0.7 ? 1.25 : 1.0;
+            const double cropWidth = aspect / (16.0 / 9.0) / zoom;
             Framing framing;
             framing.mode = FramingMode::Fill;
+            framing.zoom = zoom;
             framing.centerX = std::clamp(sources[chosen.source].analysis->heroCropCenterOver(bestIn, length, cropWidth), cropWidth / 2.0, 1.0 - cropWidth / 2.0);
-            framing.centerY = 0.5;
+            framing.centerY = zoom > 1.0 ? std::clamp(sources[chosen.source].analysis->actionHeight(), 0.5 / zoom, 1.0 - 0.5 / zoom) : 0.5;
+            // Follow the hero through the shot where the capture has one to follow.
+            const analysis::FootageAnalysis& footage = *sources[chosen.source].analysis;
+            const std::int64_t shotFrames = slot.end - slot.start;
+            double sum = 0;
+            for (std::int64_t f = 0;; f += Framing::kFollowStep) {
+                const std::int64_t at = std::min(f, shotFrames);
+                const std::optional<double> hero = footage.heroAt(bestIn + sourceSpan(rate, shotFrames, ramp, at));
+                if (!hero) {
+                    framing.follow.clear();
+                    break;
+                }
+                framing.follow.push_back(std::clamp(*hero, cropWidth / 2.0, 1.0 - cropWidth / 2.0));
+                sum += framing.follow.back();
+                if (f >= shotFrames) break;
+            }
+            // The fixed position, used if following is turned off, is the middle of the path.
+            if (!framing.follow.empty()) framing.centerX = sum / static_cast<double>(framing.follow.size());
             clip.framing[shape] = framing;
         }
     }

@@ -296,6 +296,15 @@ TEST_CASE("running across the level is told apart from a fight", "[footage]") {
     const double fight = a.intensityOver(Time::fromSecondsRounded(3.5), Time::fromSeconds(2));
     INFO("run " << run << ", fight " << fight);
     CHECK(fight > run * 2.5);
+    // The fighter is followed: they swing between 0.31 and 0.69 of the width
+    // around the middle, and the path stays with them rather than jumping about.
+    for (std::size_t i = 14; i <= 22; ++i) {
+        INFO("window " << i << " hero " << a.windows[i].heroX);
+        CHECK(a.windows[i].heroX > 0.25f);
+        CHECK(a.windows[i].heroX < 0.75f);
+        CHECK(std::fabs(a.windows[i].heroX - a.windows[i - 1].heroX) < 0.2f);
+    }
+    REQUIRE(a.heroAt(Time::fromSeconds(4)));
     // ...so the best moments are all in the fight.
     const std::vector<Moment> moments = findMoments(a, Time::fromSeconds(1));
     REQUIRE(moments.size() >= 2);

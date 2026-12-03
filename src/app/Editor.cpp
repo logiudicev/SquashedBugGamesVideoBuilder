@@ -1152,7 +1152,17 @@ void Editor::clipInspector(const Clip& clip) {
     bool framingChanged = ImGui::Combo("Mode", &mode, "Fill the frame (crop)\0Whole picture, blurred surround\0Whole picture, black bars\0");
     framing.mode = static_cast<FramingMode>(mode);
     float cx = static_cast<float>(framing.centerX), cy = static_cast<float>(framing.centerY), zoom = static_cast<float>(framing.zoom);
-    framingChanged |= ImGui::SliderFloat("Across", &cx, 0.0f, 1.0f, "%.2f");
+    if (!framing.follow.empty()) {
+        // The crop is following the hero through this shot.
+        ImGui::TextUnformatted("Following the hero across the picture.");
+        if (ImGui::Button("Stop following")) {
+            framing.follow.clear();
+            framingChanged = true;
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Holds the crop still at the middle of its path,\nwhere you can then place it by hand with Across.");
+    } else {
+        framingChanged |= ImGui::SliderFloat("Across", &cx, 0.0f, 1.0f, "%.2f");
+    }
     framingChanged |= ImGui::SliderFloat("Up / down", &cy, 0.0f, 1.0f, "%.2f");
     framingChanged |= ImGui::SliderFloat("Zoom", &zoom, 1.0f, 4.0f, "%.2fx");
     if (framingChanged) {

@@ -99,6 +99,14 @@ Framing readFraming(const Node& node) {
     framing.centerX = node.number("center_x", 0.0, 1.0, 0.5);
     framing.centerY = node.number("center_y", 0.0, 1.0, 0.5);
     framing.zoom = node.number("zoom", 1.0, 8.0, 1.0);
+    if (node.has("follow_x")) {
+        const Node points = node.at("follow_x");
+        if (!points.raw().is_array()) points.fail("must be a list of numbers");
+        for (const auto& point : points.raw()) {
+            if (!point.is_number()) points.fail("must be a list of numbers");
+            framing.follow.push_back(point.get<double>());
+        }
+    }
     return framing;
 }
 
@@ -292,10 +300,16 @@ Project readProject(const Node& root, const fs::path& baseDir) {
 }
 
 OrderedJson framingToJson(const Framing& framing) {
-    return {{"mode", toText(kFramingModes, framing.mode)},
-            {"center_x", framing.centerX},
-            {"center_y", framing.centerY},
-            {"zoom", framing.zoom}};
+    OrderedJson json = {{"mode", toText(kFramingModes, framing.mode)},
+                        {"center_x", framing.centerX},
+                        {"center_y", framing.centerY},
+                        {"zoom", framing.zoom}};
+    if (!framing.follow.empty()) {
+        // Three decimals place a crop to within a pixel or two of a 1080p picture.
+        json["follow_x"] = OrderedJson::array();
+        for (const double x : framing.follow) json["follow_x"].push_back(std::round(x * 1000.0) / 1000.0);
+    }
+    return json;
 }
 
 }  // namespace
@@ -360,6 +374,15 @@ std::string songTitleFromFile(const std::filesystem::path& file) {
 }
 
 std::string aspectKey(AspectClass aspect) { return std::string(aspectLabel(aspect)); }
+
+double Framing::centerXAt(std::int64_t frameInClip) const {
+    if (follow.empty()) return centerX;
+    const double position = std::clamp(static_cast<double>(frameInClip) / kFollowStep, 0.0, static_cast<double>(follow.size() - 1));
+    const auto first = static_cast<std::size_t>(position);
+    const std::size_t second = std::min(first + 1, follow.size() - 1);
+    const double blend = position - static_cast<double>(first);
+    return follow[first] * (1.0 - blend) + follow[second] * blend;
+}
 
 Framing Clip::framingFor(AspectClass aspect) const {
     const auto it = framing.find(aspectKey(aspect));
@@ -472,6 +495,10 @@ std::string validateProject(const Project& project) {
                 if (!(framing.zoom >= 1.0 && framing.zoom <= 8.0)) return where + ".framing." + key + ".zoom must be between 1 and 8";
                 if (!(framing.centerX >= 0.0 && framing.centerX <= 1.0 && framing.centerY >= 0.0 && framing.centerY <= 1.0)) {
                     return where + ".framing." + key + " center must be between 0 and 1";
+                }
+                if (framing.follow.size() > Framing::kMaxFollowPoints) return where + ".framing." + key + ".follow_x has too many points";
+                for (const double x : framing.follow) {
+                    if (!(x >= 0.0 && x <= 1.0)) return where + ".framing." + key + ".follow_x values must be between 0 and 1";
                 }
             }
         }

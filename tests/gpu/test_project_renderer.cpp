@@ -45,7 +45,7 @@ struct Fixture {
         clip.id = "c1";
         clip.source = "bars";
         clip.durationFrames = 60;
-        clip.framing["9:16"] = Framing{FramingMode::BlurFit, 0.5, 0.5, 1.0};
+        clip.framing["9:16"] = Framing{FramingMode::BlurFit, 0.5, 0.5, 1.0, {}};
         cut.clips.push_back(clip);
         Overlay text;
         text.id = "t1";

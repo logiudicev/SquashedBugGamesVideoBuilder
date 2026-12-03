@@ -6,6 +6,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cmath>
 #include <fstream>
 
 using namespace tbr;
@@ -317,5 +318,47 @@ TEST_CASE("parts of the sound track can be muted, and that is kept with the proj
     session.undo();  // the level
     session.undo();  // the mutes
     CHECK_FALSE(session.project().muted.any());
+    fs::remove_all(folder);
+}
+
+TEST_CASE("a crop can follow its subject through a shot", "[project][framing]") {
+    Framing framing;
+    framing.centerX = 0.3;
+    CHECK(framing.centerXAt(0) == 0.3);
+    CHECK(framing.centerXAt(500) == 0.3);
+    // A point every kFollowStep frames; between them the crop glides, and
+    // before the first and after the last it holds.
+    framing.follow = {0.40, 0.50, 0.44};
+    CHECK(framing.centerXAt(0) == 0.40);
+    CHECK(std::abs(framing.centerXAt(Framing::kFollowStep / 2) - 0.45) < 1e-9);
+    CHECK(std::abs(framing.centerXAt(Framing::kFollowStep) - 0.50) < 1e-9);
+    CHECK(std::abs(framing.centerXAt(Framing::kFollowStep * 2) - 0.44) < 1e-9);
+    CHECK(std::abs(framing.centerXAt(10000) - 0.44) < 1e-9);
+    CHECK(framing.centerXAt(-5) == 0.40);
+
+    // The path is kept with the project.
+    const fs::path folder = freshFolder("tbr_project_follow_test");
+    std::ofstream(folder / "a.mp4") << "x";
+    EditSession session;
+    session.newProject();
+    const std::string source = session.addSource(folder / "a.mp4");
+    REQUIRE_FALSE(source.empty());
+    Cut cut = session.cut();
+    Clip clip;
+    clip.id = "c1";
+    clip.source = source;
+    clip.durationFrames = 12;
+    clip.framing["9:16"] = framing;
+    cut.clips.push_back(clip);
+    REQUIRE(session.applyAutoEdit(cut, Time{}, 1));
+    REQUIRE_FALSE(session.saveAs(folder / "p.tbrproj"));
+    const ProjectLoadResult loaded = loadProject(folder / "p.tbrproj");
+    REQUIRE(loaded.ok());
+    CHECK(loaded.project->cuts.front().clips.front().framingFor(AspectClass::Vertical9x16).follow == framing.follow);
+
+    // Points outside the picture are refused.
+    Project broken = session.project();
+    broken.cuts.front().clips.front().framing["9:16"].follow = {0.5, 1.5};
+    CHECK_FALSE(parseProject(projectToJson(broken, folder), folder).ok());
     fs::remove_all(folder);
 }

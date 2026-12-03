@@ -34,11 +34,14 @@ struct FootageWindow {
     /// How the movement is spread from left to right, in sixteen equal
     /// strips; the shares add up to 1 (or are all 0 when nothing moves).
     std::array<float, 16> columns{};
+    /// Where the hero is in this window, 0 (left) to 1 (right), followed
+    /// through the capture; below 0 if the capture has nobody to follow.
+    float heroX = -1.0f;
     bool operator==(const FootageWindow&) const = default;
 };
 
 struct FootageAnalysis {
-    static constexpr int kVersion = 4;  ///< Raise when the analysis changes, so caches are redone.
+    static constexpr int kVersion = 5;  ///< Raise when the analysis changes, so caches are redone.
     Time windowLength = Time{kTicksPerSecond / 4};
     std::vector<FootageWindow> windows;
     std::vector<MaskRect> masks;  ///< The masks the analysis was made with.
@@ -65,6 +68,12 @@ struct FootageAnalysis {
     /// cropCenterOver, but never so far from the hero's usual place (if there
     /// is one) that the hero leaves the middle of the crop.
     [[nodiscard]] double heroCropCenterOver(Time start, Time length, double cropWidth) const;
+    /// Where the followed hero is at a moment of the capture, glided between
+    /// the windows; nothing if the capture has nobody to follow.
+    [[nodiscard]] std::optional<double> heroAt(Time t) const;
+    /// The height in the picture where the movement usually is, 0 (top) to
+    /// 1 (bottom): where the characters stand. 0.5 if nothing moves.
+    [[nodiscard]] double actionHeight() const;
 };
 
 /// A good place to cut to: a peak of excitement.

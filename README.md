@@ -362,6 +362,11 @@ Adjusting by hand:
   the game sound, the effects and your own sounds, and under them **Mute** and
   **Only this** for each. Muted parts are left out of exports too, and the Export panel
   says so in red.
+- **Vertical, square and portrait videos follow the hero.** The automatic edit finds the
+  player's character in each capture and moves the crop with them through every shot;
+  vertical video is also pushed in a little at the height of the action, so the
+  characters fill the frame. Click a shot to see **Following the hero** under Framing;
+  **Stop following** holds the crop still so you can place it by hand.
 - **Add text** puts a callout at the playhead; click it to edit the words, style,
   position and timing. With nothing selected the Inspector shows the project: name,
   music, end card.

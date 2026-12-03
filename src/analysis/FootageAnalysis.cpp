@@ -52,6 +52,118 @@ std::vector<std::uint8_t> buildMask(const std::vector<MaskRect>& masks) {
     return keep;
 }
 
+/// Follows the hero through the capture and writes their position into every
+/// window. With camera travel taken out, the player's character is what
+/// keeps moving near one place on screen; the path chosen is the one that
+/// stays on the most movement from picture to picture without jumping, and
+/// that does not stray far from that place without a reason.
+void followHero(FootageAnalysis& analysis, const std::vector<std::array<float, kWidth>>& profiles,
+                const std::vector<std::size_t>& profileWindow, const std::vector<int>& profileShift) {
+    const std::size_t count = profiles.size();
+    if (count < 2) return;
+    constexpr int kHalfBody = 6;        // half the width of a figure, in analysis pixels
+    constexpr int kMaxStep = 10;        // the farthest the hero moves across the screen between pictures
+    constexpr float kStepCost = 0.02f;  // per pixel moved: prefers a steady path
+    constexpr float kHomePull = 0.35f;  // per screen width away from the hero's usual place
+    std::optional<double> home = analysis.heroPosition();
+    // A sharper fix on the hero's place: while the camera travels, the world
+    // and everyone standing in it slide across the screen, and with the
+    // travel taken out they cancel. The player's character, whom the camera
+    // is following, is the one thing that does not, so in those pictures
+    // the movement that is left is the hero.
+    {
+        std::array<double, kWidth> traveling{};
+        std::size_t pictures = 0;
+        for (std::size_t t = 0; t < count; ++t) {
+            if (profileShift[t] == 0) continue;
+            double total = 0;
+            for (const float v : profiles[t]) total += v;
+            if (total <= 0) continue;
+            for (std::size_t x = 0; x < kWidth; ++x) traveling[x] += profiles[t][x] / total;
+            ++pictures;
+        }
+        if (pictures >= 15 && pictures * 50 >= count) {  // at least a second of travel, and 2% of the capture
+            int peak = 0;
+            double top = -1;
+            for (int x = 0; x < kWidth; ++x) {
+                double inside = 0;
+                for (int k = std::max(0, x - kHalfBody); k <= std::min(kWidth - 1, x + kHalfBody); ++k) inside += traveling[static_cast<std::size_t>(k)];
+                if (inside > top) top = inside, peak = x;
+            }
+            // It must stand out: an even spread would put (2 * kHalfBody + 1) / kWidth of the movement in any such span.
+            if (top / static_cast<double>(pictures) > 2.0 * (2 * kHalfBody + 1) / kWidth) home = (peak + 0.5) / kWidth;
+        }
+    }
+    const float homeX = static_cast<float>(home.value_or(0.5) * kWidth);
+
+    // The share of each picture's movement within a body's width of each position.
+    std::vector<double> totals(count);
+    for (std::size_t t = 0; t < count; ++t) {
+        for (const float v : profiles[t]) totals[t] += v;
+    }
+    const double typical = std::max(percentile(totals, 0.5), 1e-6);
+    std::vector<std::array<float, kWidth>> score(count);
+    for (std::size_t t = 0; t < count; ++t) {
+        // A picture in which hardly anything moves says little about where the hero is.
+        const double trust = std::min(1.0, totals[t] / typical);
+        for (int x = 0; x < kWidth; ++x) {
+            double inside = 0;
+            for (int k = std::max(0, x - kHalfBody); k <= std::min(kWidth - 1, x + kHalfBody); ++k) inside += profiles[t][static_cast<std::size_t>(k)];
+            const double share = totals[t] > 0 ? inside / totals[t] : 0.0;
+            const float pull = home ? kHomePull * std::fabs(static_cast<float>(x) - homeX) / kWidth : 0.0f;
+            score[t][static_cast<std::size_t>(x)] = static_cast<float>(share * trust) - pull;
+        }
+    }
+    // The best path, found from the end backwards (dynamic programming).
+    std::vector<std::array<float, kWidth>> best(count);
+    std::vector<std::array<std::int16_t, kWidth>> from(count);
+    best[0] = score[0];
+    for (std::size_t t = 1; t < count; ++t) {
+        for (int x = 0; x < kWidth; ++x) {
+            float top = -1e30f;
+            int source = x;
+            for (int p = std::max(0, x - kMaxStep); p <= std::min(kWidth - 1, x + kMaxStep); ++p) {
+                const float value = best[t - 1][static_cast<std::size_t>(p)] - kStepCost * static_cast<float>(std::abs(x - p));
+                if (value > top) top = value, source = p;
+            }
+            best[t][static_cast<std::size_t>(x)] = top + score[t][static_cast<std::size_t>(x)];
+            from[t][static_cast<std::size_t>(x)] = static_cast<std::int16_t>(source);
+        }
+    }
+    std::vector<double> path(count);
+    int at = static_cast<int>(std::max_element(best[count - 1].begin(), best[count - 1].end()) - best[count - 1].begin());
+    for (std::size_t t = count; t-- > 0;) {
+        path[t] = at;
+        if (t > 0) at = from[t][static_cast<std::size_t>(at)];
+    }
+    // Glide: a camera operator does not twitch with every punch.
+    std::vector<double> smooth(count);
+    constexpr int kReach = 6;  // pictures on each side, 0.4 s
+    for (std::size_t t = 0; t < count; ++t) {
+        double sum = 0, weight = 0;
+        for (int k = -kReach; k <= kReach; ++k) {
+            const auto j = static_cast<std::int64_t>(t) + k;
+            if (j < 0 || j >= static_cast<std::int64_t>(count)) continue;
+            const double w = kReach + 1 - std::abs(k);
+            sum += path[static_cast<std::size_t>(j)] * w;
+            weight += w;
+        }
+        smooth[t] = sum / weight;
+    }
+    // Into the windows; one without pictures takes its neighbor's.
+    std::vector<double> sums(analysis.windows.size(), 0.0);
+    std::vector<int> counts(analysis.windows.size(), 0);
+    for (std::size_t t = 0; t < count; ++t) {
+        sums[profileWindow[t]] += (smooth[t] + 0.5) / kWidth;
+        ++counts[profileWindow[t]];
+    }
+    float last = static_cast<float>(home.value_or(0.5));
+    for (std::size_t i = 0; i < analysis.windows.size(); ++i) {
+        if (counts[i] > 0) last = static_cast<float>(sums[i] / counts[i]);
+        analysis.windows[i].heroX = last;
+    }
+}
+
 std::string cacheKey(const fs::path& file, const std::vector<MaskRect>& masks) {
     std::error_code ec;
     const auto size = fs::file_size(file, ec);
@@ -192,6 +304,28 @@ double FootageAnalysis::heroCropCenterOver(Time start, Time length, double cropW
     return std::clamp(action, *hero - reach, *hero + reach);
 }
 
+double FootageAnalysis::actionHeight() const {
+    double sum = 0, weight = 0;
+    for (const FootageWindow& w : windows) {
+        if (!w.usable) continue;
+        sum += w.centerY * w.motion;
+        weight += w.motion;
+    }
+    return weight > 0 ? sum / weight : 0.5;
+}
+
+std::optional<double> FootageAnalysis::heroAt(Time t) const {
+    if (windows.empty()) return std::nullopt;
+    // Each window's position belongs to the middle of the window.
+    const double position = static_cast<double>(t.ticks()) / static_cast<double>(windowLength.ticks()) - 0.5;
+    const double clamped = std::clamp(position, 0.0, static_cast<double>(windows.size() - 1));
+    const auto first = static_cast<std::size_t>(clamped);
+    const std::size_t second = std::min(first + 1, windows.size() - 1);
+    if (windows[first].heroX < 0.0f || windows[second].heroX < 0.0f) return std::nullopt;
+    const double blend = clamped - static_cast<double>(first);
+    return windows[first].heroX * (1.0 - blend) + windows[second].heroX * blend;
+}
+
 std::vector<Moment> findMoments(const FootageAnalysis& analysis, Time minimumGap) {
     // Smooth over three windows so a moment is a burst of action, not one frame.
     const std::size_t count = analysis.windows.size();
@@ -263,6 +397,11 @@ AnalyzeResult analyzeFootage(const fs::path& file, const AnalyzeOptions& options
     Time nextSample{}, pts{};
     double previousBrightness = -1.0;
     std::int64_t decoded = 0;
+    // For following the hero: for every picture compared, how the movement
+    // (with camera travel taken out) is spread across the width, and which window it is in.
+    std::vector<std::array<float, kWidth>> profiles;
+    std::vector<std::size_t> profileWindow;
+    std::vector<int> profileShift;
     const media::ColorInterpretation color{info.video->matrix, info.video->range};
     while (reader->next(frame.get(), pts)) {
         ++decoded;
@@ -360,6 +499,7 @@ AnalyzeResult analyzeFootage(const fs::path& file, const AnalyzeOptions& options
             w.shift += std::abs(bestShift);
             // What still changes with the travel taken out: the characters and effects.
             double change = 0, wx = 0, wy = 0;
+            std::array<float, kWidth> profile{};
             const int x0 = std::max(0, bestShift), x1 = std::min(kWidth, kWidth + bestShift);
             for (int y = 0; y < kHeight; ++y) {
                 for (int x = x0; x < x1; ++x) {
@@ -370,6 +510,7 @@ AnalyzeResult analyzeFootage(const fs::path& file, const AnalyzeOptions& options
                     if (d < 6) continue;  // below this is compression noise
                     change += d;
                     w.columns[static_cast<std::size_t>(x * 16 / kWidth)] += d;
+                    profile[static_cast<std::size_t>(x)] += static_cast<float>(d);
                     wx += d * (x + 0.5);
                     wy += d * (y + 0.5);
                 }
@@ -379,6 +520,9 @@ AnalyzeResult analyzeFootage(const fs::path& file, const AnalyzeOptions& options
             w.weightY += wy / kHeight;
             w.weight += change;
             w.flash = std::max(w.flash, brightness - previousBrightness);
+            profiles.push_back(profile);
+            profileWindow.push_back(index);
+            profileShift.push_back(bestShift);
         }
         w.brightness += brightness;
         w.contrast += contrast;
@@ -479,6 +623,7 @@ AnalyzeResult analyzeFootage(const fs::path& file, const AnalyzeOptions& options
             if (before || after) analysis.windows[i].usable = false;
         }
     }
+    followHero(analysis, profiles, profileWindow, profileShift);
     if (options.progress) (void)options.progress(1.0);
     result.analysis = std::move(analysis);
     return result;
@@ -495,6 +640,7 @@ std::string analysisToJson(const FootageAnalysis& analysis) {
     for (const FootageWindow& w : analysis.windows) {
         root["windows"].push_back({w.motion, w.flash, w.sound, w.intensity, w.centerX, w.centerY, w.brightness, w.usable ? 1 : 0, w.travel});
         for (const float share : w.columns) root["windows"].back().push_back(share);
+        root["windows"].back().push_back(w.heroX);
     }
     return root.dump();
 }
@@ -525,6 +671,7 @@ AnalyzeResult analysisFromJson(std::string_view text) {
             w.usable = row.at(7).get<int>() != 0;
             w.travel = row.at(8).get<float>();
             for (std::size_t s = 0; s < w.columns.size(); ++s) w.columns[s] = row.at(9 + s).get<float>();
+            w.heroX = row.at(25).get<float>();
             analysis.windows.push_back(w);
         }
         result.analysis = std::move(analysis);

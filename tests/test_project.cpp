@@ -38,7 +38,7 @@ Project sample(const fs::path& dir) {
     a.timelineFrame = 0;
     a.durationFrames = 90;
     a.locked = true;
-    a.framing["9:16"] = Framing{FramingMode::BlurFit, 0.5, 0.5, 1.0};
+    a.framing["9:16"] = Framing{FramingMode::BlurFit, 0.5, 0.5, 1.0, {}};
     Clip b;
     b.id = "c2";
     b.source = "boss";
@@ -47,7 +47,7 @@ Project sample(const fs::path& dir) {
     b.durationFrames = 45;
     b.speed = 0.4;
     b.gameAudioMuted = true;
-    b.framing["9:16"] = Framing{FramingMode::Fill, 0.62, 0.5, 1.25};
+    b.framing["9:16"] = Framing{FramingMode::Fill, 0.62, 0.5, 1.25, {}};
     b.transition = Transition{TransitionType::WhipLeft, 12};
     b.ramp = SpeedRamp{true, 20, 18, 0.35, 1.8};
     cut.clips = {a, b};

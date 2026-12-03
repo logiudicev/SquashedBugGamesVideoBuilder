@@ -443,8 +443,10 @@ private:
         if (std::string error = uploadClipFrame(clip, frame); !error.empty()) return error;
         SourcePlayer& player = players_.at(clip.source);
 
-        const FramingResult framing = computeFraming(player.gpu.width, player.gpu.height, player.source->hudCrop,
-                                                     clip.framingFor(options_.preset.aspect), width_, height_,
+        // A crop that follows its subject is somewhere else on every frame.
+        Framing placed = clip.framingFor(options_.preset.aspect);
+        placed.centerX = placed.centerXAt(frame - clip.timelineFrame);
+        const FramingResult framing = computeFraming(player.gpu.width, player.gpu.height, player.source->hudCrop, placed, width_, height_,
                                                      player.source->trim);
         const auto rect = [](const Box& b) {
             return RectF{static_cast<float>(b.x), static_cast<float>(b.y), static_cast<float>(b.width),
@@ -965,13 +967,16 @@ private:
 
         const float centerX = static_cast<float>(safe.x + safe.width / 2.0);
         // --- the title: the logo if there is one, otherwise set in type ----
-        // Measure the stack (title, rule, button) first, shrink the title if
-        // the frame is too short for it, and center the stack in the space
-        // above the studio line.
+        // Measure the whole stack (title, rule, button, studio) first, shrink
+        // the title if the frame is too short for it, and center the stack
+        // in the safe area, so the card is balanced top to bottom.
         const float bottom = static_cast<float>(safe.y + safe.height);
-        const float footer = 110.0f * unit_;  // kept clear for the studio line
-        const float available = bottom - footer - static_cast<float>(safe.y);
-        const float belowTitle = (26.0f + 6.0f + 44.0f) * unit_ + 34.0f * 1.55f * unit_ * (1.25f + 1.1f);
+        const bool studioMark = studioLogo_.valid() && studioLogoTransparent_;
+        const float studioHeight = studioMark ? 100.0f * unit_ : !brand_.studioName.empty() ? 34.0f * 0.85f * 1.3f * unit_ : 0.0f;
+        const float studioGap = studioHeight > 0.0f ? 52.0f * unit_ : 0.0f;
+        const float slabNominal = 34.0f * 1.55f * unit_ * (1.25f + 1.1f);
+        const float belowTitle = (26.0f + 6.0f + 44.0f) * unit_ + slabNominal + studioGap + studioHeight;
+        const float available = static_cast<float>(safe.height);
         // A long title reads better on two lines: split at a colon, but only
         // where the frame is not wide (landscape has room for one line).
         std::string title = upper(brand_.gameTitle);
@@ -984,7 +989,7 @@ private:
             // picture itself and takes all the room there is.
             logoHeight = (keyArt ? 2000.0f : 360.0f) * unit_;
             logoWidth = logoHeight * static_cast<float>(gameLogo_.width) / static_cast<float>(gameLogo_.height);
-            const float fit = std::min({1.0f, (keyArt ? w : safeWidth) / logoWidth, (available - belowTitle + (keyArt ? 60.0f * unit_ : 0.0f)) / logoHeight});
+            const float fit = std::min({1.0f, (keyArt ? w : safeWidth) / logoWidth, (available - belowTitle) / logoHeight});
             logoHeight *= std::max(fit, 0.2f);
             logoWidth *= std::max(fit, 0.2f);
             titleHeight = logoHeight;
@@ -1006,11 +1011,14 @@ private:
                 titleScale *= std::max(fit, 0.3f);
             }
         }
-        float y = static_cast<float>(safe.y) + std::max(0.0f, (available - titleHeight - belowTitle) * 0.5f);
+        // Centered in the frame itself where the safe area allows it: a
+        // vertical video keeps much more room clear at the bottom than at
+        // the top, and a stack centered in that would look pushed upwards.
+        const float stack = titleHeight + belowTitle;
+        float y = std::clamp((h - stack) * 0.5f, static_cast<float>(safe.y), std::max(static_cast<float>(safe.y), bottom - stack));
         float titleWidth = 0;
         const float slam = keyArt ? 1.0f + 0.04f * (1.0f - easeOut(static_cast<float>(cardFrame + 1) / (fps * 0.6f)))
                                   : 1.0f + 0.5f * (1.0f - easeOut(static_cast<float>(cardFrame + 1) / (fps * 0.22f)));
-        if (keyArt) y = std::max(0.0f, y - 60.0f * unit_);  // key art may sit above the text-safe line
         if (gameLogo_.valid()) {
             const float sw = logoWidth * slam, sh = logoHeight * slam;
             compositor_.drawImage(gameLogo_, {0, 0, static_cast<float>(gameLogo_.width), static_cast<float>(gameLogo_.height)},
@@ -1029,6 +1037,7 @@ private:
         const float ruleWidth = std::min(titleWidth * 0.8f, safeWidth) * rule, ruleHeight = std::max(2.0f, std::round(6.0f * unit_));
         compositor_.drawFill({std::round(centerX - ruleWidth / 2), std::round(y), ruleWidth, ruleHeight}, toRgba(brand_.primary));
         y += ruleHeight + 44.0f * unit_;
+        const float studioTop = y + slabNominal + studioGap;
 
         // --- the call to action: dark type on a solid slab, like a button ----
         const int ctaIndex = cut_->endCard.callToAction >= 0 &&
@@ -1066,17 +1075,17 @@ private:
 
         // --- the studio, small and widely spaced, at the foot ----
         const float late = ease((static_cast<float>(cardFrame) - fps * 0.5f) / (fps * 0.4f));
-        if (studioLogo_.valid() && studioLogoTransparent_) {
-            const float markHeight = 100.0f * unit_;
+        if (studioMark) {
+            const float markHeight = studioHeight;
             const float markWidth = markHeight * static_cast<float>(studioLogo_.width) / static_cast<float>(studioLogo_.height);
             compositor_.drawImage(studioLogo_, {0, 0, static_cast<float>(studioLogo_.width), static_cast<float>(studioLogo_.height)},
-                                  {std::round(centerX - markWidth / 2), std::round(bottom - markHeight), markWidth, markHeight},
+                                  {std::round(centerX - markWidth / 2), std::round(studioTop), markWidth, markHeight},
                                   ImageFilter::Smooth, late);
         } else if (!brand_.studioName.empty()) {
             Style studio = styleFor("small", 0.85);
             studio.text.tracking = 320.0f;
             studio.fill.a *= 0.85f;
-            drawTextBlock(upper(brand_.studioName), studio, centerX, bottom - 40.0f * unit_, late, true);
+            drawTextBlock(upper(brand_.studioName), studio, centerX, studioTop, late, true);
         }
         if (!brand_.legalLine.empty()) {
             Style legal = styleFor("small", 0.6);
