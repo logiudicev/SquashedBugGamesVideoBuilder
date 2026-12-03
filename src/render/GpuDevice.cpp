@@ -1,5 +1,6 @@
 #include "render/GpuDevice.hpp"
 
+#include "core/AutoreleasePool.hpp"
 #include "core/Log.hpp"
 
 #include <SDL3/SDL.h>
@@ -218,6 +219,7 @@ OffscreenProbe probeOffscreen4k() {
         bgfx::touch(kView);
         bgfx::blit(kView + 1, readBack, 0, 0, target);
 
+        const AutoreleasePool framePool;
         std::vector<std::uint16_t> pixels(static_cast<std::size_t>(kWidth) * kHeight * 4);
         const std::uint32_t readyFrame = bgfx::readTexture(readBack, pixels.data());
         std::uint32_t frame = bgfx::frame();

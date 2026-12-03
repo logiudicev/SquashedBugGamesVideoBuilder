@@ -15,8 +15,8 @@ pixel-sharp or smooth scaling, fill or blurred-fit framing per output shape, ker
 text with outline and shadow, logos, a color grade from a `.cube` table, and the
 end card), the editor (preview with sound in any format, adjust anything with undo,
 export every format in the background), music and footage analysis, and the automatic
-editor: **drop in captures and a music track, press Generate, and get a beat-synced
-cut** whose shots shorten as the music builds, with the most intense moments at the
+editor: **drop in captures and a music track and get a beat-synced
+cut**, built and played without pressing anything, whose shots shorten as the music builds, with the most intense moments at the
 peak, menus and black frames left out, and vertical crops aimed at the action.
 
 It also places transitions (whip pans, zoom punches, flashes, glitches; plain cuts
@@ -308,8 +308,9 @@ Then the application itself:
 The short way:
 
 1. **Drop your gameplay captures and one music file onto the window.**
-2. Open the **Auto Edit** tab, choose Teaser, Trailer or Loop, and press **Generate**.
-   The first time, each capture is watched once (roughly a tenth of its playing
+2. The edit builds itself from the most action-packed moments and starts playing.
+   For a Teaser or Loop instead of a Trailer, or another version of the same edit,
+   open the **Auto Edit** tab. The first time, each capture is watched once (roughly a tenth of its playing
    time); after that it is instant.
 3. Press **Space** to watch it. Not quite right? **Another version** keeps the rhythm
    and changes the shots; **Ctrl+Z** brings the previous one back. Tick **Lock** on

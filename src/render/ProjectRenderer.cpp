@@ -113,7 +113,12 @@ public:
             std::unique_ptr<media::VideoReader> reader = media::VideoReader::open(player.info, error);
             if (!reader) return error;
             player.video = std::make_unique<media::ConformedVideo>(std::move(reader), project_.frameRate);
-            const int w = player.info.video->width, h = player.info.video->height;
+            int w = player.info.video->width, h = player.info.video->height;
+            if (options_.sourceHeightLimit > 0 && h > options_.sourceHeightLimit) {
+                const double shrink = static_cast<double>(options_.sourceHeightLimit) / h;
+                w = std::max(2, static_cast<int>(std::lround(w * shrink / 2.0)) * 2);
+                h = std::max(2, options_.sourceHeightLimit / 2 * 2);
+            }
             player.pixels = media::Image(w, h);
             player.gpu = compositor_.createImage(w, h);
             if (player.info.audio) {
@@ -421,7 +426,7 @@ private:
         }
         if (!player.uploaded || player.video->sourceTime() != player.uploadedTime) {
             const media::ColorInterpretation color{player.info.video->matrix, player.info.video->range};
-            if (std::string error = player.converter.convert(decoded, color, media::ScaleFilter::PixelSharp, player.pixels,
+            if (std::string error = player.converter.convert(decoded, color, options_.sourceHeightLimit > 0 ? media::ScaleFilter::Fast : media::ScaleFilter::PixelSharp, player.pixels,
                                                              0, 0, player.pixels.width, player.pixels.height);
                 !error.empty()) {
                 return error;

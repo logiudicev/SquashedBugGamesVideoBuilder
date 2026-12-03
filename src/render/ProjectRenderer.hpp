@@ -30,6 +30,11 @@ struct RenderOptions {
     /// files whose names start with "whoosh", "impact" or "riser". Empty or
     /// missing: the built-in ones.
     std::filesystem::path soundFolder;
+    /// For the editor's live preview: work with footage no taller than this
+    /// many pixels, converted the fast way. Decoding, converting and
+    /// uploading full-size frames for a picture shown at a quarter of the
+    /// size is what makes playback stutter. 0 (exports): full size, exact.
+    int sourceHeightLimit = 0;
     /// Render only frames [firstFrame, firstFrame + frameCount). 0 count means to the end.
     std::int64_t firstFrame = 0;
     std::int64_t frameCount = 0;

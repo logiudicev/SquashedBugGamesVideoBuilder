@@ -48,8 +48,10 @@ std::string FrameConverter::convert(AVFrame* frame, ColorInterpretation color, S
         if (!scaler_) return "out of memory";
         scaler_->threads = static_cast<int>(std::clamp(std::thread::hardware_concurrency(), 1u, 8u));
     }
-    scaler_->flags = (filter == ScaleFilter::PixelSharp ? SWS_POINT : SWS_LANCZOS) | SWS_ACCURATE_RND |
-                     SWS_FULL_CHR_H_INT | SWS_FULL_CHR_H_INP;
+    scaler_->flags = filter == ScaleFilter::Fast
+                         ? SWS_FAST_BILINEAR
+                         : (filter == ScaleFilter::PixelSharp ? SWS_POINT : SWS_LANCZOS) | SWS_ACCURATE_RND | SWS_FULL_CHR_H_INT |
+                               SWS_FULL_CHR_H_INP;
 
     if (!scaled_ || scaled_->width != width || scaled_->height != height) {
         scaled_.reset(av_frame_alloc());

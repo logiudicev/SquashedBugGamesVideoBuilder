@@ -1,3 +1,4 @@
+#include "core/AutoreleasePool.hpp"
 #include "render/Compositor.hpp"
 
 #include "compositor_shaders.hpp"
@@ -397,6 +398,7 @@ bgfx::TextureHandle Compositor::endLive(bool& flipped, std::uint32_t frameSeed) 
 }
 
 std::string Compositor::end(media::Image& out, bool dither, std::uint32_t frameSeed) {
+    const AutoreleasePool framePool;  // macOS: free this frame's system objects
     submitOutput(dither, frameSeed);
     bgfx::setViewFrameBuffer(kViewReadback, BGFX_INVALID_HANDLE);
     bgfx::blit(kViewReadback, readbackTexture_, 0, 0, outputTexture_);

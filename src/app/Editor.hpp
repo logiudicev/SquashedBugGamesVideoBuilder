@@ -53,6 +53,10 @@ public:
 
     /// How much larger or smaller than normal the user wants the interface (1 = normal).
     [[nodiscard]] float interfaceZoom() const { return interfaceZoom_; }
+    /// True while the picture changes without the user doing anything
+    /// (playback, an edit being built, an export running). Otherwise the
+    /// window only needs redrawing when something is clicked or typed.
+    [[nodiscard]] bool animating() const { return playing_ || autoEditWanted_ || autoEdit_.running.load() || exports_.busy(); }
 
     [[nodiscard]] const BrandConfig* brand() const { return brand_.ok() ? &*brand_.config : nullptr; }
     [[nodiscard]] std::string windowTitle() const;
@@ -196,6 +200,8 @@ private:
     std::vector<double> tempoTaps_;   // times of recent taps, in seconds
     bool autoStudioCard_ = true;
     std::vector<std::string> autoNotes_;
+    bool autoEditWanted_ = false;  // footage or music arrived: build the edit without being asked
+    [[nodiscard]] bool cutIsAutomatic() const;  // nothing on the timeline was placed or kept by hand
     double autoFoundBpm_ = 0.0;
 
     // Dialogs and messages
@@ -216,6 +222,9 @@ private:
     std::uint64_t lastAutosaveTicks_ = 0;
     bool layoutBuilt_ = false;
     bool autoPlay_ = false;
+    bool fullEditor_ = false;  // false: the simple screen; true: timeline, inspector and the rest
+    void makePanel();          // the simple screen's one panel: footage, the edit, export
+    void exportBody();         // formats, the Export button and the list of exports
     std::map<std::string, media::ProbeResult> probes_;
 };
 

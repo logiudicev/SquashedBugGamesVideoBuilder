@@ -1,6 +1,7 @@
 #include "app/StudioApp.hpp"
 
 #include "app/Editor.hpp"
+#include "core/AutoreleasePool.hpp"
 #include "core/BrandConfig.hpp"
 #include "core/Log.hpp"
 #include "core/OutputPreset.hpp"
@@ -195,9 +196,17 @@ int runStudio(const StudioOptions& options) {
         int frames = 0;
         bool screenshotRequested = false;
         float appliedZoom = 1.0f;
+        int lively = 12;  // frames still to draw at full rate after the last input
+        // TBR_FRAME_TIMES=1 logs where each frame's time goes, for performance work.
+        const bool frameTimes = std::getenv("TBR_FRAME_TIMES") != nullptr;
+        double timeUi = 0, timeDraw = 0, timeGpu = 0, worstUi = 0, worstGpu = 0;
+        int timedFrames = 0;
+        const auto seconds = [](std::uint64_t from) { return static_cast<double>(SDL_GetPerformanceCounter() - from) / static_cast<double>(SDL_GetPerformanceFrequency()); };
         while (!quit) {
+            const AutoreleasePool framePool;  // macOS: free this frame's system objects
             SDL_Event event;
             while (SDL_PollEvent(&event)) {
+                lively = 12;
                 ImGui_ImplSDL3_ProcessEvent(&event);
                 // Closing goes through the editor so unsaved work can be kept.
                 if (event.type == SDL_EVENT_QUIT) editor.requestQuit();
@@ -231,14 +240,18 @@ int runStudio(const StudioOptions& options) {
             }
             ImGui_ImplSDL3_NewFrame();
             ImGui::NewFrame();
+            const std::uint64_t uiStart = SDL_GetPerformanceCounter();
             editor.frame(device.rendererName(), quit);
+            const double uiTime = seconds(uiStart);
             if (frames == 3 && !options.screenshotPanel.empty()) ImGui::SetWindowFocus(options.screenshotPanel.c_str());
             if (const std::string title = editor.windowTitle(); title != lastTitle) {
                 SDL_SetWindowTitle(window, title.c_str());
                 lastTitle = title;
             }
+            const std::uint64_t drawStart = SDL_GetPerformanceCounter();
             ImGui::Render();
             imgui_bgfx::render(ImGui::GetDrawData());
+            const double drawTime = seconds(drawStart);
 
             ++frames;
             if (!options.screenshot.empty()) {
@@ -250,7 +263,26 @@ int runStudio(const StudioOptions& options) {
                 }
                 if (callbacks.screenshotSaved || frames > options.screenshotFrame + 120) quit = true;
             }
+            const std::uint64_t gpuStart = SDL_GetPerformanceCounter();
             bgfx::frame();
+            // Nothing moving and nothing touched: sleep until something happens
+            // (or a tenth of a second passes) instead of redrawing an unchanged
+            // window sixty times a second. Keeps an idle editor off the CPU and GPU.
+            if (options.screenshot.empty() && !editor.animating() && --lively <= 0) {
+                lively = 0;
+                SDL_WaitEventTimeout(nullptr, 100);
+            }
+            if (frameTimes) {
+                const double gpuTime = seconds(gpuStart);
+                timeUi += uiTime, timeDraw += drawTime, timeGpu += gpuTime;
+                worstUi = std::max(worstUi, uiTime), worstGpu = std::max(worstGpu, gpuTime);
+                if (++timedFrames == 120) {
+                    log::info("frame times over 120 frames: interface {:.1f} ms (worst {:.1f}), drawing {:.1f} ms, GPU and wait {:.1f} ms (worst {:.1f})",
+                              timeUi / 120 * 1000, worstUi * 1000, timeDraw / 120 * 1000, timeGpu / 120 * 1000, worstGpu * 1000);
+                    timeUi = timeDraw = timeGpu = worstUi = worstGpu = 0;
+                    timedFrames = 0;
+                }
+            }
         }
         if (!options.screenshot.empty() && !callbacks.screenshotSaved) {
             log::error("could not save a screenshot to {}", pathToUtf8(options.screenshot));

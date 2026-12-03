@@ -153,6 +153,25 @@ jobs:
         continue-on-error: true
         run: ./build/release/bin/tbr_studio --doctor --gpu
 
+      # The editor must not grow as it runs. On macOS a missing autorelease
+      # pool once leaked every frame's drawable until the disk filled with swap.
+      - name: Editor memory stays flat (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p memcheck
+          ./build/release/bin/tbr_studio testpattern memcheck/pattern.mp4 --seconds 10
+          ./build/release/bin/tbr_studio new memcheck/check.tbrproj memcheck/pattern.mp4
+          ./build/release/bin/tbr_studio autoedit memcheck/check.tbrproj
+          peak() {  # peak memory in MB of the editor run for this many frames
+            /usr/bin/time -l ./build/release/bin/tbr_studio --play --screenshot memcheck/shot.png --screenshot-frame "$1" memcheck/check.tbrproj 2> memcheck/time.txt || { cat memcheck/time.txt; return 1; }
+            awk '/maximum resident set size/ { printf "%d", $1 / 1048576 }' memcheck/time.txt
+          }
+          short=$(peak 120)
+          long=$(peak 3000)
+          leaky=$(TBR_TEST_WITHOUT_AUTORELEASE_POOLS=1 peak 3000)
+          echo "peak memory: ${short} MB after 120 frames, ${long} MB after 3000 frames (${leaky} MB with the pools turned off)"
+          if [ $((long - short)) -gt 300 ]; then echo "the editor's memory grows as it runs"; exit 1; fi
+
       - name: Screenshot of the interface (Linux)
         if: runner.os == 'Linux'
         run: |
