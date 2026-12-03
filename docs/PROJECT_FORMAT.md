@@ -71,7 +71,7 @@ tbr_studio render trailer.tbrproj frame.png --preset 16x9-2160p --still 45
 | `name` | Shown in the interface | `"Untitled"` |
 | `frame_rate` | `[numerator, denominator]`: `[60, 1]`, `[30, 1]`, `[60000, 1001]`, ... | `[60, 1]` |
 | `seed` | Seed for the automatic editor | `1` |
-| `mix` | `game_sound_gain_db` and `effects_gain_db` (-96 to 24): overall levels for the captures' own sound and for the trailer effects, on top of each clip's and each effect's own level | `0` each |
+| `mix` | `game_sound_gain_db`, `effects_gain_db` and `sounds_gain_db` (-96 to 24): overall levels for the captures' own sound, for the trailer effects and for your own sounds on the timeline, on top of each item's own level. `mute_music`, `mute_game_sound`, `mute_effects`, `mute_sounds` (true or false) silence a part, in exports too | `0` each, nothing muted |
 | `music` | `file`, `gain_db`, `in_ticks` (where in the track the edit starts), and `credit`: `{"show", "title", "artist", "album"}`, shown in the bottom-left corner for five seconds near the start | none |
 | `sounds` | Your own effect sounds: a list of `{"kind": "whoosh" / "impact" / "riser", "file"}`. Several of a kind are rotated through; a kind with none uses the shared folder or the built-in sound | none |
 | `sources` | The capture files | |
@@ -115,6 +115,7 @@ Framing:
 | --- | --- | --- |
 | `mode` | `fill` (crop to fill), `blur_fit` (whole picture over a blurred copy), `fit` (whole picture over black) | `fill` |
 | `center_x`, `center_y` | 0 to 1: which part of the picture the crop is centered on | `0.5` |
+| `follow_x` | The crop following a subject: a list of positions across the picture (0 to 1), one for every sixth frame of the clip from its first frame. The crop glides between them. When present it replaces `center_x` | none |
 | `zoom` | 1 to 8: crop further in | `1.0` |
 
 A source within 0.2 % of the project's frame rate (59.94 fps in a 60 fps project) is
@@ -142,7 +143,8 @@ that is wider than the safe area is shrunk to fit. Overlays fade in and out over
 
 ### Sound effect
 
-Listed under `sound_effects` in a cut. The sounds are synthesized by the program.
+Listed under `sound_effects` in a cut. Each plays one of the project's own `sounds` of
+its kind if there are any, and otherwise a sound synthesized by the program.
 
 | Key | Meaning | Default |
 | --- | --- | --- |
@@ -155,6 +157,21 @@ Listed under `sound_effects` in a cut. The sounds are synthesized by the program
 On export the whole sound track (music, clip sound, effects) is normalized to
 -14 LUFS with a true-peak ceiling of -1 dBTP. Music dips by up to 6 dB under effects
 and fades over the last second and a half.
+
+### Sound on the timeline
+
+Listed under `audio_clips` in a cut: any sound file of your own (a voice-over, a
+stinger, a one-off effect), played at normal speed from its beginning. They may
+overlap each other. At most 64 in a cut.
+
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `id` | Required, unique within the cut | |
+| `file` | The sound file, relative to the project. Required | |
+| `timeline_frame` | Where it starts | `0` |
+| `duration_frames` | How much of the file is played. Required, at least 1 | |
+| `gain_db` | Level, -60 to 24 | `0` |
+| `duck_music` | Lower the music while it plays, as under an effect | `true` |
 
 ### End card
 

@@ -50,6 +50,7 @@ What you can run today:
 | --- | --- |
 | `tbr_studio [project.tbrproj]` | Opens the editor |
 | `tbr_studio new <project.tbrproj> <captures...> <music>` | Creates a project from files |
+| `tbr_studio moments <capture.mp4>` | Shows what the automatic editor sees in a capture: its best moments, and for every quarter second the score, movement, camera travel, flashes and sound hits. Fights score high; running across the level (steady camera travel) is marked down. It also says where on screen the hero usually is, which is where vertical crops are kept |
 | `tbr_studio autoedit <project.tbrproj> --profile trailer` | Builds the edit automatically (`teaser`, `trailer` or `loop`; `--seed` for another version; `--hud bars` to ignore HUD areas) |
 | `tbr_studio --doctor` | Checks every library, encoder, decoder, bundled font and the brand profile |
 | `tbr_studio --doctor --gpu` | Also starts the GPU backend and renders a 3840x2160 16-bit frame offscreen, the path 4K export will use |
@@ -87,14 +88,30 @@ the badge of truth for the other two systems is the latest run there.
 
 ## 0. Or skip building: download a ready-made copy
 
-Every successful run of the checks on GitHub also packages the program. On the repository page
-open **Actions**, pick the latest green run, and under **Artifacts** download `tbr-studio-Windows`,
-`tbr-studio-macOS` or `tbr-studio-Linux`. Unpack it and run `tbr_studio` from the
+On the repository page open **Releases** and download the file for your computer from the
+latest release: `TBR-Trailer-Studio-linux.tar.gz`, `TBR-Trailer-Studio-windows.zip` or
+`TBR-Trailer-Studio-macos.tar.gz`. Unpack it and run `tbr_studio` from the
 `TBR-Trailer-Studio` folder; the fonts, brand profile and settings sit next to it.
 
+- **Linux:** it is built on Ubuntu 24.04 and needs that or something newer (Fedora 40,
+  Debian 13 and the like). Nothing has to be installed:
+
+  ```bash
+  tar xzf TBR-Trailer-Studio-linux.tar.gz
+  ```
+
+  ```bash
+  ./TBR-Trailer-Studio/tbr_studio
+  ```
+
+  If something looks wrong, `./TBR-Trailer-Studio/tbr_studio --doctor --gpu` prints what
+  the program found on the machine.
 - **macOS:** the copy is not signed, so the first time run `xattr -dr com.apple.quarantine TBR-Trailer-Studio`
   in Terminal, or right-click the program and choose Open.
-- **Linux:** it is built on Ubuntu 24.04 and needs that or something newer.
+
+For the very latest state between releases: every successful run of the checks also packages
+the program. Open **Actions**, pick the latest green run, and under **Artifacts** download
+`tbr-studio-Linux`, `tbr-studio-Windows` or `tbr-studio-macOS`.
 
 Artifacts are kept for 30 days. To change the program, build it yourself as described below.
 
@@ -331,6 +348,25 @@ Adjusting by hand:
   tick marks a sound effect (blue whoosh, red impact, green riser).
 - **Add picture...** puts any picture file on screen at the playhead (an award, a
   rating badge, a second logo); position, size and timing work as for text.
+- **Add sound...** puts any sound file on the timeline at the playhead: a voice-over,
+  a stinger, a one-off effect. It appears as a green bar under the shots. Drag it to
+  move it (it sticks to cuts and the playhead; hold Shift to place it freely), drag its
+  end to shorten it, press Delete to remove it. Click it for its level and for **Lower
+  the music while it plays**, which is on by default so a voice is heard over the
+  track. Re-rolling the automatic edit leaves your sounds where they are.
+- **Sound effects by hand:** the colored ticks under the ruler are the whooshes, impacts
+  and risers. Drag a tick to move it, click it for its kind and level, press Delete to
+  remove it, and use **Add effect** to put a new one at the playhead. An effect you
+  place or change is kept when the automatic edit is re-rolled.
+- **Judging the mix:** with nothing selected, the Inspector has a level for the music,
+  the game sound, the effects and your own sounds, and under them **Mute** and
+  **Only this** for each. Muted parts are left out of exports too, and the Export panel
+  says so in red.
+- **Vertical, square and portrait videos follow the hero.** The automatic edit finds the
+  player's character in each capture and moves the crop with them through every shot;
+  vertical video is also pushed in a little at the height of the action, so the
+  characters fill the frame. Click a shot to see **Following the hero** under Framing;
+  **Stop following** holds the crop still so you can place it by hand.
 - **Add text** puts a callout at the playhead; click it to edit the words, style,
   position and timing. With nothing selected the Inspector shows the project: name,
   music, end card.

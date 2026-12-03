@@ -177,6 +177,8 @@ std::string EditSession::freshId(const char* prefix) const {
         for (const Cut& cut : project_.cuts) {
             for (const Clip& clip : cut.clips) used = used || clip.id == id;
             for (const Overlay& overlay : cut.overlays) used = used || overlay.id == id;
+            for (const AudioClip& clip : cut.audioClips) used = used || clip.id == id;
+            for (const SoundEffect& effect : cut.soundEffects) used = used || effect.id == id;
         }
         if (!used) return id;
     }
@@ -365,6 +367,75 @@ std::string EditSession::addPictureOverlay(const fs::path& file, std::int64_t ti
     return commit() ? id : std::string{};
 }
 
+std::string EditSession::addAudioClip(const fs::path& file, std::int64_t timelineFrame, std::int64_t durationFrames) {
+    if (file.empty() || durationFrames < 1 || timelineFrame < 0 || editCut().audioClips.size() >= kMaxAudioClips) return {};
+    begin("Add a sound", false);
+    AudioClip clip;
+    clip.id = freshId("sound");
+    clip.file = file;
+    clip.timelineFrame = timelineFrame;
+    clip.durationFrames = durationFrames;
+    const std::string id = clip.id;
+    editCut().audioClips.push_back(std::move(clip));
+    return commit() ? id : std::string{};
+}
+
+bool EditSession::updateAudioClip(const AudioClip& clip, bool coalesce) {
+    for (AudioClip& existing : editCut().audioClips) {
+        if (existing.id != clip.id) continue;
+        if (existing == clip) return true;
+        begin("Change a sound", coalesce);
+        existing = clip;
+        return commit();
+    }
+    return false;
+}
+
+bool EditSession::removeAudioClip(const std::string& clipId) {
+    const auto& clips = editCut().audioClips;
+    if (std::none_of(clips.begin(), clips.end(), [&](const AudioClip& c) { return c.id == clipId; })) return false;
+    begin("Remove a sound", false);
+    std::erase_if(editCut().audioClips, [&](const AudioClip& c) { return c.id == clipId; });
+    return commit();
+}
+
+std::string EditSession::addSoundEffect(SfxKind kind, std::int64_t timelineFrame) {
+    if (timelineFrame < 0) return {};
+    begin("Add a sound effect", false);
+    SoundEffect effect;
+    effect.id = freshId("sfx");
+    effect.kind = kind;
+    effect.timelineFrame = timelineFrame;
+    effect.locked = true;
+    const std::string id = effect.id;
+    editCut().soundEffects.push_back(std::move(effect));
+    return commit() ? id : std::string{};
+}
+
+bool EditSession::updateSoundEffect(const SoundEffect& effect, bool coalesce) {
+    for (SoundEffect& existing : editCut().soundEffects) {
+        if (existing.id != effect.id) continue;
+        if (existing == effect) return true;
+        SoundEffect changed = effect;
+        // Moving or changing an effect makes it the user's: keep it on a re-roll.
+        if (changed.locked == existing.locked) changed.locked = true;
+        begin("Change a sound effect", coalesce);
+        for (SoundEffect& target : editCut().soundEffects) {
+            if (target.id == changed.id) target = changed;
+        }
+        return commit();
+    }
+    return false;
+}
+
+bool EditSession::removeSoundEffect(const std::string& effectId) {
+    const auto& effects = editCut().soundEffects;
+    if (std::none_of(effects.begin(), effects.end(), [&](const SoundEffect& e) { return e.id == effectId; })) return false;
+    begin("Remove a sound effect", false);
+    std::erase_if(editCut().soundEffects, [&](const SoundEffect& e) { return e.id == effectId; });
+    return commit();
+}
+
 bool EditSession::updateOverlay(const Overlay& overlay, bool coalesce) {
     for (Overlay& existing : editCut().overlays) {
         if (existing.id != overlay.id) continue;
@@ -392,7 +463,10 @@ bool EditSession::applyAutoEdit(const Cut& cut, Time musicIn, std::uint64_t seed
     begin("Automatic edit", false);
     const std::string id = editCut().id, name = editCut().name;
     const EndCard endCard = editCut().endCard;
+    // The user's own sounds on the timeline are theirs: a new edit keeps them.
+    const std::vector<AudioClip> audioClips = editCut().audioClips;
     editCut() = cut;
+    editCut().audioClips = audioClips;
     // The cut keeps its identity and its end card; only its contents are new.
     editCut().id = id;
     editCut().name = name;
@@ -430,6 +504,19 @@ bool EditSession::setMix(double gameSoundGainDb, double effectsGainDb, bool coal
     begin("Change levels", coalesce);
     project_.gameSoundGainDb = gameSoundGainDb;
     project_.effectsGainDb = effectsGainDb;
+    return commit();
+}
+
+bool EditSession::setSoundsGain(double gainDb, bool coalesce) {
+    begin("Change levels", coalesce);
+    project_.soundsGainDb = gainDb;
+    return commit();
+}
+
+bool EditSession::setMuted(const MixMutes& muted) {
+    if (project_.muted == muted) return true;
+    begin("Mute or unmute", false);
+    project_.muted = muted;
     return commit();
 }
 

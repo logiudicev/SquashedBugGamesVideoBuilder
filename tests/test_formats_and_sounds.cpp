@@ -6,6 +6,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cmath>
 #include <fstream>
 
 using namespace tbr;
@@ -186,5 +187,178 @@ TEST_CASE("a picture can be put on screen and travels with the project", "[proje
     CHECK(missingFiles(project) == std::vector<std::string>{"award.png"});
     CHECK(relinkMissing(project, {folder}).found == 1);
     CHECK(project.cuts.front().overlays.front().file == folder / "art" / "award.png");
+    fs::remove_all(folder);
+}
+
+TEST_CASE("any sound can be put on the timeline and travels with the project", "[project][sound]") {
+    const fs::path folder = freshFolder("tbr_project_audio_clip_test");
+    std::ofstream(folder / "voice.wav") << "x";
+
+    EditSession session;
+    session.newProject();
+    CHECK(session.addAudioClip({}, 0, 60).empty());
+    CHECK(session.addAudioClip(folder / "voice.wav", 0, 0).empty());
+    const std::string id = session.addAudioClip(folder / "voice.wav", 30, 120);
+    REQUIRE_FALSE(id.empty());
+    REQUIRE(session.cut().audioClips.size() == 1);
+    CHECK(session.cut().audioClips.front().duckMusic);
+    CHECK(session.cut().audioClips.front().endFrame() == 150);
+
+    // Changed by id; a drag is one undo step.
+    AudioClip changed = session.cut().audioClips.front();
+    changed.gainDb = -6.0;
+    changed.duckMusic = false;
+    changed.timelineFrame = 45;
+    REQUIRE(session.updateAudioClip(changed, true));
+    changed.timelineFrame = 60;
+    REQUIRE(session.updateAudioClip(changed, true));
+    CHECK(session.cut().audioClips.front() == changed);
+    changed.id = "nobody";
+    CHECK_FALSE(session.updateAudioClip(changed));
+
+    REQUIRE_FALSE(session.saveAs(folder / "p.tbrproj"));
+    const ProjectLoadResult loaded = loadProject(folder / "p.tbrproj");
+    REQUIRE(loaded.ok());
+    CHECK(loaded.project->cuts.front().audioClips == session.cut().audioClips);
+
+    // The automatic editor replaces the shots but leaves the user's sounds alone.
+    Cut rolled = session.cut();
+    rolled.audioClips.clear();
+    REQUIRE(session.applyAutoEdit(rolled, Time{}, 7));
+    REQUIRE(session.cut().audioClips.size() == 1);
+    CHECK(session.cut().audioClips.front().timelineFrame == 60);
+
+    // A sound must name a file and play for some time.
+    Project broken = session.project();
+    broken.cuts.front().audioClips.front().file.clear();
+    CHECK_FALSE(parseProject(projectToJson(broken, folder), folder).ok());
+    broken = session.project();
+    broken.cuts.front().audioClips.front().durationFrames = 0;
+    CHECK_FALSE(parseProject(projectToJson(broken, folder), folder).ok());
+
+    // Moved sounds are found again.
+    fs::create_directories(folder / "audio");
+    fs::rename(folder / "voice.wav", folder / "audio" / "voice.wav");
+    Project project = session.project();
+    CHECK(missingFiles(project) == std::vector<std::string>{"voice.wav"});
+    CHECK(relinkMissing(project, {folder}).found == 1);
+    CHECK(project.cuts.front().audioClips.front().file == folder / "audio" / "voice.wav");
+
+    REQUIRE(session.removeAudioClip(id));
+    CHECK(session.cut().audioClips.empty());
+    CHECK_FALSE(session.removeAudioClip(id));
+    fs::remove_all(folder);
+}
+
+TEST_CASE("sound effects are placed, moved and removed by hand", "[project][sound]") {
+    EditSession session;
+    session.newProject();
+    CHECK(session.addSoundEffect(SfxKind::Riser, -1).empty());
+    const std::string id = session.addSoundEffect(SfxKind::Riser, 120);
+    REQUIRE_FALSE(id.empty());
+    REQUIRE(session.cut().soundEffects.size() == 1);
+    // Placed by hand, so a re-roll keeps it.
+    CHECK(session.cut().soundEffects.front().locked);
+    CHECK(session.cut().soundEffects.front().kind == SfxKind::Riser);
+
+    // An automatic effect that is moved becomes the user's.
+    Cut cut = session.cut();
+    cut.soundEffects.push_back({"auto1", SfxKind::Whoosh, 40, 0.0, false});
+    REQUIRE(session.applyAutoEdit(cut, Time{}, 3));
+    SoundEffect moved = session.cut().soundEffects.back();
+    REQUIRE_FALSE(moved.locked);
+    moved.timelineFrame = 55;
+    REQUIRE(session.updateSoundEffect(moved, true));
+    CHECK(session.cut().soundEffects.back().timelineFrame == 55);
+    CHECK(session.cut().soundEffects.back().locked);
+    // ...and can be handed back.
+    moved = session.cut().soundEffects.back();
+    moved.locked = false;
+    REQUIRE(session.updateSoundEffect(moved));
+    CHECK_FALSE(session.cut().soundEffects.back().locked);
+
+    // Out-of-range levels are refused and leave no trace.
+    moved.gainDb = 40.0;
+    CHECK_FALSE(session.updateSoundEffect(moved));
+    CHECK(session.cut().soundEffects.back().gainDb == 0.0);
+    moved.id = "nobody";
+    CHECK_FALSE(session.updateSoundEffect(moved));
+
+    // A new effect never takes an id already in use.
+    const std::string second = session.addSoundEffect(SfxKind::Impact, 10);
+    CHECK(second != id);
+    CHECK(second != "auto1");
+
+    REQUIRE(session.removeSoundEffect(id));
+    CHECK(session.cut().soundEffects.size() == 2);
+    CHECK_FALSE(session.removeSoundEffect(id));
+    session.undo();
+    CHECK(session.cut().soundEffects.size() == 3);
+}
+
+TEST_CASE("parts of the sound track can be muted, and that is kept with the project", "[project][sound]") {
+    const fs::path folder = freshFolder("tbr_project_mute_test");
+    EditSession session;
+    session.newProject();
+    CHECK_FALSE(session.project().muted.any());
+    MixMutes muted;
+    muted.music = true;
+    muted.sounds = true;
+    REQUIRE(session.setMuted(muted));
+    REQUIRE(session.setSoundsGain(-4.5));
+    CHECK_FALSE(session.setSoundsGain(99.0));
+    CHECK(session.project().soundsGainDb == -4.5);
+
+    REQUIRE_FALSE(session.saveAs(folder / "p.tbrproj"));
+    const ProjectLoadResult loaded = loadProject(folder / "p.tbrproj");
+    REQUIRE(loaded.ok());
+    CHECK(loaded.project->muted == muted);
+    CHECK(loaded.project->soundsGainDb == -4.5);
+
+    session.undo();  // the level
+    session.undo();  // the mutes
+    CHECK_FALSE(session.project().muted.any());
+    fs::remove_all(folder);
+}
+
+TEST_CASE("a crop can follow its subject through a shot", "[project][framing]") {
+    Framing framing;
+    framing.centerX = 0.3;
+    CHECK(framing.centerXAt(0) == 0.3);
+    CHECK(framing.centerXAt(500) == 0.3);
+    // A point every kFollowStep frames; between them the crop glides, and
+    // before the first and after the last it holds.
+    framing.follow = {0.40, 0.50, 0.44};
+    CHECK(framing.centerXAt(0) == 0.40);
+    CHECK(std::abs(framing.centerXAt(Framing::kFollowStep / 2) - 0.45) < 1e-9);
+    CHECK(std::abs(framing.centerXAt(Framing::kFollowStep) - 0.50) < 1e-9);
+    CHECK(std::abs(framing.centerXAt(Framing::kFollowStep * 2) - 0.44) < 1e-9);
+    CHECK(std::abs(framing.centerXAt(10000) - 0.44) < 1e-9);
+    CHECK(framing.centerXAt(-5) == 0.40);
+
+    // The path is kept with the project.
+    const fs::path folder = freshFolder("tbr_project_follow_test");
+    std::ofstream(folder / "a.mp4") << "x";
+    EditSession session;
+    session.newProject();
+    const std::string source = session.addSource(folder / "a.mp4");
+    REQUIRE_FALSE(source.empty());
+    Cut cut = session.cut();
+    Clip clip;
+    clip.id = "c1";
+    clip.source = source;
+    clip.durationFrames = 12;
+    clip.framing["9:16"] = framing;
+    cut.clips.push_back(clip);
+    REQUIRE(session.applyAutoEdit(cut, Time{}, 1));
+    REQUIRE_FALSE(session.saveAs(folder / "p.tbrproj"));
+    const ProjectLoadResult loaded = loadProject(folder / "p.tbrproj");
+    REQUIRE(loaded.ok());
+    CHECK(loaded.project->cuts.front().clips.front().framingFor(AspectClass::Vertical9x16).follow == framing.follow);
+
+    // Points outside the picture are refused.
+    Project broken = session.project();
+    broken.cuts.front().clips.front().framing["9:16"].follow = {0.5, 1.5};
+    CHECK_FALSE(parseProject(projectToJson(broken, folder), folder).ok());
     fs::remove_all(folder);
 }

@@ -191,6 +191,7 @@ public:
             // Not continuing from the previous call: reposition everything.
             if (music_ && !music_->seek(kAudioRate.indexAt(project_.musicIn) + begin)) return music_->error();
             for (auto& [id, player] : players_) player.audioClip = nullptr;
+            for (auto& [id, extra] : extraSounds_) extra.next = -1;
             duckLevel_ = 0.0f;
         }
         nextAudioFrame_ = frame + 1;
@@ -198,7 +199,7 @@ public:
         if (music_) {
             const std::size_t got = music_->read(scratch_.data(), count);
             if (!music_->error().empty()) return music_->error();
-            const float gain = decibelsToGain(project_.musicGainDb);
+            const float gain = project_.muted.music ? 0.0f : decibelsToGain(project_.musicGainDb);
             // The music fades over the last second and a half rather than stopping dead.
             const std::int64_t last = audioIndexOfFrame(cut_->totalFrames());
             constexpr std::int64_t kFadeOut = 72000;
@@ -223,7 +224,7 @@ public:
                 }
                 const std::size_t got = player.audio->read(scratch_.data(), count);
                 if (!player.audio->error().empty()) return player.audio->error();
-                const float gain = decibelsToGain(clip->gameAudioGainDb + project_.gameSoundGainDb);
+                const float gain = project_.muted.gameSound ? 0.0f : decibelsToGain(clip->gameAudioGainDb + project_.gameSoundGainDb);
                 // A 5 ms fade at each end of the clip prevents clicks at cuts.
                 constexpr std::int64_t kFade = 240;
                 for (std::size_t i = 0; i < got; ++i) {
@@ -241,11 +242,48 @@ public:
             const audio::SfxSound& sound = effectSound(e);
             const std::int64_t start = audioIndexOfFrame(effect.timelineFrame) - sound.anchor;
             const std::int64_t from = std::max(begin, start), to = std::min(end, start + sound.frames());
+            if (project_.muted.effects) break;
             const float gain = decibelsToGain(effect.gainDb + project_.effectsGainDb);
             for (std::int64_t at = from; at < to; ++at) {
                 const auto in = static_cast<std::size_t>(at - start), o = static_cast<std::size_t>(at - begin);
                 effectsMix_[o * 2] += sound.samples[in * 2] * gain;
                 effectsMix_[o * 2 + 1] += sound.samples[in * 2 + 1] * gain;
+            }
+        }
+        // The user's own sounds on the timeline: read as streams, each from its start.
+        for (const AudioClip& sound : cut_->audioClips) {
+            if (project_.muted.sounds) break;
+            const std::int64_t clipBegin = audioIndexOfFrame(sound.timelineFrame), clipEnd = audioIndexOfFrame(sound.endFrame());
+            const std::int64_t from = std::max(begin, clipBegin), to = std::min(end, clipEnd);
+            if (from >= to) continue;
+            ExtraSound& extra = extraSounds_[sound.id];
+            if (!extra.tried) {
+                extra.tried = true;
+                std::string error;
+                const media::ProbeResult probed = media::probe(sound.file);
+                if (!probed.ok()) {
+                    error = probed.error;
+                } else {
+                    extra.reader = media::AudioReader::open(*probed.info, error);
+                }
+                if (!extra.reader) report_.warnings.push_back("Sound " + pathToUtf8(sound.file.filename()) + " not used: " + error);
+            }
+            if (!extra.reader) continue;
+            if (extra.next != from) {
+                if (!extra.reader->seek(from - clipBegin)) continue;
+            }
+            const auto wanted = static_cast<std::size_t>(to - from);
+            const std::size_t got = extra.reader->read(scratch_.data(), wanted);
+            extra.next = from + static_cast<std::int64_t>(got);
+            const float gain = decibelsToGain(sound.gainDb + project_.soundsGainDb);
+            constexpr std::int64_t kFade = 240;  // 5 ms at each end, against clicks
+            std::vector<float>& into = sound.duckMusic ? effectsMix_ : out;
+            for (std::size_t i = 0; i < got; ++i) {
+                const std::int64_t at = from + static_cast<std::int64_t>(i);
+                const float edge = std::clamp(static_cast<float>(std::min(at - clipBegin, clipEnd - 1 - at)) / kFade, 0.0f, 1.0f);
+                const auto o = static_cast<std::size_t>(at - begin);
+                into[o * 2] += scratch_[i * 2] * gain * edge;
+                into[o * 2 + 1] += scratch_[i * 2 + 1] * gain * edge;
             }
         }
         // Ducking: the music drops by up to 6 dB while an effect sounds, fast
@@ -405,8 +443,10 @@ private:
         if (std::string error = uploadClipFrame(clip, frame); !error.empty()) return error;
         SourcePlayer& player = players_.at(clip.source);
 
-        const FramingResult framing = computeFraming(player.gpu.width, player.gpu.height, player.source->hudCrop,
-                                                     clip.framingFor(options_.preset.aspect), width_, height_,
+        // A crop that follows its subject is somewhere else on every frame.
+        Framing placed = clip.framingFor(options_.preset.aspect);
+        placed.centerX = placed.centerXAt(frame - clip.timelineFrame);
+        const FramingResult framing = computeFraming(player.gpu.width, player.gpu.height, player.source->hudCrop, placed, width_, height_,
                                                      player.source->trim);
         const auto rect = [](const Box& b) {
             return RectF{static_cast<float>(b.x), static_cast<float>(b.y), static_cast<float>(b.width),
@@ -927,13 +967,16 @@ private:
 
         const float centerX = static_cast<float>(safe.x + safe.width / 2.0);
         // --- the title: the logo if there is one, otherwise set in type ----
-        // Measure the stack (title, rule, button) first, shrink the title if
-        // the frame is too short for it, and center the stack in the space
-        // above the studio line.
+        // Measure the whole stack (title, rule, button, studio) first, shrink
+        // the title if the frame is too short for it, and center the stack
+        // in the safe area, so the card is balanced top to bottom.
         const float bottom = static_cast<float>(safe.y + safe.height);
-        const float footer = 110.0f * unit_;  // kept clear for the studio line
-        const float available = bottom - footer - static_cast<float>(safe.y);
-        const float belowTitle = (26.0f + 6.0f + 44.0f) * unit_ + 34.0f * 1.55f * unit_ * (1.25f + 1.1f);
+        const bool studioMark = studioLogo_.valid() && studioLogoTransparent_;
+        const float studioHeight = studioMark ? 100.0f * unit_ : !brand_.studioName.empty() ? 34.0f * 0.85f * 1.3f * unit_ : 0.0f;
+        const float studioGap = studioHeight > 0.0f ? 52.0f * unit_ : 0.0f;
+        const float slabNominal = 34.0f * 1.55f * unit_ * (1.25f + 1.1f);
+        const float belowTitle = (26.0f + 6.0f + 44.0f) * unit_ + slabNominal + studioGap + studioHeight;
+        const float available = static_cast<float>(safe.height);
         // A long title reads better on two lines: split at a colon, but only
         // where the frame is not wide (landscape has room for one line).
         std::string title = upper(brand_.gameTitle);
@@ -946,7 +989,7 @@ private:
             // picture itself and takes all the room there is.
             logoHeight = (keyArt ? 2000.0f : 360.0f) * unit_;
             logoWidth = logoHeight * static_cast<float>(gameLogo_.width) / static_cast<float>(gameLogo_.height);
-            const float fit = std::min({1.0f, (keyArt ? w : safeWidth) / logoWidth, (available - belowTitle + (keyArt ? 60.0f * unit_ : 0.0f)) / logoHeight});
+            const float fit = std::min({1.0f, (keyArt ? w : safeWidth) / logoWidth, (available - belowTitle) / logoHeight});
             logoHeight *= std::max(fit, 0.2f);
             logoWidth *= std::max(fit, 0.2f);
             titleHeight = logoHeight;
@@ -968,11 +1011,14 @@ private:
                 titleScale *= std::max(fit, 0.3f);
             }
         }
-        float y = static_cast<float>(safe.y) + std::max(0.0f, (available - titleHeight - belowTitle) * 0.5f);
+        // Centered in the frame itself where the safe area allows it: a
+        // vertical video keeps much more room clear at the bottom than at
+        // the top, and a stack centered in that would look pushed upwards.
+        const float stack = titleHeight + belowTitle;
+        float y = std::clamp((h - stack) * 0.5f, static_cast<float>(safe.y), std::max(static_cast<float>(safe.y), bottom - stack));
         float titleWidth = 0;
         const float slam = keyArt ? 1.0f + 0.04f * (1.0f - easeOut(static_cast<float>(cardFrame + 1) / (fps * 0.6f)))
                                   : 1.0f + 0.5f * (1.0f - easeOut(static_cast<float>(cardFrame + 1) / (fps * 0.22f)));
-        if (keyArt) y = std::max(0.0f, y - 60.0f * unit_);  // key art may sit above the text-safe line
         if (gameLogo_.valid()) {
             const float sw = logoWidth * slam, sh = logoHeight * slam;
             compositor_.drawImage(gameLogo_, {0, 0, static_cast<float>(gameLogo_.width), static_cast<float>(gameLogo_.height)},
@@ -991,6 +1037,7 @@ private:
         const float ruleWidth = std::min(titleWidth * 0.8f, safeWidth) * rule, ruleHeight = std::max(2.0f, std::round(6.0f * unit_));
         compositor_.drawFill({std::round(centerX - ruleWidth / 2), std::round(y), ruleWidth, ruleHeight}, toRgba(brand_.primary));
         y += ruleHeight + 44.0f * unit_;
+        const float studioTop = y + slabNominal + studioGap;
 
         // --- the call to action: dark type on a solid slab, like a button ----
         const int ctaIndex = cut_->endCard.callToAction >= 0 &&
@@ -1028,17 +1075,17 @@ private:
 
         // --- the studio, small and widely spaced, at the foot ----
         const float late = ease((static_cast<float>(cardFrame) - fps * 0.5f) / (fps * 0.4f));
-        if (studioLogo_.valid() && studioLogoTransparent_) {
-            const float markHeight = 100.0f * unit_;
+        if (studioMark) {
+            const float markHeight = studioHeight;
             const float markWidth = markHeight * static_cast<float>(studioLogo_.width) / static_cast<float>(studioLogo_.height);
             compositor_.drawImage(studioLogo_, {0, 0, static_cast<float>(studioLogo_.width), static_cast<float>(studioLogo_.height)},
-                                  {std::round(centerX - markWidth / 2), std::round(bottom - markHeight), markWidth, markHeight},
+                                  {std::round(centerX - markWidth / 2), std::round(studioTop), markWidth, markHeight},
                                   ImageFilter::Smooth, late);
         } else if (!brand_.studioName.empty()) {
             Style studio = styleFor("small", 0.85);
             studio.text.tracking = 320.0f;
             studio.fill.a *= 0.85f;
-            drawTextBlock(upper(brand_.studioName), studio, centerX, bottom - 40.0f * unit_, late, true);
+            drawTextBlock(upper(brand_.studioName), studio, centerX, studioTop, late, true);
         }
         if (!brand_.legalLine.empty()) {
             Style legal = styleFor("small", 0.6);
@@ -1067,6 +1114,12 @@ private:
     std::int64_t nextAudioFrame_ = -1;
     std::vector<float> musicMix_, effectsMix_;
     std::map<std::filesystem::path, GpuImage> pictures_;
+    struct ExtraSound {
+        std::unique_ptr<media::AudioReader> reader;
+        bool tried = false;
+        std::int64_t next = -1;  ///< The timeline sample the reader is positioned at.
+    };
+    std::map<std::string, ExtraSound> extraSounds_;
     std::map<std::size_t, audio::SfxSound> effectSounds_;
     bool recordedListed_ = false;
     std::map<SfxKind, std::vector<std::filesystem::path>> recordedFiles_;

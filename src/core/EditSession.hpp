@@ -96,6 +96,17 @@ public:
     std::string addTextOverlay(const std::string& text, std::int64_t timelineFrame, std::int64_t durationFrames);
     /// Puts a picture file on screen for a while. Returns its id.
     std::string addPictureOverlay(const std::filesystem::path& file, std::int64_t timelineFrame, std::int64_t durationFrames);
+    /// Places a sound file on the timeline. Returns its id, or nothing if the list is full.
+    std::string addAudioClip(const std::filesystem::path& file, std::int64_t timelineFrame, std::int64_t durationFrames);
+    bool updateAudioClip(const AudioClip& clip, bool coalesce = false);  ///< Matched by id.
+    bool removeAudioClip(const std::string& clipId);
+    /// Places a whoosh, impact or riser by hand. It is locked, so re-rolling
+    /// the automatic edit keeps it. Returns its id.
+    std::string addSoundEffect(SfxKind kind, std::int64_t timelineFrame);
+    /// Matched by id. An effect changed by hand becomes locked unless the
+    /// change itself unlocks it.
+    bool updateSoundEffect(const SoundEffect& effect, bool coalesce = false);
+    bool removeSoundEffect(const std::string& effectId);
     bool updateOverlay(const Overlay& overlay, bool coalesce = false);  ///< Matched by id.
     bool removeOverlay(const std::string& overlayId);
 
@@ -111,6 +122,10 @@ public:
     bool addSound(SfxKind kind, const std::filesystem::path& file);
     bool removeSound(std::size_t index);
     bool setMix(double gameSoundGainDb, double effectsGainDb, bool coalesce = false);
+    /// Overall level of the user's own sounds on the timeline.
+    bool setSoundsGain(double gainDb, bool coalesce = false);
+    /// Which parts of the sound track are silenced.
+    bool setMuted(const MixMutes& muted);
     bool setMusicCredit(const MusicCredit& credit, bool coalesce = false);
     bool setName(const std::string& name);
 

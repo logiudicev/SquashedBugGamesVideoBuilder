@@ -32,6 +32,14 @@ struct Framing {
     double centerX = 0.5;  ///< 0 = left edge of the source, 1 = right edge.
     double centerY = 0.5;  ///< 0 = top, 1 = bottom.
     double zoom = 1.0;     ///< 1 = just fills (or fits); larger crops further in.
+    /// Following a subject: where the crop is centered across the picture at
+    /// every kFollowStep-th frame of the clip, from its first frame. Empty
+    /// means the crop stays at centerX. Between the points the crop glides.
+    std::vector<double> follow;
+    static constexpr int kFollowStep = 6;
+    static constexpr std::size_t kMaxFollowPoints = 4000;
+    /// The crop's center across the picture at a frame of the clip.
+    [[nodiscard]] double centerXAt(std::int64_t frameInClip) const;
     bool operator==(const Framing&) const = default;
 };
 
@@ -176,6 +184,30 @@ inline constexpr std::size_t kMaxProjectSounds = 64;
 /// The kind with that name (see sfxKindName), if there is one.
 [[nodiscard]] std::optional<SfxKind> sfxKindFromName(std::string_view name);
 
+/// Parts of the sound track that are silenced, in the preview and in exports.
+struct MixMutes {
+    bool music = false;
+    bool gameSound = false;
+    bool effects = false;
+    bool sounds = false;  ///< The user's own sounds on the timeline.
+    [[nodiscard]] bool any() const { return music || gameSound || effects || sounds; }
+    bool operator==(const MixMutes&) const = default;
+};
+
+/// Any sound file placed on the timeline: a voice-over, a stinger, a one-off
+/// effect. It plays at normal speed from its start.
+struct AudioClip {
+    std::string id;
+    std::filesystem::path file;      ///< Absolute after loading.
+    std::int64_t timelineFrame = 0;
+    std::int64_t durationFrames = 0; ///< How much of the file is played.
+    double gainDb = 0.0;
+    bool duckMusic = true;           ///< Lower the music while it plays (for speech).
+    [[nodiscard]] std::int64_t endFrame() const { return timelineFrame + durationFrames; }
+    bool operator==(const AudioClip&) const = default;
+};
+inline constexpr std::size_t kMaxAudioClips = 64;
+
 struct EndCard {
     bool enabled = true;
     std::int64_t durationFrames = 210;       ///< 3.5 s at 60 fps.
@@ -190,6 +222,7 @@ struct Cut {
     std::vector<Clip> clips;        ///< Sorted by timelineFrame; never overlapping.
     std::vector<Overlay> overlays;
     std::vector<SoundEffect> soundEffects;
+    std::vector<AudioClip> audioClips;  ///< The user's own sounds on the timeline; may overlap.
     EndCard endCard;
 
     /// Frames of clips, i.e. where the end card starts.
@@ -223,6 +256,8 @@ struct Project {
     /// sound from the captures, and the trailer effects (whooshes, impacts).
     double gameSoundGainDb = 0.0;
     double effectsGainDb = 0.0;
+    double soundsGainDb = 0.0;       ///< The user's own sounds on the timeline.
+    MixMutes muted;
     Time musicIn{};                  ///< Where in the track the edit starts.
     MusicCredit musicCredit;
     std::vector<ProjectSource> sources;

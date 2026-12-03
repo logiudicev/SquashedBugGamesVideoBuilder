@@ -147,9 +147,19 @@ TEST_CASE("footage is never repeated, never unusable, and the best is kept for t
         if (position < 0.25) { earlyIntensity += intensity; ++earlyCount; }
         if (position > 0.75) { lateIntensity += intensity; ++lateCount; }
         // Non-landscape crops are aimed at the action.
-        double x = 0, y = 0;
-        a.centerOver(clip.sourceIn, length, x, y);
-        CHECK(std::fabs(clip.framingFor(AspectClass::Vertical9x16).centerX - std::clamp(x, 0.15, 0.85)) < 1e-9);
+        const double cropWidth = (9.0 / 16.0) / (16.0 / 9.0);
+        const Framing vertical = clip.framingFor(AspectClass::Vertical9x16);
+        if (vertical.follow.empty()) {
+            const double aim = std::clamp(a.heroCropCenterOver(clip.sourceIn, length, cropWidth), cropWidth / 2.0, 1.0 - cropWidth / 2.0);
+            CHECK(std::fabs(vertical.centerX - aim) < 1e-9);
+        } else {
+            // Following: a point every few frames, from the first frame to the last, all inside the picture.
+            CHECK(vertical.follow.size() == static_cast<std::size_t>((clip.durationFrames + Framing::kFollowStep - 1) / Framing::kFollowStep + 1));
+            for (const double x : vertical.follow) {
+                CHECK(x >= cropWidth / 2.0 - 1e-9);
+                CHECK(x <= 1.0 - cropWidth / 2.0 + 1e-9);
+            }
+        }
         CHECK(clip.framingFor(AspectClass::Landscape16x9) == Framing{});
     }
     CHECK(lateIntensity / lateCount > earlyIntensity / earlyCount + 0.1);

@@ -5,6 +5,7 @@
 
 #include "core/Time.hpp"
 
+#include <array>
 #include <filesystem>
 #include <functional>
 #include <optional>
@@ -21,19 +22,26 @@ struct MaskRect {
 };
 
 struct FootageWindow {
-    float motion = 0;      ///< Average change between frames, 0 to 1 within this file.
+    float motion = 0;      ///< Change between frames once camera travel is taken out, 0 to 1 within this file.
+    float travel = 0;      ///< How steadily the camera is scrolling (running, walking on), 0 to 1.
     float flash = 0;       ///< Strongest sudden brightening (hit sparks, explosions), 0 to 1.
     float sound = 0;       ///< Strongest sudden rise in loudness, 0 to 1.
-    float intensity = 0;   ///< The three combined: the editor's measure of excitement.
+    float intensity = 0;   ///< Combined: the editor's measure of excitement. Hits count, travel does not.
     float centerX = 0.5f;  ///< Where the movement is, 0 (left) to 1 (right).
     float centerY = 0.5f;  ///< 0 (top) to 1 (bottom).
     float brightness = 0;  ///< Average picture brightness, 0 to 1.
     bool usable = true;    ///< False for still screens (pause, menus) and black frames.
+    /// How the movement is spread from left to right, in sixteen equal
+    /// strips; the shares add up to 1 (or are all 0 when nothing moves).
+    std::array<float, 16> columns{};
+    /// Where the hero is in this window, 0 (left) to 1 (right), followed
+    /// through the capture; below 0 if the capture has nobody to follow.
+    float heroX = -1.0f;
     bool operator==(const FootageWindow&) const = default;
 };
 
 struct FootageAnalysis {
-    static constexpr int kVersion = 2;  ///< Raise when the analysis changes, so caches are redone.
+    static constexpr int kVersion = 5;  ///< Raise when the analysis changes, so caches are redone.
     Time windowLength = Time{kTicksPerSecond / 4};
     std::vector<FootageWindow> windows;
     std::vector<MaskRect> masks;  ///< The masks the analysis was made with.
@@ -46,6 +54,26 @@ struct FootageAnalysis {
     [[nodiscard]] bool usableOver(Time start, Time length) const;
     /// Intensity-weighted position of the action over the range.
     void centerOver(Time start, Time length, double& x, double& y) const;
+    /// Where to center a crop that keeps `cropWidth` (0 to 1) of the picture's
+    /// width so that it holds as much of the action as it can over the range.
+    /// Unlike the average position, this never lands in the empty space
+    /// between two fighters: it frames the busier group, and what is on
+    /// screen throughout (the hero the camera follows) outweighs what flies by.
+    [[nodiscard]] double cropCenterOver(Time start, Time length, double cropWidth) const;
+    /// Where the hero usually stands, 0 (left) to 1 (right), if the capture
+    /// has such a place: most games keep the player at one spot on screen and
+    /// move the world, so over a whole capture that spot moves the most.
+    /// Nothing if no part of the picture stands out.
+    [[nodiscard]] std::optional<double> heroPosition() const;
+    /// cropCenterOver, but never so far from the hero's usual place (if there
+    /// is one) that the hero leaves the middle of the crop.
+    [[nodiscard]] double heroCropCenterOver(Time start, Time length, double cropWidth) const;
+    /// Where the followed hero is at a moment of the capture, glided between
+    /// the windows; nothing if the capture has nobody to follow.
+    [[nodiscard]] std::optional<double> heroAt(Time t) const;
+    /// The height in the picture where the movement usually is, 0 (top) to
+    /// 1 (bottom): where the characters stand. 0.5 if nothing moves.
+    [[nodiscard]] double actionHeight() const;
 };
 
 /// A good place to cut to: a peak of excitement.

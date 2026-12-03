@@ -212,3 +212,173 @@ TEST_CASE("analysis is cached per file and per mask, and the cache round-trips e
     CHECK(third.analysis->windows == first.analysis->windows);
     CHECK_FALSE(analysisFromJson(R"({"version": 999})").ok());
 }
+
+TEST_CASE("running across the level is told apart from a fight", "[footage]") {
+    // 0-3 s: the camera scrolls steadily over a detailed level, with footsteps.
+    // 3-6 s: the camera holds while a fighter-sized box lunges about, with thumps.
+    Dir dir;
+    const fs::path file = dir.path / "brawl.mp4";
+    media::MovieSettings settings;
+    settings.width = kW;
+    settings.height = kH;
+    settings.frameRate = Rate{kFps, 1};
+    settings.speed = media::EncodeSpeed::Draft;
+    settings.quality = 14;
+    std::string error;
+    auto writer = media::MovieWriter::create(file, settings, error);
+    REQUIRE(writer);
+    // A level four screens wide with no repeating pattern: blocks of varying gray.
+    const int levelWidth = kW * 4;
+    std::vector<std::uint8_t> level(static_cast<std::size_t>(levelWidth) * kH);
+    std::uint32_t seed = 12345;
+    for (int by = 0; by < kH; by += 12) {
+        for (int bx = 0; bx < levelWidth; bx += 12) {
+            seed = seed * 1664525u + 1013904223u;
+            const auto value = static_cast<std::uint8_t>(40 + (seed >> 24) % 120);
+            for (int y = by; y < std::min(kH, by + 12); ++y) {
+                for (int x = bx; x < std::min(levelWidth, bx + 12); ++x) level[static_cast<std::size_t>(y) * levelWidth + x] = value;
+            }
+        }
+    }
+    media::Image image(kW, kH);
+    std::vector<float> audio;
+    for (int f = 0; f < 6 * kFps; ++f) {
+        const double t = static_cast<double>(f) / kFps;
+        const int scroll = std::min(f, 3 * kFps) * 6;  // 180 pixels a second, then still
+        for (int y = 0; y < kH; ++y) {
+            for (int x = 0; x < kW; ++x) {
+                std::uint8_t* px = image.at(x, y);
+                px[0] = px[1] = px[2] = level[static_cast<std::size_t>(y) * levelWidth + x + scroll];
+                px[3] = 255;
+            }
+        }
+        if (t >= 3.0) {
+            const double a = (t - 3.0) * 8.0;
+            const int cx = 160 + static_cast<int>(60 * std::cos(a)), cy = 110 + static_cast<int>(30 * std::sin(a * 1.7));
+            for (int y = cy - 24; y < cy + 24; ++y) {
+                for (int x = cx - 14; x < cx + 14; ++x) {
+                    std::uint8_t* px = image.at(x, y);
+                    px[0] = 250, px[1] = 60, px[2] = 40;
+                }
+            }
+        }
+        REQUIRE(writer->writeVideo(image));
+        audio.clear();
+        for (int n = 0; n < 48000 / kFps; ++n) {
+            const double at = t + static_cast<double>(n) / 48000.0;
+            // Soft footsteps while running; hard thumps twice a second in the fight.
+            const double phase = std::fmod(at, at < 3.0 ? 0.3 : 0.5);
+            const double level01 = at < 3.0 ? 0.05 : 0.8;
+            const auto v = static_cast<float>(level01 * std::exp(-phase * 30.0) * std::sin(2.0 * std::numbers::pi * 90.0 * phase));
+            audio.push_back(v);
+            audio.push_back(v);
+        }
+        REQUIRE(writer->writeAudio(audio));
+    }
+    REQUIRE(writer->finish());
+
+    const AnalyzeResult result = analyzeFootage(file);
+    INFO(result.error);
+    REQUIRE(result.ok());
+    const FootageAnalysis& a = *result.analysis;
+    REQUIRE(a.windows.size() == 24);
+    // Travel is seen while running (windows 1 to 10) and not during the fight (14 to 22).
+    for (std::size_t i = 1; i <= 10; ++i) {
+        INFO("window " << i);
+        CHECK(a.windows[i].travel > 0.6f);
+    }
+    for (std::size_t i = 14; i <= 22; ++i) {
+        INFO("window " << i);
+        CHECK(a.windows[i].travel < 0.2f);
+    }
+    // The fight scores far above the run, although the run changes far more of the picture.
+    const double run = a.intensityOver(Time::fromSecondsRounded(0.5), Time::fromSeconds(2));
+    const double fight = a.intensityOver(Time::fromSecondsRounded(3.5), Time::fromSeconds(2));
+    INFO("run " << run << ", fight " << fight);
+    CHECK(fight > run * 2.5);
+    // The fighter is followed: they swing between 0.31 and 0.69 of the width
+    // around the middle, and the path stays with them rather than jumping about.
+    for (std::size_t i = 14; i <= 22; ++i) {
+        INFO("window " << i << " hero " << a.windows[i].heroX);
+        CHECK(a.windows[i].heroX > 0.25f);
+        CHECK(a.windows[i].heroX < 0.75f);
+        CHECK(std::fabs(a.windows[i].heroX - a.windows[i - 1].heroX) < 0.2f);
+    }
+    REQUIRE(a.heroAt(Time::fromSeconds(4)));
+    // ...so the best moments are all in the fight.
+    const std::vector<Moment> moments = findMoments(a, Time::fromSeconds(1));
+    REQUIRE(moments.size() >= 2);
+    CHECK(moments[0].peak >= Time::fromSeconds(3));
+    CHECK(moments[1].peak >= Time::fromSeconds(3));
+}
+
+TEST_CASE("a crop is aimed at the busier group, not at the gap between two", "[footage]") {
+    FootageAnalysis a;
+    a.windows.resize(8);
+    for (FootageWindow& w : a.windows) {
+        w.motion = 0.8f;
+        // A fighter at about 0.34 the whole time, and something smaller far right.
+        w.columns[5] = 0.7f;
+        w.columns[14] = 0.3f;
+        w.centerX = 0.7f * 0.34f + 0.3f * 0.91f;
+    }
+    const Time whole = a.duration();
+    // The average lands between the two, where a narrow crop would show neither.
+    double x = 0, y = 0;
+    a.centerOver(Time{}, whole, x, y);
+    CHECK(x > 0.45);
+    CHECK(x < 0.6);
+    // The crop frames the fighter.
+    const double narrow = a.cropCenterOver(Time{}, whole, 0.316);
+    CHECK(narrow > 0.25);
+    CHECK(narrow < 0.43);
+    // A crop wide enough for both takes both.
+    const double wide = a.cropCenterOver(Time{}, whole, 0.75);
+    CHECK(wide > 0.5);
+    // One loud window on the far side does not pull the crop off the fighter.
+    a.windows[3].columns = {};
+    a.windows[3].columns[15] = 1.0f;
+    a.windows[3].motion = 1.0f;
+    const double after = a.cropCenterOver(Time{}, whole, 0.316);
+    CHECK(after < 0.43);
+    // Nothing moving, or a crop of the full width: the middle.
+    CHECK(FootageAnalysis{}.cropCenterOver(Time{}, whole, 0.316) == 0.5);
+    CHECK(a.cropCenterOver(Time{}, whole, 1.0) == 0.5);
+}
+
+TEST_CASE("crops stay with the hero where the game keeps one place for them", "[footage]") {
+    FootageAnalysis a;
+    a.windows.resize(40);
+    for (std::size_t i = 0; i < a.windows.size(); ++i) {
+        FootageWindow& w = a.windows[i];
+        w.motion = 0.6f;
+        // The hero, always near the middle; enemies come and go everywhere else.
+        w.columns[7] = 0.2f;
+        w.columns[8] = 0.2f;
+        w.columns[(i * 5) % 16] += 0.6f;
+    }
+    const std::optional<double> hero = a.heroPosition();
+    REQUIRE(hero);
+    CHECK(*hero > 0.45);
+    CHECK(*hero < 0.58);
+    // A shot whose loudest movement is far to one side still keeps the hero in the crop.
+    for (std::size_t i = 4; i < 8; ++i) {
+        a.windows[i].columns = {};
+        a.windows[i].columns[7] = 0.1f;
+        a.windows[i].columns[8] = 0.1f;
+        a.windows[i].columns[14] = 0.8f;
+    }
+    const double cropWidth = 0.316;
+    const Time start = a.windowLength * 4, length = a.windowLength * 4;
+    CHECK(a.cropCenterOver(start, length, cropWidth) > 0.75);  // the action alone would leave the hero out
+    const double aim = a.heroCropCenterOver(start, length, cropWidth);
+    CHECK(aim > *hero);                         // it leans toward the action...
+    CHECK(aim <= *hero + 0.2 * cropWidth + 1e-9);  // ...but the hero stays in the middle of the crop
+
+    // A capture with movement spread evenly has no such place, and crops follow the action.
+    FootageAnalysis even;
+    even.windows.resize(16);
+    for (std::size_t i = 0; i < even.windows.size(); ++i) even.windows[i].columns[i] = 1.0f;
+    CHECK_FALSE(even.heroPosition());
+    CHECK(even.heroCropCenterOver(Time{}, even.windowLength, cropWidth) == even.cropCenterOver(Time{}, even.windowLength, cropWidth));
+}

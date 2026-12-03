@@ -99,6 +99,14 @@ Framing readFraming(const Node& node) {
     framing.centerX = node.number("center_x", 0.0, 1.0, 0.5);
     framing.centerY = node.number("center_y", 0.0, 1.0, 0.5);
     framing.zoom = node.number("zoom", 1.0, 8.0, 1.0);
+    if (node.has("follow_x")) {
+        const Node points = node.at("follow_x");
+        if (!points.raw().is_array()) points.fail("must be a list of numbers");
+        for (const auto& point : points.raw()) {
+            if (!point.is_number()) points.fail("must be a list of numbers");
+            framing.follow.push_back(point.get<double>());
+        }
+    }
     return framing;
 }
 
@@ -177,6 +185,19 @@ Cut readCut(const Node& node, const fs::path& baseDir) {
         effect.locked = item.boolean("locked", false);
         cut.soundEffects.push_back(std::move(effect));
     });
+    node.each("audio_clips", [&](const Node& item) {
+        item.requireObject();
+        AudioClip clip;
+        clip.id = readId(item);
+        const std::string file = item.string("file");
+        if (file.empty()) item.at("file").fail("must not be empty");
+        clip.file = resolvePath(file, baseDir);
+        clip.timelineFrame = item.integer("timeline_frame", 0, kMaxFrames);
+        clip.durationFrames = item.integer("duration_frames", 1, kMaxFrames);
+        clip.gainDb = item.number("gain_db", -60.0, 24.0, 0.0);
+        clip.duckMusic = item.boolean("duck_music", true);
+        cut.audioClips.push_back(std::move(clip));
+    });
     if (node.has("end_card")) {
         const Node card = node.at("end_card");
         card.requireObject();
@@ -218,6 +239,11 @@ Project readProject(const Node& root, const fs::path& baseDir) {
         mix.requireObject();
         project.gameSoundGainDb = mix.number("game_sound_gain_db", -96.0, 24.0, 0.0);
         project.effectsGainDb = mix.number("effects_gain_db", -96.0, 24.0, 0.0);
+        project.soundsGainDb = mix.number("sounds_gain_db", -96.0, 24.0, 0.0);
+        project.muted.music = mix.boolean("mute_music", false);
+        project.muted.gameSound = mix.boolean("mute_game_sound", false);
+        project.muted.effects = mix.boolean("mute_effects", false);
+        project.muted.sounds = mix.boolean("mute_sounds", false);
     }
     if (root.has("music")) {
         const Node music = root.at("music");
@@ -274,10 +300,16 @@ Project readProject(const Node& root, const fs::path& baseDir) {
 }
 
 OrderedJson framingToJson(const Framing& framing) {
-    return {{"mode", toText(kFramingModes, framing.mode)},
-            {"center_x", framing.centerX},
-            {"center_y", framing.centerY},
-            {"zoom", framing.zoom}};
+    OrderedJson json = {{"mode", toText(kFramingModes, framing.mode)},
+                        {"center_x", framing.centerX},
+                        {"center_y", framing.centerY},
+                        {"zoom", framing.zoom}};
+    if (!framing.follow.empty()) {
+        // Three decimals place a crop to within a pixel or two of a 1080p picture.
+        json["follow_x"] = OrderedJson::array();
+        for (const double x : framing.follow) json["follow_x"].push_back(std::round(x * 1000.0) / 1000.0);
+    }
+    return json;
 }
 
 }  // namespace
@@ -343,6 +375,15 @@ std::string songTitleFromFile(const std::filesystem::path& file) {
 
 std::string aspectKey(AspectClass aspect) { return std::string(aspectLabel(aspect)); }
 
+double Framing::centerXAt(std::int64_t frameInClip) const {
+    if (follow.empty()) return centerX;
+    const double position = std::clamp(static_cast<double>(frameInClip) / kFollowStep, 0.0, static_cast<double>(follow.size() - 1));
+    const auto first = static_cast<std::size_t>(position);
+    const std::size_t second = std::min(first + 1, follow.size() - 1);
+    const double blend = position - static_cast<double>(first);
+    return follow[first] * (1.0 - blend) + follow[second] * blend;
+}
+
 Framing Clip::framingFor(AspectClass aspect) const {
     const auto it = framing.find(aspectKey(aspect));
     return it != framing.end() ? it->second : Framing{};
@@ -381,7 +422,7 @@ const Cut* Project::findCut(const std::string& id) const {
 
 std::string validateProject(const Project& project) {
     if (!project.frameRate.exact()) return "frame_rate is not a supported frame rate";
-    for (const double level : {project.gameSoundGainDb, project.effectsGainDb}) {
+    for (const double level : {project.gameSoundGainDb, project.effectsGainDb, project.soundsGainDb}) {
         if (!(level >= -96.0 && level <= 24.0)) return "mix levels must be between -96 and 24 dB";
     }
     if (project.sounds.size() > kMaxProjectSounds) return "there may be at most " + std::to_string(kMaxProjectSounds) + " sounds";
@@ -455,6 +496,10 @@ std::string validateProject(const Project& project) {
                 if (!(framing.centerX >= 0.0 && framing.centerX <= 1.0 && framing.centerY >= 0.0 && framing.centerY <= 1.0)) {
                     return where + ".framing." + key + " center must be between 0 and 1";
                 }
+                if (framing.follow.size() > Framing::kMaxFollowPoints) return where + ".framing." + key + ".follow_x has too many points";
+                for (const double x : framing.follow) {
+                    if (!(x >= 0.0 && x <= 1.0)) return where + ".framing." + key + ".follow_x values must be between 0 and 1";
+                }
             }
         }
         for (std::size_t i = 0; i < cut.overlays.size(); ++i) {
@@ -476,6 +521,17 @@ std::string validateProject(const Project& project) {
             if (!itemIds.insert(effect.id).second) return where + ".id \"" + effect.id + "\" is used twice in this cut";
             if (effect.timelineFrame < 0) return where + ".timeline_frame must not be negative";
             if (!(effect.gainDb >= -60.0 && effect.gainDb <= 12.0)) return where + ".gain_db must be between -60 and 12";
+        }
+        if (cut.audioClips.size() > kMaxAudioClips) return cutWhere + " may hold at most " + std::to_string(kMaxAudioClips) + " audio clips";
+        for (std::size_t i = 0; i < cut.audioClips.size(); ++i) {
+            const AudioClip& clip = cut.audioClips[i];
+            const std::string where = cutWhere + ".audio_clips[" + std::to_string(i) + "]";
+            if (clip.id.empty()) return where + ".id must not be empty";
+            if (!itemIds.insert(clip.id).second) return where + ".id \"" + clip.id + "\" is used twice in this cut";
+            if (clip.file.empty()) return where + ".file must not be empty";
+            if (clip.timelineFrame < 0) return where + ".timeline_frame must not be negative";
+            if (clip.durationFrames < 1) return where + ".duration_frames must be at least 1";
+            if (!(clip.gainDb >= -60.0 && clip.gainDb <= 24.0)) return where + ".gain_db must be between -60 and 24";
         }
         if (cut.endCard.enabled && cut.endCard.durationFrames < 1) return cutWhere + ".end_card.duration_frames must be at least 1";
     }
@@ -520,7 +576,13 @@ std::string projectToJson(const Project& project, const fs::path& baseDir) {
     root["name"] = project.name;
     root["frame_rate"] = {project.frameRate.num, project.frameRate.den};
     root["seed"] = project.seed;
-    root["mix"] = {{"game_sound_gain_db", project.gameSoundGainDb}, {"effects_gain_db", project.effectsGainDb}};
+    root["mix"] = {{"game_sound_gain_db", project.gameSoundGainDb}, {"effects_gain_db", project.effectsGainDb},
+                   {"sounds_gain_db", project.soundsGainDb}};
+    // Mutes are written only when set, so ordinary files stay short.
+    if (project.muted.music) root["mix"]["mute_music"] = true;
+    if (project.muted.gameSound) root["mix"]["mute_game_sound"] = true;
+    if (project.muted.effects) root["mix"]["mute_effects"] = true;
+    if (project.muted.sounds) root["mix"]["mute_sounds"] = true;
     root["music"] = {{"file", relativeTo(project.music, baseDir)},
                      {"gain_db", project.musicGainDb},
                      {"in_ticks", project.musicIn.ticks()},
@@ -601,6 +663,15 @@ std::string projectToJson(const Project& project, const fs::path& baseDir) {
                                                 {"timeline_frame", effect.timelineFrame},
                                                 {"gain_db", effect.gainDb},
                                                 {"locked", effect.locked}});
+        }
+        cutJson["audio_clips"] = OrderedJson::array();
+        for (const AudioClip& clip : cut.audioClips) {
+            cutJson["audio_clips"].push_back({{"id", clip.id},
+                                              {"file", relativeTo(clip.file, baseDir)},
+                                              {"timeline_frame", clip.timelineFrame},
+                                              {"duration_frames", clip.durationFrames},
+                                              {"gain_db", clip.gainDb},
+                                              {"duck_music", clip.duckMusic}});
         }
         cutJson["end_card"] = {{"enabled", cut.endCard.enabled},
                                {"duration_frames", cut.endCard.durationFrames},

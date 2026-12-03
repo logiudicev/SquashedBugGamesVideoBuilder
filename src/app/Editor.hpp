@@ -83,6 +83,10 @@ private:
     void autoEditPanel();
     void brandPanel();
     void soundsSection();
+    void soundInspector(const AudioClip& sound);
+    void effectInspector(const SoundEffect& effect);
+    /// How long a sound file is, in frames of this project; 0 if it cannot be read.
+    [[nodiscard]] std::int64_t soundFileFrames(const std::filesystem::path& file);
     /// One row of the brand panel for a file: its name, Choose and Clear. True if it changed.
     /// `slot` says where in the profile the file lives.
     using BrandFileSlot = std::function<std::filesystem::path*(BrandConfig&)>;
@@ -127,13 +131,13 @@ private:
     std::uint64_t rendererRevision_ = 0;
     int rendererPreset_ = -1;
     std::string previewError_;
-    int presetIndex_ = 4;  // 16:9 1080p
+    int presetIndex_ = 0;  // which output format the preview shows; set in the constructor
     bool showSafeArea_ = false;
     TimelineView timelineView_;                // zoom and scroll of the timeline strip
     std::int64_t timelineFollowedFrame_ = 0;   // where the playhead was when last drawn
     bool timelineDragging_ = false;
     /// What a press on the timeline strip is dragging.
-    enum class TimelineDrag { Seek, OverlayMove, OverlayStart, OverlayEnd, ClipEnd };
+    enum class TimelineDrag { Seek, OverlayMove, OverlayStart, OverlayEnd, ClipEnd, SoundMove, SoundEnd, EffectMove };
     TimelineDrag timelineDrag_ = TimelineDrag::Seek;
     std::string timelineDragId_;
     std::int64_t timelineDragStart_ = 0, timelineDragLength_ = 0;  // as they were when the drag began
@@ -161,6 +165,8 @@ private:
 
     // Selection: a clip id, an overlay id, or "" for the project itself.
     std::string selectedClip_, selectedOverlay_;
+    std::string selectedEffect_;  // a whoosh, impact or riser on the timeline
+    std::string selectedSound_;   // one of the user's own sounds on the timeline
     bool selectedEndCard_ = false;
 
     // Export
@@ -198,6 +204,8 @@ private:
     int nextPickId_ = 1;
     std::map<int, PickHandler> pickHandlers_;
     std::vector<std::pair<int, std::vector<std::string>>> pickResults_;  // guarded by dialogMutex_
+    std::vector<std::filesystem::path> bundledFonts_;  // every font under assets/fonts, found on first use
+    bool bundledFontsListed_ = false;
     bool brandChanged_ = false;   // edited in the Brand panel, not yet applied and saved
     std::string brandSaveError_;
     std::string statusText_;
