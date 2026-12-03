@@ -1,0 +1,275 @@
+#include "app/ExportQueue.hpp"
+
+#include "core/BrandConfig.hpp"
+
+#include "core/PathText.hpp"
+
+#include <SDL3/SDL.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <format>
+#include <system_error>
+
+namespace tbr {
+namespace {
+
+namespace fs = std::filesystem;
+
+std::string safeName(const std::string& text) {
+    std::string out;
+    for (const char c : text) {
+        const bool keep = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-';
+        if (keep) {
+            out += c;
+        } else if (!out.empty() && out.back() != '-') {
+            out += '-';
+        }
+    }
+    while (!out.empty() && out.back() == '-') out.pop_back();
+    return out.empty() ? "untitled" : out;
+}
+
+}  // namespace
+
+fs::path exportFileName(const fs::path& folder, const Project& project, const std::string& cutId,
+                        const OutputPreset& preset, const std::string& prefix) {
+    const int fps = static_cast<int>(std::lround(project.frameRate.perSecond()));
+    const std::string stem = prefix + "_" + safeName(project.name) + "_" + safeName(cutId) + "_" + std::string(preset.id) +
+                             "_" + std::to_string(fps) + "fps_v";
+    std::error_code ec;
+    for (int version = 1;; ++version) {
+        fs::path candidate = folder / pathFromUtf8(stem + std::format("{:02}", version) + ".mp4");
+        fs::path part = candidate;
+        part += ".part";
+        if (!fs::exists(candidate, ec) && !fs::exists(part, ec)) return candidate;
+    }
+}
+
+fs::path thumbnailFileName(const fs::path& folder, const Project& project, const std::string& prefix) {
+    const std::string stem = prefix + "_" + safeName(project.name) + "_thumbnail_v";
+    std::error_code ec;
+    for (int version = 1;; ++version) {
+        fs::path candidate = folder / pathFromUtf8(stem + std::format("{:02}", version) + ".png");
+        if (!fs::exists(candidate, ec)) return candidate;
+    }
+}
+
+std::string ExportQueue::addThumbnail(const Project& project, const fs::path& folder) {
+    std::error_code ec;
+    fs::create_directories(folder, ec);
+    if (ec) return "cannot create the folder " + pathToUtf8(folder) + ": " + ec.message();
+    ExportJob job;
+    job.label = "Box-art thumbnail";
+    job.thumbnail = true;
+    job.output = thumbnailFileName(folder, project, filePrefix());
+    // Two thumbnails queued together must not pick the same name.
+    for (const ExportJob& other : jobs_) {
+        if (other.thumbnail && other.output == job.output &&
+            (other.state == ExportJob::State::Waiting || other.state == ExportJob::State::Running)) {
+            return {};  // one is already on its way
+        }
+    }
+    jobs_.push_back(std::move(job));
+    return {};
+}
+
+std::string ExportQueue::addStill(const Project& project, const std::string& cutId, const OutputPreset& preset,
+                                  long long frame, const fs::path& folder) {
+    std::error_code ec;
+    fs::create_directories(folder, ec);
+    if (ec) return "cannot create the folder " + pathToUtf8(folder) + ": " + ec.message();
+    const fs::path snapshot = folder / pathFromUtf8(".tbr_export_" + std::to_string(++snapshotCounter_) + "_" +
+                                                    std::to_string(SDL_GetTicks()) + ".tbrproj");
+    if (auto error = saveProject(project, snapshot)) return *error;
+    ExportJob job;
+    job.label = "Frame " + std::to_string(frame) + ", " + std::string(preset.label);
+    job.presetId = std::string(preset.id);
+    job.snapshot = snapshot;
+    job.stillFrame = frame;
+    const std::string stem = filePrefix() + "_" + safeName(project.name) + "_" + safeName(cutId) + "_" + std::string(preset.id) + "_frame" +
+                             std::format("{:05}", frame);
+    job.output = folder / pathFromUtf8(stem + ".png");
+    for (int version = 2; fs::exists(job.output, ec); ++version) {
+        job.output = folder / pathFromUtf8(stem + "_v" + std::format("{:02}", version) + ".png");
+    }
+    job.message = cutId;  // carried to startNext through the message until the job starts
+    jobs_.push_back(std::move(job));
+    return {};
+}
+
+ExportQueue::~ExportQueue() { cancelAll(); }
+
+void ExportQueue::configure(fs::path root, fs::path brandFile, std::string backend) {
+    root_ = std::move(root);
+    brandFile_ = std::move(brandFile);
+    backend_ = std::move(backend);
+}
+
+std::string ExportQueue::filePrefix() const {
+    // Read each time: the brand profile can be edited while the program runs.
+    const BrandLoadResult brand = loadBrandConfig(brandFile_);
+    return brand.ok() ? exportPrefix(*brand.config) : std::string("video");
+}
+
+bool ExportQueue::busy() const {
+    return std::any_of(jobs_.begin(), jobs_.end(), [](const ExportJob& job) {
+        return job.state == ExportJob::State::Waiting || job.state == ExportJob::State::Running;
+    });
+}
+
+std::string ExportQueue::add(const Project& project, const std::string& cutId, const std::vector<OutputPreset>& presets,
+                             const fs::path& folder, bool draft) {
+    if (presets.empty()) return "choose at least one format to export";
+    std::error_code ec;
+    fs::create_directories(folder, ec);
+    if (ec) return "cannot create the folder " + pathToUtf8(folder) + ": " + ec.message();
+
+    // One snapshot shared by this batch. It lives in the export folder so the
+    // relative paths inside it stay short and valid.
+    const fs::path snapshot = folder / pathFromUtf8(".tbr_export_" + std::to_string(++snapshotCounter_) + "_" +
+                                                    std::to_string(SDL_GetTicks()) + ".tbrproj");
+    if (auto error = saveProject(project, snapshot)) return *error;
+
+    for (const OutputPreset& preset : presets) {
+        ExportJob job;
+        job.label = std::string(preset.label);
+        job.presetId = std::string(preset.id);
+        job.snapshot = snapshot;
+        job.draft = draft;
+        job.output = exportFileName(folder, project, cutId, preset, filePrefix());
+        job.message = cutId;  // carried to startNext through the message until the job starts
+        jobs_.push_back(std::move(job));
+    }
+    return {};
+}
+
+void ExportQueue::startNext() {
+    for (std::size_t i = 0; i < jobs_.size(); ++i) {
+        ExportJob& job = jobs_[i];
+        if (job.state != ExportJob::State::Waiting) continue;
+
+        const char* base = SDL_GetBasePath();
+#ifdef _WIN32
+        const fs::path program = pathFromUtf8(base ? base : "") / "tbr_studio.exe";
+#else
+        const fs::path program = pathFromUtf8(base ? base : "") / "tbr_studio";
+#endif
+        const std::string cutId = job.message;
+        job.message.clear();
+        std::vector<std::string> args = {pathToUtf8(program), "render", pathToUtf8(job.snapshot), pathToUtf8(job.output),
+                                         "--preset",          job.presetId, "--cut", cutId, "--root", pathToUtf8(root_),
+                                         "--brand",           pathToUtf8(brandFile_), "--backend", backend_,
+                                         "--progress-lines"};
+        if (job.draft) args.emplace_back("--draft");
+        if (job.stillFrame >= 0) {
+            args.insert(args.end(), {"--still", std::to_string(job.stillFrame)});
+        }
+        if (job.thumbnail) {
+            args = {pathToUtf8(program), "thumbnail", pathToUtf8(job.output), "--root", pathToUtf8(root_),
+                    "--brand",           pathToUtf8(brandFile_)};
+        }
+        std::vector<const char*> argv;
+        for (const std::string& arg : args) argv.push_back(arg.c_str());
+        argv.push_back(nullptr);
+
+        const SDL_PropertiesID props = SDL_CreateProperties();
+        SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, argv.data());
+        SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
+        SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_TO_STDOUT_BOOLEAN, true);
+        SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
+        process_ = SDL_CreateProcessWithProperties(props);
+        SDL_DestroyProperties(props);
+        if (!process_) {
+            finish(job, ExportJob::State::Failed, std::string("could not start the export: ") + SDL_GetError());
+            continue;
+        }
+        job.state = ExportJob::State::Running;
+        running_ = i;
+        pending_.clear();
+        return;
+    }
+}
+
+void ExportQueue::finish(ExportJob& job, ExportJob::State state, const std::string& message) {
+    job.state = state;
+    if (!message.empty()) job.message = message;
+    if (state == ExportJob::State::Done) job.progress = 1.0;
+    // Remove the snapshot once no other job needs it.
+    const bool stillNeeded = std::any_of(jobs_.begin(), jobs_.end(), [&](const ExportJob& other) {
+        return other.snapshot == job.snapshot &&
+               (other.state == ExportJob::State::Waiting || other.state == ExportJob::State::Running);
+    });
+    if (!stillNeeded) {
+        std::error_code ec;
+        fs::remove(job.snapshot, ec);
+    }
+}
+
+void ExportQueue::update() {
+    if (!process_) {
+        startNext();
+        return;
+    }
+    ExportJob& job = jobs_[running_];
+    if (SDL_IOStream* output = SDL_GetProcessOutput(process_)) {
+        char buffer[4096];
+        for (;;) {
+            const std::size_t got = SDL_ReadIO(output, buffer, sizeof buffer);
+            if (got == 0) break;
+            pending_.append(buffer, got);
+        }
+    }
+    for (std::size_t end; (end = pending_.find_first_of("\r\n")) != std::string::npos;) {
+        const std::string line = pending_.substr(0, end);
+        pending_.erase(0, end + 1);
+        if (line.rfind("progress ", 0) == 0) {
+            job.progress = std::clamp(std::atof(line.c_str() + 9), 0.0, 1.0);
+        } else if (line.rfind("Wrote ", 0) != 0 && line.find_first_not_of(" \t") != std::string::npos &&
+                   line.find('%') == std::string::npos && line.rfind("  ", 0) != 0) {
+            job.message = line;  // a warning, or the reason for a failure
+        }
+    }
+    int exitCode = 0;
+    if (SDL_WaitProcess(process_, false, &exitCode)) {
+        SDL_DestroyProcess(process_);
+        process_ = nullptr;
+        if (exitCode == 0) {
+            finish(job, ExportJob::State::Done, {});
+        } else {
+            finish(job, ExportJob::State::Failed, job.message.empty() ? "the export stopped unexpectedly" : job.message);
+        }
+    }
+}
+
+void ExportQueue::cancelAll() {
+    if (process_) {
+        SDL_KillProcess(process_, true);
+        SDL_WaitProcess(process_, true, nullptr);
+        SDL_DestroyProcess(process_);
+        process_ = nullptr;
+        ExportJob& job = jobs_[running_];
+        finish(job, ExportJob::State::Canceled, "canceled");
+        // The killed process could not tidy up after itself.
+        std::error_code ec;
+        fs::path part = job.output;
+        part += ".part";
+        fs::remove(part, ec);
+    }
+    for (ExportJob& job : jobs_) {
+        if (job.state == ExportJob::State::Waiting) finish(job, ExportJob::State::Canceled, "canceled");
+    }
+}
+
+void ExportQueue::clearFinished() {
+    if (process_) {
+        // Keep indices stable while a job runs: only drop jobs after it.
+        return;
+    }
+    std::erase_if(jobs_, [](const ExportJob& job) {
+        return job.state != ExportJob::State::Waiting && job.state != ExportJob::State::Running;
+    });
+}
+
+}  // namespace tbr

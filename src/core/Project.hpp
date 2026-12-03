@@ -1,0 +1,263 @@
+// The project: the single source of truth for an edit. The automatic editor
+// writes it, the interface changes it, the renderer reads it, and it is what
+// a .tbrproj file contains.
+//
+// Timeline positions and lengths are whole frames of the project frame rate.
+// Positions inside a source file are exact ticks, because sources have their
+// own (possibly variable) frame rates.
+#pragma once
+
+#include "core/OutputPreset.hpp"
+#include "core/Time.hpp"
+
+#include <string_view>
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace tbr {
+
+/// How a 16:9 capture is placed into an output of a different shape.
+enum class FramingMode {
+    Fill,     ///< Crop to fill the frame. `centerX/centerY` choose which part is kept.
+    BlurFit,  ///< Whole picture centered over a blurred, darkened copy of itself.
+    Fit,      ///< Whole picture centered over black.
+};
+
+struct Framing {
+    FramingMode mode = FramingMode::Fill;
+    double centerX = 0.5;  ///< 0 = left edge of the source, 1 = right edge.
+    double centerY = 0.5;  ///< 0 = top, 1 = bottom.
+    double zoom = 1.0;     ///< 1 = just fills (or fits); larger crops further in.
+    bool operator==(const Framing&) const = default;
+};
+
+enum class ColorOverride { Auto, BT709, BT601 };
+enum class RangeOverride { Auto, Limited, Full };
+
+/// Strips to cut from the edges of a capture, as fractions of its width or
+/// height. This is how a HUD that the game cannot hide is kept out of the
+/// video: the remaining picture is enlarged to fill the frame.
+struct EdgeTrim {
+    double top = 0, bottom = 0, left = 0, right = 0;  ///< Each 0 to 0.35.
+    [[nodiscard]] bool any() const { return top > 0 || bottom > 0 || left > 0 || right > 0; }
+    bool operator==(const EdgeTrim&) const = default;
+};
+
+/// A rectangle of a capture to hide under a blur, as fractions of the frame
+/// measured from its top-left corner. For interface elements that sit too far
+/// in from the edge to trim away.
+struct CoverRect {
+    double x = 0, y = 0, width = 0, height = 0;
+    bool operator==(const CoverRect&) const = default;
+};
+inline constexpr std::size_t kMaxCovers = 8;
+
+struct ProjectSource {
+    std::string id;
+    std::filesystem::path file;  ///< Absolute after loading.
+    bool pixelArt = false;       ///< Scale with the pixel-sharp filter.
+    double hudCrop = 1.0;        ///< 1.0 to 1.15: enlarge to push edge-of-screen interface out of frame.
+    ColorOverride colorMatrix = ColorOverride::Auto;
+    RangeOverride colorRange = RangeOverride::Auto;
+    EdgeTrim trim;               ///< Edges to cut away (a HUD, for instance).
+    std::vector<CoverRect> covers;  ///< Areas to blur out; at most kMaxCovers.
+    bool operator==(const ProjectSource&) const = default;
+};
+
+/// How a clip arrives. The effect plays across the cut: its first half on
+/// the end of the previous clip, its second half on the start of this one.
+enum class TransitionType { Cut, WhipLeft, WhipRight, WhipUp, WhipDown, ZoomPunch, Flash, Glitch, DipToBlack };
+
+struct Transition {
+    TransitionType type = TransitionType::Cut;
+    std::int64_t frames = 0;  ///< Whole length across the cut; 0 for a plain cut.
+    bool operator==(const Transition&) const = default;
+};
+
+/// The default length of each kind of transition, in seconds.
+[[nodiscard]] double defaultTransitionSeconds(TransitionType type);
+[[nodiscard]] const char* transitionLabel(TransitionType type);
+
+/// A change of speed inside a clip: fast up to the key moment, slow motion
+/// through it, then normal. See core/SpeedRamp.hpp.
+struct SpeedRamp {
+    bool enabled = false;
+    std::int64_t slowAtFrame = 0;  ///< Middle of the slow section, in frames from the clip's start.
+    std::int64_t slowFrames = 0;   ///< Length of the slow section on the timeline.
+    double slowSpeed = 0.4;        ///< 0.1 to 1.
+    double leadSpeed = 1.5;        ///< Speed before the slow section, 1 to 4.
+    bool operator==(const SpeedRamp&) const = default;
+};
+
+struct Clip {
+    std::string id;
+    std::string source;              ///< A ProjectSource id.
+    Time sourceIn{};                 ///< Where in the source the clip starts.
+    std::int64_t timelineFrame = 0;  ///< First frame on the timeline.
+    std::int64_t durationFrames = 0;
+    double speed = 1.0;              ///< Source seconds per timeline second.
+    double gameAudioGainDb = -12.0;  ///< The capture's own sound under the music.
+    bool gameAudioMuted = false;
+    bool locked = false;             ///< Kept as is when the automatic editor re-rolls.
+    Transition transition;           ///< How this clip arrives from the one before.
+    SpeedRamp ramp;                  ///< Optional slow motion inside the clip.
+    /// Framing per output shape, keyed "16:9", "9:16", "1:1", "4:5". A shape
+    /// without an entry uses the default: Fill, centered.
+    std::map<std::string, Framing> framing;
+
+    [[nodiscard]] std::int64_t endFrame() const { return timelineFrame + durationFrames; }
+    [[nodiscard]] Framing framingFor(AspectClass aspect) const;
+    bool operator==(const Clip&) const = default;
+};
+
+enum class OverlayKind {
+    Text,
+    StudioLogo,  ///< The studio's logo, small, at an anchor.
+    GameLogo,    ///< The game's logo, small, at an anchor.
+    StudioCard,  ///< The studio's logo filling the frame: the opening card.
+    Picture,     ///< Any picture file of the user's, at an anchor.
+};
+
+/// Where an overlay is pinned inside the title-safe area.
+enum class Anchor { TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight };
+
+/// How a text overlay arrives. Auto picks by style: titles slam, callouts rise.
+/// Glitch tears the words into place; Wipe uncovers them from left to right.
+enum class TextAnimation { Auto, Fade, Slam, Rise, Glitch, Wipe };
+
+struct Overlay {
+    std::string id;
+    OverlayKind kind = OverlayKind::Text;
+    std::string text;                ///< For Text. '\n' starts a new line.
+    std::filesystem::path file;      ///< For Picture: the image. Absolute after loading.
+    std::string style = "callout";   ///< "title", "callout" or "small"; sizes and fonts come from the brand.
+    Anchor anchor = Anchor::Bottom;
+    double scale = 1.0;              ///< Multiplier on the style's size.
+    TextAnimation animation = TextAnimation::Auto;
+    std::int64_t timelineFrame = 0;
+    std::int64_t durationFrames = 0;
+    bool locked = false;
+    [[nodiscard]] std::int64_t endFrame() const { return timelineFrame + durationFrames; }
+    bool operator==(const Overlay&) const = default;
+};
+
+enum class SfxKind {
+    Whoosh,  ///< Centered on its frame: for whip pans and zoom punches.
+    Impact,  ///< Starts on its frame: for flashes, title slams and hard hits.
+    Riser,   ///< Ends on its frame: builds into a drop or the end card.
+};
+
+struct SoundEffect {
+    std::string id;
+    SfxKind kind = SfxKind::Impact;
+    std::int64_t timelineFrame = 0;  ///< The moment the effect is aimed at (see SfxKind).
+    double gainDb = 0.0;
+    bool locked = false;
+    bool operator==(const SoundEffect&) const = default;
+};
+
+/// A recorded sound to use for one kind of effect in place of the built-in
+/// one. Several of a kind are rotated through.
+struct ProjectSound {
+    SfxKind kind = SfxKind::Impact;
+    std::filesystem::path file;  ///< Absolute after loading.
+    bool operator==(const ProjectSound&) const = default;
+};
+inline constexpr std::size_t kMaxProjectSounds = 64;
+
+/// "Whoosh", "Impact" or "Riser".
+[[nodiscard]] const char* sfxKindLabel(SfxKind kind);
+/// "whoosh", "impact" or "riser": the name used in files and on the command line.
+[[nodiscard]] const char* sfxKindName(SfxKind kind);
+/// The kind with that name (see sfxKindName), if there is one.
+[[nodiscard]] std::optional<SfxKind> sfxKindFromName(std::string_view name);
+
+struct EndCard {
+    bool enabled = true;
+    std::int64_t durationFrames = 210;       ///< 3.5 s at 60 fps.
+    int callToAction = -1;                   ///< Index into the brand's list; -1 uses the brand default.
+    bool operator==(const EndCard&) const = default;
+};
+
+/// One edit. A project can hold several (a 60 s trailer, a 15 s loop, ...).
+struct Cut {
+    std::string id;
+    std::string name;
+    std::vector<Clip> clips;        ///< Sorted by timelineFrame; never overlapping.
+    std::vector<Overlay> overlays;
+    std::vector<SoundEffect> soundEffects;
+    EndCard endCard;
+
+    /// Frames of clips, i.e. where the end card starts.
+    [[nodiscard]] std::int64_t bodyFrames() const;
+    /// Whole length including the end card.
+    [[nodiscard]] std::int64_t totalFrames() const;
+    /// The clip showing at `frame`, or nullptr (a gap, or the end card).
+    [[nodiscard]] const Clip* clipAt(std::int64_t frame) const;
+    bool operator==(const Cut&) const = default;
+};
+
+/// The "now playing" credit shown in a corner near the start, music-video style.
+struct MusicCredit {
+    bool show = true;        ///< Only shown when there is a title or an artist.
+    std::string title;       ///< Song title.
+    std::string artist;
+    std::string album;
+    [[nodiscard]] bool visible() const { return show && (!title.empty() || !artist.empty()); }
+    bool operator==(const MusicCredit&) const = default;
+};
+
+struct Project {
+    static constexpr int kSchemaVersion = 1;
+
+    std::string name = "Untitled";
+    Rate frameRate = rates::fps60;
+    std::uint64_t seed = 1;
+    std::filesystem::path music;     ///< May be empty.
+    double musicGainDb = 0.0;
+    /// Overall levels on top of each clip's and each effect's own: the game's
+    /// sound from the captures, and the trailer effects (whooshes, impacts).
+    double gameSoundGainDb = 0.0;
+    double effectsGainDb = 0.0;
+    Time musicIn{};                  ///< Where in the track the edit starts.
+    MusicCredit musicCredit;
+    std::vector<ProjectSource> sources;
+    std::vector<ProjectSound> sounds;  ///< The user's own effect sounds; may be empty.
+    std::vector<Cut> cuts;
+
+    [[nodiscard]] const ProjectSource* findSource(const std::string& id) const;
+    [[nodiscard]] const Cut* findCut(const std::string& id) const;
+    bool operator==(const Project&) const = default;
+};
+
+struct ProjectLoadResult {
+    std::optional<Project> project;
+    std::string error;
+    [[nodiscard]] bool ok() const { return project.has_value(); }
+};
+
+/// Parses and validates. Relative file paths are resolved against `baseDir`.
+[[nodiscard]] ProjectLoadResult parseProject(std::string_view json, const std::filesystem::path& baseDir);
+[[nodiscard]] ProjectLoadResult loadProject(const std::filesystem::path& file);
+
+/// Checks the rules a hand-edited or generated project must obey. Returns an
+/// empty string when valid, otherwise the first problem found.
+[[nodiscard]] std::string validateProject(const Project& project);
+
+/// Serializes with file paths relative to `baseDir` where possible.
+[[nodiscard]] std::string projectToJson(const Project& project, const std::filesystem::path& baseDir);
+
+/// Writes atomically (temporary file, then rename). Returns an error or nothing.
+[[nodiscard]] std::optional<std::string> saveProject(const Project& project, const std::filesystem::path& file);
+
+[[nodiscard]] std::string aspectKey(AspectClass aspect);
+
+/// A song title guessed from a music file's name: the name without its
+/// extension, up to the first " - " ("Song - Rev2 - v2.mp3" gives "Song").
+[[nodiscard]] std::string songTitleFromFile(const std::filesystem::path& file);
+
+}  // namespace tbr

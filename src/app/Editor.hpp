@@ -1,0 +1,214 @@
+// The editor: preview with playback, timeline, inspector and export.
+#pragma once
+
+#include "core/Preferences.hpp"
+#include "core/TimelineView.hpp"
+#include "app/Doctor.hpp"
+#include "app/ExportQueue.hpp"
+#include "app/StudioApp.hpp"
+#include "audio/AudioOutput.hpp"
+#include "core/BrandConfig.hpp"
+#include "core/EditSession.hpp"
+#include "editor/AutoEditJob.hpp"
+#include "media/MediaInfo.hpp"
+#include "render/ProjectRenderer.hpp"
+
+#include <functional>
+#include <cmath>
+#include <algorithm>
+#include <imgui.h>
+
+#include <map>
+#include <memory>
+#include <atomic>
+#include <mutex>
+#include <thread>
+#include <string>
+#include <vector>
+
+struct SDL_Window;
+
+namespace tbr {
+
+struct EditorFonts {
+    ImFont* ui = nullptr;
+    ImFont* bold = nullptr;
+};
+
+class Editor {
+public:
+    Editor(const StudioOptions& options, SDL_Window* window);
+    ~Editor();
+
+    /// Draws the whole interface for one frame. Sets `quit` when the program should close.
+    void frame(const char* rendererName, bool& quit);
+    /// A file was dropped on the window.
+    void fileDropped(const std::string& path);
+    /// Releases everything that lives on the GPU. Call before the GPU device shuts down.
+    void releaseGpu();
+    /// Starts playback (used by automated checks).
+    void startPlayback() { autoPlay_ = true; }
+    /// The user asked to close the window.
+    void requestQuit() { wantQuit_ = true; }
+
+    /// How much larger or smaller than normal the user wants the interface (1 = normal).
+    [[nodiscard]] float interfaceZoom() const { return interfaceZoom_; }
+
+    [[nodiscard]] const BrandConfig* brand() const { return brand_.ok() ? &*brand_.config : nullptr; }
+    [[nodiscard]] std::string windowTitle() const;
+    EditorFonts fonts;
+
+private:
+    enum class DialogKind { OpenProject, SaveProject, AddFootage, ChooseMusic, ExportFolder, RelinkFolder };
+    struct DialogResult {
+        DialogKind kind;
+        std::vector<std::string> paths;
+    };
+    static void dialogCallback(void* userdata, const char* const* files, int filter);
+    void showDialog(DialogKind kind);
+    void handleDialogResults();
+
+    /// Asks for one file or several of a kind and hands them to `then` (on
+    /// the main thread, a moment later). Nothing happens if the user cancels.
+    enum class PickKind { Audio, Picture, Font, ColorGrade };
+    using PickHandler = std::function<void(const std::vector<std::filesystem::path>&)>;
+    void pickFiles(PickKind kind, bool many, PickHandler then);
+    static void pickCallback(void* userdata, const char* const* files, int filter);
+
+    void menuBar(const char* rendererName, bool& quit);
+    void previewPanel();
+    void timelinePanel();
+    void inspectorPanel();
+    void exportPanel();
+    void autoEditPanel();
+    void brandPanel();
+    void soundsSection();
+    /// One row of the brand panel for a file: its name, Choose and Clear. True if it changed.
+    /// `slot` says where in the profile the file lives.
+    using BrandFileSlot = std::function<std::filesystem::path*(BrandConfig&)>;
+    bool fileRow(const char* label, const BrandFileSlot& slot, PickKind kind);
+    void startAutoEdit(bool newSeed);
+    void finishAutoEdit();
+    void checksWindow();
+    void shortcutsWindow();
+    void popups(bool& quit);
+    void shortcuts();
+
+    void clipInspector(const Clip& clip);
+    void overlayInspector(const Overlay& overlay);
+    void projectInspector();
+
+    void ensureRenderer();
+    void updatePlayback();
+    void play();
+    void pause();
+    void seek(std::int64_t frame);
+    void addFootage(const std::string& path, bool appendClip);
+    void openProject(const std::filesystem::path& file, bool checkAutosave);
+    void saveOrAsk();
+    void setMusicFile(const std::filesystem::path& file);
+    void status(const std::string& message, bool isError = false);
+    /// Looks for missing footage and music under `folders` and reports the outcome.
+    void findMissingFiles(const std::vector<std::filesystem::path>& folders, bool quietWhenNothingMissing);
+    [[nodiscard]] const media::MediaInfo* sourceInfo(const std::string& sourceId);
+    [[nodiscard]] const OutputPreset& preset() const;
+    [[nodiscard]] std::filesystem::path defaultExportFolder() const;
+
+    StudioOptions options_;
+    SDL_Window* window_;
+    EditSession session_;
+    BrandLoadResult brand_;
+    std::vector<Check> checks_;
+    bool showChecks_ = false;
+    bool showShortcuts_ = false;
+
+    // Preview
+    std::unique_ptr<CutRenderer> renderer_;
+    std::uint64_t rendererRevision_ = 0;
+    int rendererPreset_ = -1;
+    std::string previewError_;
+    int presetIndex_ = 4;  // 16:9 1080p
+    bool showSafeArea_ = false;
+    TimelineView timelineView_;                // zoom and scroll of the timeline strip
+    std::int64_t timelineFollowedFrame_ = 0;   // where the playhead was when last drawn
+    bool timelineDragging_ = false;
+    /// What a press on the timeline strip is dragging.
+    enum class TimelineDrag { Seek, OverlayMove, OverlayStart, OverlayEnd, ClipEnd };
+    TimelineDrag timelineDrag_ = TimelineDrag::Seek;
+    std::string timelineDragId_;
+    std::int64_t timelineDragStart_ = 0, timelineDragLength_ = 0;  // as they were when the drag began
+    float timelineDragMouseX_ = 0.0f;
+    double timelineDragFramesPerPixel_ = 1.0;
+    float previewZoom_ = 1.0f;                 // 1 = the whole picture
+    ImVec2 previewCenter_{0.5f, 0.5f};         // the part of the picture in the middle of the view
+    float interfaceZoom_ = 1.0f;
+    std::filesystem::path preferencesFile_;    // empty: nothing is remembered
+    Preferences savedPreferences_;
+    std::uint64_t lastPreferencesTicks_ = 0;
+    [[nodiscard]] Preferences currentPreferences() const;
+    void rememberPreferences();
+    void setInterfaceZoom(float zoom) { interfaceZoom_ = std::clamp(std::round(zoom * 10.0f) / 10.0f, 0.7f, 2.0f); }
+    std::int64_t frame_ = 0;
+    std::int64_t totalFrames_ = 0;
+
+    // Playback
+    audio::AudioOutput audio_;
+    std::string audioProblem_;
+    bool playing_ = false;
+    std::int64_t playStartFrame_ = 0, queuedFrame_ = 0;
+    std::uint64_t playStartTicks_ = 0;
+    std::vector<float> mixBuffer_;
+
+    // Selection: a clip id, an overlay id, or "" for the project itself.
+    std::string selectedClip_, selectedOverlay_;
+    bool selectedEndCard_ = false;
+
+    // Export
+    ExportQueue exports_;
+    std::vector<bool> exportPresets_;
+    bool exportDraft_ = false;
+    bool exportThumbnail_ = true;
+    std::filesystem::path exportFolder_;
+
+    // Automatic edit: runs on a worker thread; the result is applied on this one.
+    struct AutoEditState {
+        std::thread worker;
+        std::atomic<bool> running{false}, done{false}, cancel{false};
+        std::atomic<double> progress{0.0};
+        std::mutex mutex;
+        std::string stage;                  // guarded by mutex
+        editor::AutoEditJobResult result;   // written by the worker, read after done
+        std::uint64_t seed = 1;
+        std::uint64_t revisionAtStart = 0;
+    };
+    AutoEditState autoEdit_;
+    int autoProfile_ = 1;       // Trailer
+    float autoLength_ = 0.0f;   // 0 = the profile's own length
+    int autoMask_ = 0;
+    float autoBpm_ = 0.0f;
+    int autoBarShift_ = 0;            // 0 to 3 beats
+    std::vector<double> tempoTaps_;   // times of recent taps, in seconds
+    bool autoStudioCard_ = true;
+    std::vector<std::string> autoNotes_;
+    double autoFoundBpm_ = 0.0;
+
+    // Dialogs and messages
+    std::mutex dialogMutex_;
+    std::vector<DialogResult> dialogResults_;
+    int nextPickId_ = 1;
+    std::map<int, PickHandler> pickHandlers_;
+    std::vector<std::pair<int, std::vector<std::string>>> pickResults_;  // guarded by dialogMutex_
+    bool brandChanged_ = false;   // edited in the Brand panel, not yet applied and saved
+    std::string brandSaveError_;
+    std::string statusText_;
+    bool statusIsError_ = false;
+    std::uint64_t statusTicks_ = 0;
+    bool wantQuit_ = false, confirmQuit_ = false;
+    std::filesystem::path recoverFile_, recoverAutosave_;
+    std::uint64_t lastAutosaveTicks_ = 0;
+    bool layoutBuilt_ = false;
+    bool autoPlay_ = false;
+    std::map<std::string, media::ProbeResult> probes_;
+};
+
+}  // namespace tbr

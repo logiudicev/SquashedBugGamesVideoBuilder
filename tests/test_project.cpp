@@ -1,0 +1,185 @@
+#include "core/Project.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <cstdlib>
+#include <filesystem>
+
+using namespace tbr;
+using Catch::Matchers::ContainsSubstring;
+namespace fs = std::filesystem;
+
+namespace {
+
+Project sample(const fs::path& dir) {
+    Project project;
+    project.name = "Launch trailer";
+    project.frameRate = rates::fps59_94;
+    project.seed = 18446744073709551615ull;  // the largest seed must survive a round trip
+    project.music = dir / "music" / "theme.wav";
+    project.musicGainDb = -3.5;
+    project.gameSoundGainDb = -6.0;
+    project.effectsGainDb = 2.5;
+    project.musicIn = Time{123456789};
+    project.musicCredit = {true, "We're Comin' For Ya", "Vincent Renzo LoGiudice", "Titans: Blood Rage OST"};
+    project.sources.push_back({"boss", dir / "captures" / "boss fight.mp4", true, 1.08, ColorOverride::BT601, RangeOverride::Full, {}, {}});
+    project.sources.push_back({"intro", dir / "captures" / "intro.mkv", false, 1.0, ColorOverride::Auto, RangeOverride::Auto, {}, {}});
+
+    project.sources[0].trim = EdgeTrim{0.15, 0.0, 0.05, 0.02};
+    project.sources[0].covers = {{0.5, 0.75, 0.25, 0.125}};
+
+    Cut cut;
+    cut.id = "main";
+    cut.name = "Trailer 60s";
+    Clip a;
+    a.id = "c1";
+    a.source = "intro";
+    a.timelineFrame = 0;
+    a.durationFrames = 90;
+    a.locked = true;
+    a.framing["9:16"] = Framing{FramingMode::BlurFit, 0.5, 0.5, 1.0};
+    Clip b;
+    b.id = "c2";
+    b.source = "boss";
+    b.sourceIn = Time{kTicksPerSecond * 12 + 7};
+    b.timelineFrame = 90;
+    b.durationFrames = 45;
+    b.speed = 0.4;
+    b.gameAudioMuted = true;
+    b.framing["9:16"] = Framing{FramingMode::Fill, 0.62, 0.5, 1.25};
+    b.transition = Transition{TransitionType::WhipLeft, 12};
+    b.ramp = SpeedRamp{true, 20, 18, 0.35, 1.8};
+    cut.clips = {a, b};
+    Overlay text;
+    text.id = "t1";
+    text.text = "BRUTAL 2.5D COMBAT\nNO MERCY";
+    text.style = "title";
+    text.anchor = Anchor::Center;
+    text.animation = TextAnimation::Glitch;
+    text.timelineFrame = 30;
+    text.durationFrames = 60;
+    Overlay logo;
+    logo.id = "l1";
+    logo.kind = OverlayKind::GameLogo;
+    logo.anchor = Anchor::TopRight;
+    logo.scale = 0.5;
+    logo.durationFrames = 135;
+    cut.overlays = {text, logo};
+    cut.soundEffects.push_back({"fx1", SfxKind::Whoosh, 90, -3.0, true});
+    cut.soundEffects.push_back({"fx2", SfxKind::Riser, 135, 0.0, false});
+    cut.endCard.callToAction = 2;
+    project.cuts.push_back(cut);
+    return project;
+}
+
+std::string errorOf(const std::string& json) { return parseProject(json, fs::temp_directory_path()).error; }
+
+}  // namespace
+
+TEST_CASE("a project survives saving and loading unchanged", "[project]") {
+    const fs::path dir = fs::temp_directory_path() / ("tbr_project_test_" + std::to_string(std::rand()));
+    fs::create_directories(dir);
+    const Project project = sample(dir);
+    REQUIRE(validateProject(project).empty());
+    const fs::path file = dir / "trailer.tbrproj";
+    REQUIRE_FALSE(saveProject(project, file));
+
+    const ProjectLoadResult loaded = loadProject(file);
+    INFO(loaded.error);
+    REQUIRE(loaded.ok());
+    CHECK(*loaded.project == project);
+
+    // Paths are stored relative to the project file, so the folder can be moved.
+    const std::string text = projectToJson(project, dir);
+    CHECK_THAT(text, ContainsSubstring("\"captures/boss fight.mp4\""));
+    CHECK_THAT(text, !ContainsSubstring(dir.filename().string()));
+    fs::remove_all(dir);
+}
+
+TEST_CASE("timeline queries", "[project]") {
+    const Project project = sample("/p");
+    const Cut& cut = project.cuts.front();
+    CHECK(cut.bodyFrames() == 135);
+    CHECK(cut.totalFrames() == 135 + 210);
+    REQUIRE(cut.clipAt(0));
+    CHECK(cut.clipAt(0)->id == "c1");
+    CHECK(cut.clipAt(89)->id == "c1");
+    CHECK(cut.clipAt(90)->id == "c2");
+    CHECK(cut.clipAt(134)->id == "c2");
+    CHECK(cut.clipAt(135) == nullptr);
+    CHECK(cut.clipAt(-1) == nullptr);
+    CHECK(cut.clips[1].framingFor(AspectClass::Vertical9x16).centerX == 0.62);
+    CHECK(cut.clips[1].framingFor(AspectClass::Square1x1) == Framing{});
+    CHECK(project.findSource("boss") != nullptr);
+    CHECK(project.findSource("nope") == nullptr);
+    CHECK(project.findCut("main") == &cut);
+}
+
+TEST_CASE("a song title is taken from the music file's name", "[project]") {
+    CHECK(songTitleFromFile("/music/We're Comin' For Ya - Rev2 Oct 2025 - v2.mp3") == "We're Comin' For Ya");
+    CHECK(songTitleFromFile("theme.wav") == "theme");
+    CHECK(songTitleFromFile("A-B.flac") == "A-B");
+}
+
+TEST_CASE("the smallest valid project", "[project]") {
+    const ProjectLoadResult result = parseProject(R"({"schema_version": 1})", "/p");
+    INFO(result.error);
+    REQUIRE(result.ok());
+    CHECK(result.project->frameRate == rates::fps60);
+    CHECK(result.project->cuts.empty());
+}
+
+TEST_CASE("mistakes are reported with the exact location", "[project]") {
+    CHECK_THAT(errorOf("{"), ContainsSubstring("not valid JSON"));
+    CHECK_THAT(errorOf("[]"), ContainsSubstring("the document must be an object"));
+    CHECK_THAT(errorOf("{}"), ContainsSubstring("schema_version is missing"));
+    CHECK_THAT(errorOf(R"({"schema_version": 2})"), ContainsSubstring("newer than this build"));
+    CHECK_THAT(errorOf(R"({"schema_version":1,"frame_rate":[61,7]})"), ContainsSubstring("frame_rate is not a supported"));
+    CHECK_THAT(errorOf(R"({"schema_version":1,"frame_rate":60})"), ContainsSubstring("frame_rate must be two whole numbers"));
+    CHECK_THAT(errorOf(R"({"schema_version":1,"sources":[{"id":"a"}]})"), ContainsSubstring("sources[0].file is missing"));
+    CHECK_THAT(errorOf(R"({"schema_version":1,"sources":[{"id":"a","file":"x.mp4"},{"id":"a","file":"y.mp4"}]})"),
+               ContainsSubstring("sources[1].id \"a\" is used twice"));
+    CHECK_THAT(errorOf(R"({"schema_version":1,"sources":[{"id":"a","file":"x.mp4","hud_crop":2}]})"),
+               ContainsSubstring("sources[0].hud_crop must be between 1 and 1.15"));
+    CHECK_THAT(errorOf(R"({"schema_version":1,"sources":[{"id":"a","file":"x.mp4","color_matrix":"pal"}]})"),
+               ContainsSubstring("expected one of: auto, bt709, bt601"));
+
+    const std::string head = R"({"schema_version":1,"sources":[{"id":"a","file":"x.mp4"}],"cuts":[{"id":"m","clips":[)";
+    const std::string tail = "]}]}";
+    CHECK_THAT(errorOf(head + R"({"id":"c","source":"zzz","timeline_frame":0,"duration_frames":10})" + tail),
+               ContainsSubstring("cuts[0].clips[0].source \"zzz\" is not the id of any source"));
+    CHECK_THAT(errorOf(head + R"({"id":"c","source":"a","timeline_frame":0,"duration_frames":0})" + tail),
+               ContainsSubstring("cuts[0].clips[0].duration_frames must be between 1"));
+    CHECK_THAT(errorOf(head + R"({"id":"c","source":"a","timeline_frame":0,"duration_frames":1.5})" + tail),
+               ContainsSubstring("duration_frames must be a whole number"));
+    CHECK_THAT(errorOf(head + R"({"id":"c","source":"a","timeline_frame":0,"duration_frames":10},)" +
+                       R"({"id":"d","source":"a","timeline_frame":5,"duration_frames":10})" + tail),
+               ContainsSubstring("cuts[0].clips[1] starts at frame 5, before the previous clip ends at frame 10"));
+    CHECK_THAT(errorOf(head + R"({"id":"c","source":"a","timeline_frame":0,"duration_frames":10},)" +
+                       R"({"id":"c","source":"a","timeline_frame":10,"duration_frames":10})" + tail),
+               ContainsSubstring("is used twice in this cut"));
+    CHECK_THAT(errorOf(head + R"({"id":"c","source":"a","timeline_frame":0,"duration_frames":10,"framing":{"21:9":{}}})" + tail),
+               ContainsSubstring("framing.21:9 is not an output shape"));
+    CHECK_THAT(errorOf(head + R"({"id":"c","source":"a","timeline_frame":0,"duration_frames":10,"framing":{"9:16":{"mode":"stretch"}}})" + tail),
+               ContainsSubstring("expected one of: fill, blur_fit, fit"));
+    CHECK_THAT(errorOf(R"({"schema_version":1,"cuts":[{"id":"m","overlays":[{"id":"o","timeline_frame":0,"duration_frames":5}]}]})"),
+               ContainsSubstring("cuts[0].overlays[0] is a text overlay with no text"));
+    CHECK_THAT(errorOf(head + R"({"id":"c","source":"a","timeline_frame":0,"duration_frames":10,"transition":{"type":"wipe"}})" + tail),
+               ContainsSubstring("expected one of: cut, whip_left"));
+    CHECK_THAT(errorOf(head + R"({"id":"c","source":"a","timeline_frame":0,"duration_frames":10,"transition":{"type":"cut","frames":5}})" + tail),
+               ContainsSubstring("is a cut, so its frames must be 0"));
+    CHECK_THAT(errorOf(R"({"schema_version":1,"cuts":[{"id":"m","sound_effects":[{"id":"f","kind":"boom","timeline_frame":0}]}]})"),
+               ContainsSubstring("expected one of: whoosh, impact, riser"));
+    CHECK_THAT(errorOf(head + R"({"id":"c","source":"a","timeline_frame":0,"duration_frames":10,"ramp":{"enabled":true,"slow_at_frame":5,"slow_frames":40}})" + tail),
+               ContainsSubstring("ramp.slow_frames must be between 1 and the clip's length"));
+    CHECK_THAT(loadProject("/no/such/file.tbrproj").error, ContainsSubstring("cannot open"));
+
+    // An invalid project built in memory is refused rather than written.
+    Project broken = sample("/p");
+    broken.cuts[0].clips[1].timelineFrame = 10;
+    const auto saved = saveProject(broken, fs::temp_directory_path() / "tbr_should_not_exist.tbrproj");
+    REQUIRE(saved);
+    CHECK_THAT(*saved, ContainsSubstring("was not saved"));
+    CHECK_FALSE(fs::exists(fs::temp_directory_path() / "tbr_should_not_exist.tbrproj"));
+}

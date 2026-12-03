@@ -1,1 +1,630 @@
-# SquashedBugGamesVideoBuilder
+# TBR Trailer Studio
+
+Automated promo and trailer builder for **Titans: Blood Rage** by Squashed Bug Games.
+Feed it gameplay captures and a music track; it cuts a beat-synced edit, lets you
+adjust it, and exports mastered videos for every common aspect ratio at up to 4K.
+
+Standalone C++20 program for Windows, macOS and Linux, built with CMake and vcpkg.
+
+**Status: milestones 0 to 6 of 7.** In place and tested: the build system and every
+third-party library, the exact timebase, output formats, the brand profile, the
+application shell, and the media layer (reading any capture with frame-rate conform
+and correct color, sample-exact sound, writing H.264/AAC MP4 and ProRes/PCM MOV), and
+the GPU compositor (a project file rendered offscreen at any size up to 4K, with
+pixel-sharp or smooth scaling, fill or blurred-fit framing per output shape, kerned
+text with outline and shadow, logos, a color grade from a `.cube` table, and the
+end card), the editor (preview with sound in any format, adjust anything with undo,
+export every format in the background), music and footage analysis, and the automatic
+editor: **drop in captures and a music track, press Generate, and get a beat-synced
+cut** whose shots shorten as the music builds, with the most intense moments at the
+peak, menus and black frames left out, and vertical crops aimed at the action.
+
+It also places transitions (whip pans, zoom punches, flashes, glitches; plain cuts
+are the rule and effects the exception), adds sound effects it synthesizes itself
+(a whoosh on each moving transition, an impact where the title lands, a riser into
+the montage), dips the music under them, and masters the finished sound to
+streaming loudness with a true-peak ceiling.
+
+Text is animated (titles slam in, callouts rise over an accent bar), the end card
+is built on a blurred frame of the footage, and a music credit (song, artist, album)
+slides into the corner at the start, music-video style.
+
+A few of the longer, more intense shots get a speed ramp: fast into the moment,
+slow motion through it, back to normal.
+
+Still to come: crops that follow the action within a shot, platform
+safe-zone guides, a HUD mask editor, your own sound files in place of the
+synthesized ones, and installers. The plan, the technology choices and the open
+questions are in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
+
+**Tried on real material once:** four captures of the game and one track from its
+soundtrack. That run changed the pacing rules (slow tempos are cut in half-beats,
+quiet intros are skipped, dull footage is never chosen). Expect more tuning as more
+footage goes through it.
+
+![The editor: preview, timeline, inspector and export](docs/images/editor.png)
+
+What you can run today:
+
+| Command | What it does |
+| --- | --- |
+| `tbr_studio [project.tbrproj]` | Opens the editor |
+| `tbr_studio new <project.tbrproj> <captures...> <music>` | Creates a project from files |
+| `tbr_studio autoedit <project.tbrproj> --profile trailer` | Builds the edit automatically (`teaser`, `trailer` or `loop`; `--seed` for another version; `--hud bars` to ignore HUD areas) |
+| `tbr_studio --doctor` | Checks every library, encoder, decoder, bundled font and the brand profile |
+| `tbr_studio --doctor --gpu` | Also starts the GPU backend and renders a 3840x2160 16-bit frame offscreen, the path 4K export will use |
+| `tbr_studio --list-presets` | Prints the output formats |
+| `tbr_studio probe <file>` | Describes a capture: codec, size, frame rate (and whether it is variable), color, sound |
+| `tbr_studio transcode <in> <out.mp4> --preset 9x16-1080p` | Converts one capture to one output format: constant 60 fps, picture fitted, sound in sync. Add `--prores` (with a `.mov` name), `--draft`, `--pixel-sharp`, `--fps` |
+| `tbr_studio render <project.tbrproj> <out.mp4> --preset 9x16-2160p` | Renders a cut of a project. `--still 120` with a `.png` name renders one frame instead. See [docs/PROJECT_FORMAT.md](docs/PROJECT_FORMAT.md) |
+| `tbr_studio make captures/*.mp4 song.mp3 -o out/` | Does everything in one go: creates the project, edits it to the music, renders every shape (1080p, or 4K with `--4k`) and writes the thumbnail into `out/` |
+| `tbr_studio thumbnail <out.png>` | Writes a 1280 x 720 box-art thumbnail (the game as a big-box release) from the brand profile. `--headline "OUT\|NOW"` adds words beside the box, `--size 1920x1080` changes the size, `--turn -32` shows the other side |
+| `tbr_studio testpattern <out.mp4> --preset 16x9-2160p` | Writes a reference movie (bars, ramp, moving marker, beep and flash each second) for checking color and sync through a player or an upload |
+| `tbr_tests` | Unit tests |
+| `tbr_gpu_tests` | Compositor and renderer tests (need a display; set `TBR_TEST_BACKEND` to choose the backend) |
+
+**Tested so far:** Ubuntu 24.04, GCC 13, x64, by hand. Every push is also built and
+tested on Linux, Windows and macOS by GitHub Actions (`.github/workflows/ci.yml`);
+the badge of truth for the other two systems is the latest run there.
+
+---
+
+## Contents
+
+0. [Or skip building: download a ready-made copy](#0-or-skip-building-download-a-ready-made-copy)
+1. [Install the build tools](#1-install-the-build-tools)
+2. [Install vcpkg](#2-install-vcpkg)
+3. [Get the source](#3-get-the-source)
+4. [Open and build in CLion](#4-open-and-build-in-clion)
+5. [Run it](#5-run-it)
+6. [Build from a terminal](#6-build-from-a-terminal)
+7. [Add your logos and brand settings](#7-add-your-logos-and-brand-settings)
+8. [Troubleshooting](#8-troubleshooting)
+9. [Third-party libraries](#9-third-party-libraries)
+10. [Repository layout](#10-repository-layout)
+
+---
+
+## 0. Or skip building: download a ready-made copy
+
+Every successful run of the checks on GitHub also packages the program. On the repository page
+open **Actions**, pick the latest green run, and under **Artifacts** download `tbr-studio-Windows`,
+`tbr-studio-macOS` or `tbr-studio-Linux`. Unpack it and run `tbr_studio` from the
+`TBR-Trailer-Studio` folder; the fonts, brand profile and settings sit next to it.
+
+- **macOS:** the copy is not signed, so the first time run `xattr -dr com.apple.quarantine TBR-Trailer-Studio`
+  in Terminal, or right-click the program and choose Open.
+- **Linux:** it is built on Ubuntu 24.04 and needs that or something newer.
+
+Artifacts are kept for 30 days. To change the program, build it yourself as described below.
+
+## 1. Install the build tools
+
+You need a C++20 compiler, CMake 3.25 or newer, Ninja, and Git. CLion bundles CMake
+and Ninja, so only the compiler and a few helper tools must be installed by hand.
+
+### Windows 10 / 11
+
+1. Install **Visual Studio 2022** (the free Community edition or the Build Tools) with
+   the **Desktop development with C++** workload. CLion uses its compiler; you do not
+   need to open Visual Studio itself.
+2. Install **Git for Windows**.
+
+MinGW is not supported: vcpkg's Windows packages are built for the Microsoft compiler.
+
+### macOS 13 or newer (Apple silicon)
+
+```bash
+xcode-select --install
+```
+
+```bash
+brew install cmake ninja pkg-config nasm autoconf automake libtool
+```
+
+### Ubuntu 24.04 or newer
+
+```bash
+sudo apt install build-essential git cmake ninja-build pkg-config curl zip unzip tar nasm autoconf automake autoconf-archive libtool libltdl-dev bison gperf python3 python3-jinja2
+```
+
+vcpkg does not build the windowing system libraries on Linux; it uses the system's.
+Install their development packages:
+
+```bash
+sudo apt install libx11-dev libxext-dev libxrandr-dev libxi-dev libxfixes-dev libxcursor-dev libxss-dev libxtst-dev libxrender-dev libxinerama-dev libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev libgl1-mesa-dev libegl1-mesa-dev libvulkan-dev
+```
+
+### Arch Linux
+
+```bash
+sudo pacman -S --needed base-devel git cmake ninja pkgconf curl zip unzip tar nasm autoconf automake autoconf-archive libtool bison gperf python python-jinja libx11 libxext libxrandr libxi libxfixes libxcursor libxss libxtst libxrender libxinerama libxkbcommon wayland wayland-protocols libdecor mesa vulkan-headers vulkan-icd-loader
+```
+
+## 2. Install vcpkg
+
+vcpkg downloads and builds the third-party libraries listed in `vcpkg.json`. If you
+already have a vcpkg checkout from another project, reuse it and skip to step 2.2:
+this project pins its own library versions, so sharing one vcpkg is safe.
+
+### 2.1 Clone and bootstrap
+
+Windows (PowerShell):
+
+```bash
+git clone https://github.com/microsoft/vcpkg.git C:\dev\vcpkg
+```
+
+```bash
+C:\dev\vcpkg\bootstrap-vcpkg.bat -disableMetrics
+```
+
+macOS and Linux:
+
+```bash
+git clone https://github.com/microsoft/vcpkg.git ~/vcpkg
+```
+
+```bash
+~/vcpkg/bootstrap-vcpkg.sh -disableMetrics
+```
+
+An existing checkout must be recent enough to know the pinned versions. If the first
+configure reports an unknown baseline, update it:
+
+```bash
+git -C ~/vcpkg pull
+```
+
+### 2.2 Tell the project where vcpkg is
+
+The build looks for vcpkg in the environment variable `TBR_VCPKG_ROOT`, and if that
+is not set, in `VCPKG_ROOT`.
+
+**Windows: use `TBR_VCPKG_ROOT`.** Visual Studio's developer environment, which CLion
+loads for the Visual Studio toolchain, overwrites `VCPKG_ROOT` with a copy of vcpkg
+bundled inside Visual Studio. That copy cannot build this project. In PowerShell:
+
+```bash
+setx TBR_VCPKG_ROOT C:\dev\vcpkg
+```
+
+Then restart CLion (an application that is already open keeps its old environment).
+
+**macOS** (zsh):
+
+```bash
+echo 'export VCPKG_ROOT="$HOME/vcpkg"' >> ~/.zprofile
+```
+
+**Linux** (bash; use your shell's profile file if different):
+
+```bash
+echo 'export VCPKG_ROOT="$HOME/vcpkg"' >> ~/.profile
+```
+
+On macOS and Linux, log out and in again (or start CLion from a new terminal with
+`clion .`) so that CLion sees the variable. If `VCPKG_ROOT` is already set for your
+other projects, there is nothing to do.
+
+If you would rather not set a global variable, see
+[Using CLion's vcpkg panel instead](#using-clions-vcpkg-panel-instead).
+
+## 3. Get the source
+
+```bash
+git clone https://github.com/logiudicev/SquashedBugGamesVideoBuilder.git
+```
+
+Or in CLion: **File > New > Project from Version Control**, paste the URL.
+
+Fonts are stored in the repository as ordinary files; there are no submodules and
+Git LFS is not used.
+
+## 4. Open and build in CLion
+
+1. **File > Open**, choose the cloned folder.
+2. CLion finds `CMakePresets.json` and shows the **Open Project Wizard** (later:
+   **Settings > Build, Execution, Deployment > CMake**). You will see two profiles
+   created from the presets, **debug** and **release**.
+   - Tick **Enable profile** for `debug` (and `release` if you want it).
+   - Delete or leave disabled the plain `Debug` profile CLion may add by itself; it
+     does not know about vcpkg.
+3. **Windows only:** in **Settings > Build, Execution, Deployment > Toolchains**, make
+   sure **Visual Studio** is the first (default) toolchain and its architecture is
+   **amd64**. Presets use the default toolchain.
+4. Press **OK**. CLion runs CMake.
+
+**The first configure takes a long time: roughly 20 to 60 minutes**, because vcpkg
+compiles FFmpeg, x264, bgfx and its shader compiler, SDL3 and the rest from source.
+The CMake tool window shows each package as it builds. This happens once: results
+are cached per machine (see [Troubleshooting](#8-troubleshooting)), so later
+configures, other build folders and even fresh clones take seconds.
+
+5. When CMake finishes, choose the **tbr_studio** target in the toolbar and press
+   **Build** (hammer) or **Run**.
+
+### Useful run configurations
+
+CLion creates a run configuration per target. Duplicate `tbr_studio` and set
+**Program arguments** to make these:
+
+| Name | Program arguments |
+| --- | --- |
+| Studio | (none) |
+| Doctor | `--doctor --gpu` |
+| Tests | use the `tbr_tests` target, or **Run > All CTest** |
+
+The program finds `assets/` and `config/` by walking up from its own location, so the
+working directory does not matter.
+
+### Using CLion's vcpkg panel instead
+
+CLion has its own vcpkg integration: **View > Tool Windows > Vcpkg**, press **+**, point
+it at your vcpkg folder (or let it clone one), and tick **Add vcpkg integration to
+existing CMake profiles**. Then use an ordinary CLion profile instead of the presets.
+The result is the same: CLion passes `-DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake`.
+If neither that option nor one of the environment variables is present, CMake stops
+with a message that says so.
+
+## 5. Run it
+
+First, the system check. It should end with `0 failed`:
+
+```bash
+./build/debug/bin/tbr_studio --doctor --gpu
+```
+
+On Windows the program is `build\debug\bin\tbr_studio.exe`.
+
+You will see warnings for the two logo files until you add them
+([section 7](#7-add-your-logos-and-brand-settings)); those are expected.
+
+Then the application itself:
+
+```bash
+./build/debug/bin/tbr_studio
+```
+
+### Using the editor
+
+The short way:
+
+1. **Drop your gameplay captures and one music file onto the window.**
+2. Open the **Auto Edit** tab, choose Teaser, Trailer or Loop, and press **Generate**.
+   The first time, each capture is watched once (roughly a tenth of its playing
+   time); after that it is instant.
+3. Press **Space** to watch it. Not quite right? **Another version** keeps the rhythm
+   and changes the shots; **Ctrl+Z** brings the previous one back. Tick **Lock** on
+   the shots you like and they stay through every further version.
+4. In **Export**, tick the formats and press **Export**. Files are written in the
+   background as `<prefix>_<project>_<cut>_<format>_<fps>fps_v01.mp4` and never overwrite
+   each other.
+
+Seeing better:
+
+| To | Do this |
+|---|---|
+| Zoom the timeline in or out | Hold **Alt** (or **Ctrl**) and turn the mouse wheel over it; or press **+** / **-**; or use the **-** / **+** buttons at its right end |
+| See the whole timeline again | Press **\\** or **Show all** |
+| Move along a zoomed-in timeline | Turn the wheel, drag with the middle or right mouse button, or drag the bar under the timeline |
+| Zoom in on the picture | Turn the wheel over the preview; drag to move around; double-click to see it all |
+| Make all text and buttons larger or smaller | **Ctrl +** / **Ctrl -** (**Ctrl 0** for normal), or the **View** menu |
+| Step one frame / ten frames | **Left** / **Right**, with **Shift** for ten |
+| Move a text, or change when it starts and ends | Drag it along the timeline, or drag either end. It sticks to nearby cuts and the playhead; hold **Shift** to place it freely |
+| Make a shot longer or shorter | Drag its right-hand end on the timeline |
+| Jump to the previous / next cut | **Up** / **Down** |
+| Play or pause | **Space** |
+| See every shortcut | **F1** |
+
+The text size and the formats ticked in Export are remembered the next time you start.
+Point at a shot that is too narrow to read and a note says what it is.
+The timeline follows the playhead while it plays, and a title can arrive with a
+**Glitch** or **Wipe** as well as a slam, rise or fade (**Arrives** in the Inspector).
+
+Adjusting by hand:
+
+- **Choose a format** above the preview: every output shape keeps its own framing.
+- **Click a shot** to change it in the Inspector: where it starts in the footage, its
+  length, speed, slow motion on its key moment, the transition it arrives with,
+  framing, sound, and whether the footage is pixel art. On the timeline a diamond marks a transition and a colored
+  tick marks a sound effect (blue whoosh, red impact, green riser).
+- **Add picture...** puts any picture file on screen at the playhead (an award, a
+  rating badge, a second logo); position, size and timing work as for text.
+- **Add text** puts a callout at the playhead; click it to edit the words, style,
+  position and timing. With nothing selected the Inspector shows the project: name,
+  music, end card.
+- **A HUD the game cannot hide:** click a shot and press **Find the HUD automatically**; it
+  trims or blurs the interface on all footage. To adjust by hand, use **Trim top / bottom / left /
+  right** to cut the strip it sits on; the picture is enlarged just enough to fill
+  the frame, in every format. **Use this trim for all footage** applies it to every
+  capture. Trimmed strips are also ignored when the editor looks for action.
+  For a read-out too far in from the edge to trim, **Add a blur patch** and place it over it.
+- **Moved files:** if footage or music was moved after the project was saved, the editor looks
+  beside the project by itself; otherwise use **Footage > Find missing files** and choose the folder.
+- If cuts feel off the beat, fix the tempo in Auto Edit: play the music and click
+  **Tap** on each beat (four or more times), or press **Half** or **Double** if the
+  edit feels twice too busy or too slow. If cuts are on the beat but the title and
+  section changes land on the wrong beat of the bar, change **Bars start**. Then
+  press **Generate again**.
+- If health bars or timers are being mistaken for action, set **Ignore HUD**.
+
+The same from a terminal, for scripts:
+
+```bash
+tbr_studio new trailer.tbrproj captures/*.mp4 music.wav --artist "Artist name" --album "Album name" --trim-top 0.18
+```
+
+`--detect-hud` finds the HUD and hides it by itself. To set it by hand instead:
+`--trim-top 0.18` cuts the top 18 % off every capture, which is how a HUD the game cannot hide is
+kept out of the video. What trimming cannot reach without losing too much picture can be blurred
+out instead: `--cover 0.90,0.865,0.10,0.115` (left, top, width, height, as fractions of the frame)
+hides a read-out in the bottom-right corner, and the option can be repeated. In the editor the
+same controls are in the Inspector under **This footage, wherever it is used**.
+
+```bash
+tbr_studio autoedit trailer.tbrproj --profile trailer
+```
+
+```bash
+tbr_studio render trailer.tbrproj trailer_vertical.mp4 --preset 9x16-1080p
+```
+
+Clips sit end to end: removing, trimming or reordering one closes the gap by itself.
+Everything can be undone (Ctrl+Z, Ctrl+Shift+Z). The project is backed up every 30
+seconds beside its file, and the editor offers the backup if it is newer when you
+open the project again.
+
+| Key | Action |
+| --- | --- |
+| Space | Play or pause |
+| Left, Right (with Shift: 10 frames) | Step one frame |
+| Home, End | Start, end |
+| Delete | Remove the selected clip or text |
+| Ctrl+S, Ctrl+O | Save, open |
+| Ctrl+Z, Ctrl+Shift+Z | Undo, redo |
+
+Command-line options:
+
+| Option | Meaning |
+| --- | --- |
+| `--doctor` | Run the system check and exit. Exit code 1 if anything failed |
+| `--gpu` | With `--doctor`: also test the GPU backend with a 4K offscreen render |
+| `--backend <name>` | Force a GPU backend: `auto`, `vulkan`, `metal`, `d3d11`, `d3d12`, `opengl` |
+| `--root <folder>` | Folder containing `assets/` and `config/`, if it cannot be found automatically. The `TBR_STUDIO_ROOT` environment variable does the same |
+| `--brand <file>` | Use a different brand profile |
+| `--list-presets` | Print the output formats |
+| `--screenshot <file.png>` | Open the interface, save a picture of it and exit (used by the automated build) |
+| `--version`, `--help` | |
+
+### One command, start to finish
+
+If you just want finished files, skip the editor:
+
+```bash
+tbr_studio make captures/*.mp4 "We're Comin' For Ya.mp3" -o "out/Launch trailer" --artist "Vincent Renzo LoGiudice" --album "Titans: Blood Rage OST" --headline "WISHLIST|NOW"
+```
+
+That writes into `out/Launch trailer/`:
+
+- one movie per shape (16:9, 9:16, 1:1, 4:5) at 1080p; add `--4k` for 4K, or pick with `--presets 16x9-2160p,9x16-1080p`
+- the box-art thumbnail
+- a small `.json` report beside each movie: settings, length, and the measured loudness and peak
+- the project file, which you can open in the editor to adjust anything and export again
+
+The game's HUD is found automatically (interface that stays put while the game moves) and kept
+out of the videos: strips along the top or bottom are trimmed away, and small read-outs elsewhere
+are blurred. The command prints what it did, for example `HUD: trim the top 16 %, blur 2 areas`.
+Use `--keep-hud` to leave the HUD in, or `--trim-top` / `--cover` to set it by hand.
+
+`--profile teaser` makes a 20-second cut and `--profile loop` a 12-second one; `--seed 2` gives a
+different edit of the same material, and `--variations 3` makes three different edits in one go
+(`_v01`, `_v02`, `_v03`, each with its own project file); `--draft` encodes quickly for a first look. If one format
+fails the others are still rendered, and the command exits with an error code.
+
+### The box-art thumbnail
+
+Every export from the editor also writes `<prefix>_<project>_thumbnail_v01.png` next to the movies
+(uncheck **Box-art thumbnail** in the Export panel to skip it). **Save this frame** next to the
+Export button writes the frame under the playhead as a full-size PNG, for posters and store pages. It shows the game as a classic
+big-box PC release, built from the brand profile: the game's key art on the cover, the title on
+the spine, the studio logo and name, and the brand colors behind it.
+
+![The box-art thumbnail](docs/images/thumbnail.jpg)
+
+From a terminal:
+
+```bash
+tbr_studio thumbnail thumbnail.png --headline "WISHLIST|NOW"
+```
+
+```bash
+tbr_studio thumbnail cover_vertical.png --size 1080x1920 --headline "OUT NOW"
+```
+
+In a tall picture the headline goes under the box instead of beside it.
+
+Text and logos in the videos stay clear of the buttons and captions that TikTok, Reels and Shorts
+draw over a video. Those margins are in `config/safe_zones.json`; edit that file if a platform
+changes its layout.
+
+## 6. Build from a terminal
+
+With the environment variable from section 2.2 set:
+
+```bash
+cmake --preset debug
+```
+
+```bash
+cmake --build --preset debug
+```
+
+```bash
+ctest --preset debug
+```
+
+Use `release` in place of `debug` for an optimized build. On Windows run these from
+the **x64 Native Tools Command Prompt for VS 2022** so that the compiler is on the path.
+
+Build options, passed as `-D<name>=<value>` when configuring:
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `TBR_BUILD_TESTS` | `ON` | Build the unit tests |
+| `TBR_WARNINGS_AS_ERRORS` | `OFF` | Fail the build on any warning in the studio's own code |
+| `VCPKG_MANIFEST_NO_DEFAULT_FEATURES` | `OFF` | Set `ON` to build without x264 (see below) |
+| `VCPKG_MANIFEST_FEATURES` | | Set to `vaapi` on Linux to add VAAPI hardware encoding (also needs `libva-dev`) |
+
+## 7. Add your logos and brand settings
+
+The global brand profile is [`config/brand_config.json`](config/brand_config.json).
+It holds the studio and game names, logo paths, calls to action, feature callouts,
+platform badges, colors, fonts and end-card settings. Paths in it are relative to
+the file. The program validates it on load and names the exact key when something
+is wrong.
+
+Everything in it can be changed in the editor's **Brand** tab, with no file
+editing: names, tagline, logo and key-art pictures, the four colors, the two
+fonts, a color grade (`.cube`), calls to action, feature callouts, platform
+badges and their pictures, the legal line, and what exported file names start
+with. Press **Choose...** to import any file from anywhere on the computer.
+Changes show in the preview at once and are saved as you go.
+
+Nothing about one particular game is built into the program. To use it for
+another game, change the names and pictures in the Brand tab (or pass
+`--brand another_profile.json`). Exported files start with the game's initials
+("Titans: Blood Rage" gives `TBR_...`) unless you set your own prefix.
+
+Run `tbr_studio --doctor` to check a profile from a terminal.
+
+### Your own output formats
+
+The list of formats is [`config/formats.json`](config/formats.json). Add an entry
+and it appears in the editor, in `--list-presets` and in `make`:
+
+```json
+{ "id": "21x9-banner", "label": "21:9 Banner", "width": 2560, "height": 1080, "platforms": "Steam library" }
+```
+
+Widths and heights must be even numbers from 16 to 8192. Text margins and
+framing follow the nearest standard shape (16:9, 9:16, 1:1 or 4:5).
+
+### Your own sound effects
+
+The whooshes, impacts and risers are made by the program, so nothing has to be
+supplied. To use your own recordings (WAV, MP3, OGG, FLAC, M4A, any file names):
+
+- **In the editor:** with nothing selected, the Inspector has a **Sound effects**
+  section. Press **Add a whoosh...**, **Add an impact...** or **Add a riser...**
+  and choose one file or several. They are kept with the project.
+- **From a terminal:** `--sound riser=my_build_up.wav` on `new` or `make`, as often
+  as needed.
+- **For every project:** put files in `assets/sfx/` with names starting with
+  `whoosh`, `impact` or `riser`. A project's own sounds win over these.
+
+Nothing else is needed. Silence at the ends is cut off, the level is matched to
+the rest of the mix, and each sound is lined up for its job: a whoosh's loudest
+moment lands on the cut, an impact starts on it, and a riser ends on it. With
+several files of one kind, the edit varies between them. A kind with no files
+keeps the built-in sound, and a file that cannot be read is skipped with a
+warning in the export report. Only use sounds you have the rights to.
+
+The bundled fonts and their licenses are described in
+[`assets/fonts/README.md`](assets/fonts/README.md). All are under the SIL Open Font
+License, which permits commercial use in trailers and advertising.
+
+## 8. Troubleshooting
+
+**"vcpkg was not found".**
+The environment variable is not visible to CMake. Check it in a new terminal
+(`echo $VCPKG_ROOT`, or `echo %TBR_VCPKG_ROOT%` on Windows) and restart CLion completely; an IDE that was
+already open keeps its old environment. Then **Tools > CMake > Reset Cache and
+Reload Project**.
+
+**"...is not a git checkout of vcpkg".** On Windows, `VCPKG_ROOT` has been replaced by
+Visual Studio's bundled vcpkg. Set `TBR_VCPKG_ROOT` to your own checkout as described
+in [section 2.2](#22-tell-the-project-where-vcpkg-is).
+
+**A package fails to build during configure.** vcpkg prints the path of a log file.
+The cause is nearly always a missing system tool or development package; compare
+with the lists in [section 1](#1-install-the-build-tools). On Linux, SDL3 failing
+means an X11 or Wayland development package is missing.
+
+**"no version database entry" or an unknown baseline.** Your vcpkg checkout is older
+than the versions this project pins. Run `git pull` in the vcpkg folder.
+
+**Where do the built libraries go, and how do I reclaim the space?**
+Installed copies are in `build/vcpkg_installed/` (shared by all presets; safe to
+delete, restored from cache in seconds). The cache itself is per user:
+`%LOCALAPPDATA%\vcpkg\archives` on Windows, `~/.cache/vcpkg/archives` elsewhere.
+Build scratch space is `buildtrees/` inside the vcpkg folder and can be deleted
+at any time.
+
+**Building without x264.** x264 is GPL. That affects only redistribution of the built
+program, never the videos it makes (details in
+[docs/REQUIREMENTS.md](docs/REQUIREMENTS.md#3-technology-stack)). To leave it out,
+configure with `-DVCPKG_MANIFEST_NO_DEFAULT_FEATURES=ON`. The system check then
+reports a warning and exports will use the GPU vendor's encoder.
+
+**The window opens but is blank, or the program exits at start.** Run
+`tbr_studio --doctor --gpu` and read the GPU section. Try another backend, for
+example `--backend opengl` or `--backend vulkan`. On Linux, the Vulkan backend
+needs a working Vulkan driver (`vulkaninfo` from `vulkan-tools` should list your GPU).
+
+**Changing library versions.** Versions are pinned by `"builtin-baseline"` in
+`vcpkg.json`, a vcpkg commit. To move every library forward together, run
+`vcpkg x-update-baseline` in the project folder and rebuild. The two Dear ImGui
+platform files in `third_party/imgui_backends/` must then be replaced with the ones
+from the matching ImGui release (`backends/imgui_impl_sdl3.h` and `.cpp`, docking
+branch); they refuse to compile against a different version.
+
+## 9. Third-party libraries
+
+| Library | Used for | License |
+| --- | --- | --- |
+| FFmpeg | Reading and writing video and audio | LGPL 2.1+ |
+| dav1d | AV1 decoding (newer OBS and GPU recordings) | BSD 2-clause |
+| x264 | H.264 software encoding (optional, on by default) | GPL 2+ |
+| bgfx, bx, bimg | GPU rendering on Metal, Direct3D, Vulkan, OpenGL | BSD 2-clause |
+| SDL3 | Window and input | zlib |
+| Dear ImGui, ImPlot | Interface | MIT |
+| FreeType, HarfBuzz | Text rendering and shaping | FreeType License, MIT |
+| KissFFT | Spectral analysis | BSD 3-clause |
+| libebur128 | Loudness measurement | MIT |
+| miniaudio | Audio preview output | MIT-0 |
+| nlohmann-json | Project and settings files | MIT |
+| CLI11 | Command line | BSD 3-clause |
+| Catch2 | Tests | BSL 1.0 |
+
+`third_party/imgui_backends/` holds Dear ImGui's SDL3 platform files (MIT), kept in
+the repository because vcpkg's packaging of them would add about 35 unneeded Linux
+audio packages to the build.
+
+## 10. Repository layout
+
+```
+CMakeLists.txt, CMakePresets.json   build description and the presets CLion reads
+vcpkg.json                          third-party libraries, pinned
+cmake/TbrShaders.cmake              compiles and embeds shaders at build time
+docs/REQUIREMENTS.md                requirements, design decisions, milestones, open questions
+config/brand_config.json            global brand profile
+assets/fonts/                       bundled fonts (SIL Open Font License)
+assets/brand/                       your logos go here
+assets/luts/                        color grades (.cube): Arcade Punch, Gritty Metal; add your own
+assets/sfx/                         your own sound effects (optional)
+shaders/                            bgfx shader sources
+src/core/                           exact time, output formats, brand profile, logging
+.github/workflows/ci.yml            builds and tests on Linux, Windows and macOS
+src/media/                          FFmpeg: probe, decode, conform, encode, transcode
+src/graphics/                       text rasterizing (FreeType + HarfBuzz)
+src/render/                         GPU device, compositor, project renderer
+src/ui/                             Dear ImGui renderer for bgfx
+src/audio/                          preview sound output
+src/analysis/                       beat tracking, footage scoring
+src/editor/                         the automatic editor
+src/app/                            entry point, editor, export queue, system check
+src/platform/                       locating resources at run time
+third_party/imgui_backends/         Dear ImGui SDL3 platform files
+tests/                              unit tests
+```

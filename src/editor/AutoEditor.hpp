@@ -1,0 +1,62 @@
+// The automatic editor: turns analyzed footage and music into a cut.
+//
+// Cuts fall on beats, shots get shorter as the music gets louder and the
+// trailer builds, the most exciting moments go where the music peaks, no
+// moment is used twice, and every vertical or square crop is aimed at the
+// action. The same seed always gives the same edit.
+#pragma once
+
+#include "analysis/BeatTracker.hpp"
+#include "analysis/FootageAnalysis.hpp"
+#include "core/Project.hpp"
+
+#include <string>
+#include <vector>
+
+namespace tbr::editor {
+
+enum class PacingProfile {
+    Teaser,   ///< About 20 s: a hook, quick cuts, straight to the logo.
+    Trailer,  ///< About 60 s: three acts, building to a rapid montage.
+    Loop,     ///< About 12 s: constant energy, for feeds that replay.
+};
+
+struct AutoEditSource {
+    std::string id;                       ///< The project source id.
+    const analysis::FootageAnalysis* analysis = nullptr;
+};
+
+struct AutoEditOptions {
+    PacingProfile profile = PacingProfile::Trailer;
+    std::uint64_t seed = 1;
+    Rate frameRate = rates::fps60;
+    /// Length of the clips part in seconds; 0 uses the profile's own length.
+    /// The result is rounded to end on a bar line of the music.
+    double bodySeconds = 0.0;
+    /// Beat grid of the music, in the music's own time. Empty beats means no
+    /// music: a steady 120 BPM grid is used so the rhythm is still even.
+    analysis::BeatGrid beats;
+    /// Feature callouts to place as text overlays (from the brand profile).
+    std::vector<std::string> callouts;
+    /// Open with the studio's card over the first shot (trailers only).
+    bool studioCard = false;
+    /// No callout starts before this many seconds, to leave the corner free
+    /// for the music credit when one is shown.
+    double calloutsNotBeforeSeconds = 0.0;
+    /// A cut to keep the locked clips and overlays of, exactly where they are.
+    const Cut* keepLockedFrom = nullptr;
+};
+
+struct AutoEditResult {
+    Cut cut;             ///< Valid when `error` is empty. Keeps the id and name of `keepLockedFrom` if given.
+    Time musicIn{};      ///< Where in the music the cut starts (a bar line).
+    std::string error;
+    std::vector<std::string> notes;  ///< Things worth telling the user (footage reused, and so on).
+};
+
+[[nodiscard]] AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEditOptions& options);
+
+[[nodiscard]] const char* profileName(PacingProfile profile);
+[[nodiscard]] double profileSeconds(PacingProfile profile);
+
+}  // namespace tbr::editor

@@ -1,0 +1,102 @@
+#include "core/BrandConfig.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <filesystem>
+#include <fstream>
+
+using namespace tbr;
+using Catch::Matchers::ContainsSubstring;
+namespace fs = std::filesystem;
+
+namespace {
+const fs::path kRepo = TBR_SOURCE_DIR;
+}
+
+TEST_CASE("hex colors", "[brand]") {
+    CHECK(parseHexColor("#C8102E") == Color{0xC8, 0x10, 0x2E, 0xFF});
+    CHECK(parseHexColor("#c8102e80") == Color{0xC8, 0x10, 0x2E, 0x80});
+    CHECK_FALSE(parseHexColor("C8102E"));
+    CHECK_FALSE(parseHexColor("#C8102"));
+    CHECK_FALSE(parseHexColor("#GG102E"));
+    CHECK_FALSE(parseHexColor(""));
+    CHECK(toHexColor({0xC8, 0x10, 0x2E, 0xFF}) == "#C8102E");
+    CHECK(toHexColor({0, 0, 0, 0x80}) == "#00000080");
+}
+
+TEST_CASE("the shipped brand profile loads and its fonts exist", "[brand]") {
+    const BrandLoadResult result = loadBrandConfig(kRepo / "config" / "brand_config.json");
+    INFO(result.error);
+    REQUIRE(result.ok());
+    const BrandConfig& config = *result.config;
+    CHECK(config.studioName == "Squashed Bug Games");
+    CHECK(config.gameTitle == "Titans: Blood Rage");
+    CHECK(config.callsToAction.size() == 3);
+    CHECK(config.platformBadges.size() == 4);
+    CHECK(config.primary == Color{0xC4, 0x16, 0x1C, 0xFF});
+    CHECK(fs::is_regular_file(config.displayFont));
+    CHECK(fs::is_regular_file(config.bodyFont));
+    CHECK(config.displayFont.is_absolute());
+    for (const std::string& warning : result.warnings) {
+        // Logos are supplied by the studio; nothing else may be missing.
+        CHECK_THAT(warning, ContainsSubstring("logo"));
+    }
+}
+
+TEST_CASE("an empty object gives the defaults, with warnings", "[brand]") {
+    const BrandLoadResult result = parseBrandConfig("{}", kRepo);
+    REQUIRE(result.ok());
+    CHECK(result.config->callsToAction.front() == "WISHLIST NOW ON STEAM");
+    CHECK_FALSE(result.warnings.empty());
+}
+
+TEST_CASE("problems are reported with the key that caused them", "[brand]") {
+    CHECK_THAT(parseBrandConfig("{ nope", kRepo).error, ContainsSubstring("not valid JSON"));
+    CHECK_THAT(parseBrandConfig("[]", kRepo).error, ContainsSubstring("top level"));
+    CHECK_THAT(parseBrandConfig(R"({"colors":{"primary":"red"}})", kRepo).error,
+               ContainsSubstring("colors.primary"));
+    CHECK_THAT(parseBrandConfig(R"({"studio":{"name":7}})", kRepo).error, ContainsSubstring("studio.name"));
+    CHECK_THAT(parseBrandConfig(R"({"default_lut":7})", kRepo).error, ContainsSubstring("\"default_lut\""));
+    CHECK_THAT(parseBrandConfig(R"({"calls_to_action":[]})", kRepo).error, ContainsSubstring("must not be empty"));
+    CHECK_THAT(parseBrandConfig(R"({"default_call_to_action":3})", kRepo).error, ContainsSubstring("index"));
+    CHECK_THAT(parseBrandConfig(R"({"schema_version":99})", kRepo).error, ContainsSubstring("newer"));
+    CHECK_THAT(parseBrandConfig(R"({"end_card":{"hold_seconds":0}})", kRepo).error,
+               ContainsSubstring("hold_seconds"));
+    CHECK_THAT(loadBrandConfig(kRepo / "config" / "missing.json").error, ContainsSubstring("cannot open"));
+}
+
+TEST_CASE("a saved profile reloads identically, with relative paths", "[brand]") {
+    const fs::path dir = fs::temp_directory_path() / "tbr_brand_test";
+    fs::create_directories(dir / "logos");
+    { std::ofstream(dir / "logos" / "game.png") << "x"; }
+
+    BrandConfig config;
+    config.gameLogo = dir / "logos" / "game.png";
+    config.tagline = "Blood. Steel. Titans.";
+    config.secondary = Color{1, 2, 3, 4};
+    config.defaultCallToAction = 2;
+    config.platformBadges.push_back({"steam", "Steam", {}});
+    config.endCardHoldSeconds = 4.0;
+
+    const fs::path file = dir / "brand.json";
+    REQUIRE_FALSE(saveBrandConfig(config, file));
+
+    std::string text;
+    {
+        // Closed before the folder is removed: Windows will not delete an open file.
+        std::ifstream stream(file);
+        text.assign((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+    }
+    CHECK_THAT(text, ContainsSubstring("\"logos/game.png\""));
+
+    const BrandLoadResult reloaded = loadBrandConfig(file);
+    REQUIRE(reloaded.ok());
+    CHECK(reloaded.config->gameLogo == config.gameLogo);
+    CHECK(reloaded.config->tagline == config.tagline);
+    CHECK(reloaded.config->secondary == config.secondary);
+    CHECK(reloaded.config->defaultCallToAction == 2);
+    CHECK(reloaded.config->platformBadges.size() == 1);
+    CHECK(reloaded.config->endCardHoldSeconds == 4.0);
+    fs::remove_all(dir);
+}

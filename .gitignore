@@ -1,0 +1,20 @@
+# Build output and vcpkg's per-project install tree
+/build/
+/cmake-build-*/
+/out/
+/vcpkg_installed/
+
+# Machine-specific presets (see README)
+/CMakeUserPresets.json
+
+# IDE and OS files
+/.idea/
+/.vs/
+/.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Rendered output and caches created by the studio
+/exports/
+/.tbr_cache/

@@ -1,0 +1,197 @@
+name: CI
+
+# Runs for every pull request and for pushes to main. Branch pushes are not
+# run on their own: a pull request's run and a branch push's run keep separate
+# dependency caches, so whichever of the two started first on Windows could
+# miss the cache and compile the libraries for two hours. A cache saved by a
+# run on main can be read by every branch.
+# A run that has started is left to finish: the first Windows run on a new
+# cache compiles the libraries for well over an hour, and canceling it would
+# throw that away.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  # Must equal "builtin-baseline" in vcpkg.json.
+  VCPKG_COMMIT: d7174ea7ca8398c3aa270ce7d8e48470913fd71b
+  # Not VCPKG_ROOT: the Microsoft compiler set-up step overwrites that with
+  # the copy of vcpkg bundled in Visual Studio.
+  TBR_VCPKG_ROOT: ${{ github.workspace }}/.vcpkg
+  VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.vcpkg-cache
+  VCPKG_DISABLE_METRICS: "1"
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux x64, os: ubuntu-24.04 }
+          - { name: Windows x64, os: windows-latest }
+          - { name: macOS arm64, os: macos-latest }
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential git cmake ninja-build pkg-config curl zip unzip tar nasm \
+            autoconf automake autoconf-archive libtool libltdl-dev bison gperf python3 python3-jinja2 \
+            libx11-dev libxext-dev libxrandr-dev libxi-dev libxfixes-dev libxcursor-dev libxss-dev \
+            libxtst-dev libxrender-dev libxinerama-dev libxkbcommon-dev libwayland-dev wayland-protocols \
+            libdecor-0-dev libgl1-mesa-dev libegl1-mesa-dev libvulkan-dev \
+            xvfb libgl1-mesa-dri mesa-vulkan-drivers
+
+      - name: Install macOS packages
+        if: runner.os == 'macOS'
+        run: brew install ninja pkg-config nasm autoconf automake libtool
+
+      - name: Set up the Microsoft compiler
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install Ninja on Windows
+        if: runner.os == 'Windows'
+        run: choco install ninja --no-progress -y
+
+      - name: Restore the vcpkg binary cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          # Never an exact match: the newest cache with the longest matching prefix is used.
+          key: vcpkg-${{ matrix.os }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json') }}-restore
+          restore-keys: |
+            vcpkg-${{ matrix.os }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json') }}-
+            vcpkg-${{ matrix.os }}-${{ env.VCPKG_COMMIT }}-
+            vcpkg-${{ matrix.os }}-
+
+      - name: Install vcpkg at the pinned commit
+        run: |
+          mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
+          git init -q "$TBR_VCPKG_ROOT"
+          git -C "$TBR_VCPKG_ROOT" fetch -q --depth 1 https://github.com/microsoft/vcpkg.git "$VCPKG_COMMIT"
+          git -C "$TBR_VCPKG_ROOT" checkout -q FETCH_HEAD
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            "$TBR_VCPKG_ROOT/bootstrap-vcpkg.bat" -disableMetrics
+          else
+            "$TBR_VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+          fi
+
+      - name: Check that the workflow and the manifest pin the same vcpkg commit
+        run: |
+          grep -q "\"builtin-baseline\": \"$VCPKG_COMMIT\"" vcpkg.json
+
+      - name: Configure
+        run: cmake --preset release -DTBR_WARNINGS_AS_ERRORS=ON
+
+      # Saved straight after configuring, and even if a later step fails:
+      # the libraries take over an hour to build on Windows and must not be
+      # rebuilt because a test failed. The key includes what is in the cache,
+      # so a cache that gained packages is saved again, and one that did not
+      # change is not (an existing key is left alone).
+      - name: Describe the vcpkg binary cache
+        id: vcpkg-contents
+        if: always()
+        shell: bash
+        run: echo "hash=$(cd "$VCPKG_DEFAULT_BINARY_CACHE" 2>/dev/null && find . -type f | sort | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - name: Save the vcpkg binary cache
+        if: always() && steps.vcpkg-contents.outputs.hash != ''
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-${{ matrix.os }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json') }}-${{ steps.vcpkg-contents.outputs.hash }}
+
+      - name: Build
+        # Keep going after an error so one run shows every problem.
+        run: cmake --build --preset release -- -k 0
+
+      - name: Test
+        run: ctest --preset release
+
+      - name: GPU check (Linux, software OpenGL)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1920x1080x24" ./build/release/bin/tbr_studio --doctor --gpu --backend opengl
+
+      - name: Compositor tests (Linux, software OpenGL and Vulkan)
+        if: runner.os == 'Linux'
+        run: |
+          TBR_TEST_BACKEND=opengl xvfb-run -a -s "-screen 0 1920x1080x24" ./build/release/bin/tbr_gpu_tests
+          TBR_TEST_BACKEND=vulkan xvfb-run -a -s "-screen 0 1920x1080x24" ./build/release/bin/tbr_gpu_tests
+
+      - name: Compositor tests (Windows and macOS runners; informational)
+        if: runner.os != 'Linux'
+        continue-on-error: true
+        run: ./build/release/bin/tbr_gpu_tests
+
+      - name: GPU check (Windows and macOS runners; informational)
+        if: runner.os != 'Linux'
+        continue-on-error: true
+        run: ./build/release/bin/tbr_studio --doctor --gpu
+
+      - name: Screenshot of the interface (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          xvfb-run -a -s "-screen 0 1920x1080x24" ./build/release/bin/tbr_studio --backend opengl --screenshot studio.png
+
+      # A ready-to-run copy: the program finds "assets" and "config" beside itself.
+      - name: Package the program
+        shell: bash
+        run: |
+          mkdir -p package/TBR-Trailer-Studio
+          cp build/release/bin/tbr_studio package/TBR-Trailer-Studio/ 2>/dev/null || cp build/release/bin/tbr_studio.exe package/TBR-Trailer-Studio/
+          cp build/release/bin/*.dll package/TBR-Trailer-Studio/ 2>/dev/null || true
+          cp -r assets config README.md docs package/TBR-Trailer-Studio/
+          cd package
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            7z a -tzip ../TBR-Trailer-Studio-windows.zip TBR-Trailer-Studio > /dev/null
+          else
+            # tar keeps the "executable" mark, which a plain artifact upload loses.
+            tar czf "../TBR-Trailer-Studio-$(echo "$RUNNER_OS" | tr '[:upper:]' '[:lower:]').tar.gz" TBR-Trailer-Studio
+          fi
+
+      - name: Upload the program
+        uses: actions/upload-artifact@v4
+        with:
+          name: tbr-studio-${{ runner.os }}
+          path: |
+            TBR-Trailer-Studio-*.zip
+            TBR-Trailer-Studio-*.tar.gz
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload vcpkg failure logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vcpkg-logs-${{ matrix.os }}
+          path: |
+            ${{ env.TBR_VCPKG_ROOT }}/buildtrees/*/*.log
+            build/release/vcpkg-manifest-install.log
+          if-no-files-found: ignore
+
+      - name: Upload the screenshot
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio-screenshot
+          path: studio.png
+          if-no-files-found: ignore

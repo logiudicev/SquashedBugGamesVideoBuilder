@@ -1,0 +1,190 @@
+#include "core/BrandConfig.hpp"
+#include "core/EditSession.hpp"
+#include "core/OutputPreset.hpp"
+#include "core/Project.hpp"
+#include "core/Relink.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <fstream>
+
+using namespace tbr;
+namespace fs = std::filesystem;
+
+namespace {
+fs::path freshFolder(const char* name) {
+    const fs::path folder = fs::temp_directory_path() / name;
+    fs::remove_all(folder);
+    fs::create_directories(folder);
+    return folder;
+}
+}  // namespace
+
+TEST_CASE("export names start with the brand's prefix or the game's initials", "[brand]") {
+    BrandConfig brand;
+    brand.gameTitle = "Titans: Blood Rage";
+    CHECK(exportPrefix(brand) == "TBR");
+    brand.gameTitle = "super  mega-game 2";
+    CHECK(exportPrefix(brand) == "SMG2");
+    brand.filePrefix = "My Studio/Promo_01";
+    CHECK(exportPrefix(brand) == "MyStudioPromo_01");
+    brand.filePrefix = "///";
+    brand.gameTitle.clear();
+    CHECK(exportPrefix(brand) == "video");
+
+    // The prefix is kept in the profile.
+    const fs::path folder = freshFolder("tbr_brand_prefix_test");
+    brand.gameTitle = "Any Game";
+    brand.filePrefix = "AG";
+    REQUIRE_FALSE(saveBrandConfig(brand, folder / "brand.json"));
+    const BrandLoadResult loaded = loadBrandConfig(folder / "brand.json");
+    REQUIRE(loaded.ok());
+    CHECK(loaded.config->filePrefix == "AG");
+    CHECK(loaded.config->gameTitle == "Any Game");
+    fs::remove_all(folder);
+}
+
+TEST_CASE("output formats can be replaced by a file", "[formats]") {
+    resetOutputFormats();
+    REQUIRE(outputPresets().size() == 8);
+    const fs::path folder = freshFolder("tbr_formats_test");
+
+    // No file: nothing changes and that is not an error.
+    CHECK_FALSE(loadOutputFormats(folder / "none.json"));
+    CHECK(outputPresets().size() == 8);
+
+    std::ofstream(folder / "formats.json") << R"({ "formats": [
+        { "id": "21x9-1080p", "label": "21:9 Banner", "width": 2560, "height": 1080, "platforms": "Steam library" },
+        { "id": "story", "width": 720, "height": 1280 } ] })";
+    REQUIRE_FALSE(loadOutputFormats(folder / "formats.json"));
+    REQUIRE(outputPresets().size() == 2);
+    const auto banner = findOutputPreset("21x9-1080p");
+    REQUIRE(banner);
+    CHECK(banner->label == "21:9 Banner");
+    CHECK(banner->width == 2560);
+    CHECK(banner->aspect == AspectClass::Landscape16x9);
+    CHECK(banner->platforms == "Steam library");
+    const auto story = findOutputPreset("story");
+    REQUIRE(story);
+    CHECK(story->label == "story");
+    CHECK(story->aspect == AspectClass::Vertical9x16);
+    CHECK_FALSE(findOutputPreset("16x9-1080p"));
+
+    // A wrong file is reported and changes nothing.
+    std::ofstream(folder / "odd.json") << R"({ "formats": [ { "id": "odd", "width": 1281, "height": 720 } ] })";
+    CHECK(loadOutputFormats(folder / "odd.json"));
+    std::ofstream(folder / "twice.json") << R"({ "formats": [ { "id": "a", "width": 640, "height": 360 }, { "id": "a", "width": 640, "height": 360 } ] })";
+    CHECK(loadOutputFormats(folder / "twice.json"));
+    std::ofstream(folder / "empty.json") << R"({ "formats": [] })";
+    CHECK(loadOutputFormats(folder / "empty.json"));
+    std::ofstream(folder / "bad.json") << "not json";
+    CHECK(loadOutputFormats(folder / "bad.json"));
+    CHECK(outputPresets().size() == 2);
+
+    resetOutputFormats();
+    CHECK(outputPresets().size() == 8);
+    CHECK(nearestAspect(1080, 1350) == AspectClass::Portrait4x5);
+    CHECK(nearestAspect(1000, 1000) == AspectClass::Square1x1);
+    fs::remove_all(folder);
+}
+
+TEST_CASE("the formats file that ships with the program matches the built-in list", "[formats]") {
+    resetOutputFormats();
+    std::vector<std::string> builtIn;
+    for (const OutputPreset& preset : outputPresets()) {
+        builtIn.push_back(std::string(preset.id) + "|" + std::string(preset.label) + "|" + std::to_string(preset.width) + "x" +
+                          std::to_string(preset.height) + "|" + std::to_string(static_cast<int>(preset.aspect)) + "|" + std::string(preset.platforms));
+    }
+    REQUIRE_FALSE(loadOutputFormats(fs::path(TBR_SOURCE_DIR) / "config" / "formats.json"));
+    std::vector<std::string> shipped;
+    for (const OutputPreset& preset : outputPresets()) {
+        shipped.push_back(std::string(preset.id) + "|" + std::string(preset.label) + "|" + std::to_string(preset.width) + "x" +
+                          std::to_string(preset.height) + "|" + std::to_string(static_cast<int>(preset.aspect)) + "|" + std::string(preset.platforms));
+    }
+    resetOutputFormats();
+    CHECK(shipped == builtIn);
+}
+
+TEST_CASE("a project keeps its own effect sounds", "[project][sound]") {
+    const fs::path folder = freshFolder("tbr_project_sounds_test");
+    std::ofstream(folder / "Big Boom.wav") << "x";
+    std::ofstream(folder / "swish.ogg") << "x";
+
+    EditSession session;
+    session.newProject();
+    CHECK(session.addSound(SfxKind::Impact, folder / "Big Boom.wav"));
+    CHECK(session.addSound(SfxKind::Whoosh, folder / "swish.ogg"));
+    CHECK_FALSE(session.addSound(SfxKind::Impact, folder / "Big Boom.wav"));  // already there
+    CHECK(session.addSound(SfxKind::Riser, folder / "Big Boom.wav"));         // the same file for another kind is fine
+    REQUIRE(session.project().sounds.size() == 3);
+
+    // Saved with the project and read back, with paths relative to it.
+    REQUIRE_FALSE(session.saveAs(folder / "p.tbrproj"));
+    const ProjectLoadResult loaded = loadProject(folder / "p.tbrproj");
+    REQUIRE(loaded.ok());
+    CHECK(loaded.project->sounds == session.project().sounds);
+    std::string text;
+    {
+        // Closed again before the folder is removed: Windows will not delete an open file.
+        std::ifstream in(folder / "p.tbrproj");
+        text.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    }
+    CHECK(text.find("\"file\": \"Big Boom.wav\"") != std::string::npos);
+    CHECK(text.find("\"kind\": \"riser\"") != std::string::npos);
+
+    // Removing is one step that undo brings back.
+    CHECK(session.removeSound(0));
+    CHECK(session.project().sounds.size() == 2);
+    CHECK_FALSE(session.removeSound(7));
+    session.undo();
+    CHECK(session.project().sounds.size() == 3);
+
+    // A sound that has moved is found again like footage is.
+    fs::create_directories(folder / "moved");
+    fs::rename(folder / "swish.ogg", folder / "moved" / "swish.ogg");
+    Project project = session.project();
+    CHECK(missingFiles(project) == std::vector<std::string>{"swish.ogg"});
+    const RelinkResult relinked = relinkMissing(project, {folder});
+    CHECK(relinked.found == 1);
+    CHECK(missingFiles(project).empty());
+
+    CHECK(sfxKindFromName("riser") == SfxKind::Riser);
+    CHECK_FALSE(sfxKindFromName("boom"));
+    CHECK(std::string(sfxKindName(SfxKind::Whoosh)) == "whoosh");
+    fs::remove_all(folder);
+}
+
+TEST_CASE("a picture can be put on screen and travels with the project", "[project][overlay]") {
+    const fs::path folder = freshFolder("tbr_project_picture_test");
+    std::ofstream(folder / "award.png") << "x";
+
+    EditSession session;
+    session.newProject();
+    CHECK(session.addPictureOverlay({}, 0, 60).empty());
+    const std::string id = session.addPictureOverlay(folder / "award.png", 30, 120);
+    REQUIRE_FALSE(id.empty());
+    REQUIRE(session.cut().overlays.size() == 1);
+    const Overlay& overlay = session.cut().overlays.front();
+    CHECK(overlay.kind == OverlayKind::Picture);
+    CHECK(overlay.file == folder / "award.png");
+    CHECK(overlay.timelineFrame == 30);
+
+    REQUIRE_FALSE(session.saveAs(folder / "p.tbrproj"));
+    const ProjectLoadResult loaded = loadProject(folder / "p.tbrproj");
+    REQUIRE(loaded.ok());
+    CHECK(loaded.project->cuts.front().overlays == session.cut().overlays);
+
+    // A picture overlay must name a file.
+    Project broken = session.project();
+    broken.cuts.front().overlays.front().file.clear();
+    CHECK_FALSE(parseProject(projectToJson(broken, folder), folder).ok());
+
+    // Moved pictures are found again.
+    fs::create_directories(folder / "art");
+    fs::rename(folder / "award.png", folder / "art" / "award.png");
+    Project project = session.project();
+    CHECK(missingFiles(project) == std::vector<std::string>{"award.png"});
+    CHECK(relinkMissing(project, {folder}).found == 1);
+    CHECK(project.cuts.front().overlays.front().file == folder / "art" / "award.png");
+    fs::remove_all(folder);
+}

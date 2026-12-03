@@ -1,0 +1,1181 @@
+#include "render/ProjectRenderer.hpp"
+
+#include "media/CoverUp.hpp"
+
+#include "audio/Mastering.hpp"
+#include "audio/SfxSynth.hpp"
+#include "core/CubeLut.hpp"
+#include "core/FramingMath.hpp"
+#include "core/PathText.hpp"
+#include "core/SpeedRamp.hpp"
+#include "graphics/TextRaster.hpp"
+#include "media/AudioReader.hpp"
+#include "media/ImageFile.hpp"
+#include "media/VideoReader.hpp"
+#include "render/Compositor.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <memory>
+
+namespace tbr {
+namespace {
+
+using media::kAudioChannels;
+using media::kAudioRate;
+
+RgbaF toRgba(Color c, float alpha = 1.0f) {
+    return {c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, c.a / 255.0f * alpha};
+}
+
+float decibelsToGain(double db) { return static_cast<float>(std::pow(10.0, db / 20.0)); }
+
+/// Smooth start and stop: 0 at 0, 1 at 1, zero slope at both ends.
+float ease(float t) {
+    t = std::clamp(t, 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+/// One capture file, opened once and reused by every clip that shows it.
+struct SourcePlayer {
+    const ProjectSource* source = nullptr;
+    media::MediaInfo info;
+    std::unique_ptr<media::ConformedVideo> video;
+    std::unique_ptr<media::AudioReader> audio;
+    media::FrameConverter converter;
+    media::Image pixels;
+    GpuImage gpu;
+    Time uploadedTime{-1};
+    bool uploaded = false;
+    Time lastTarget{-1};
+    const Clip* activeClip = nullptr;
+    const Clip* audioClip = nullptr;
+};
+
+struct TextKey {
+    std::string text, font;
+    int sizeMilli = 0;
+    bool outline = false;
+    auto operator<=>(const TextKey&) const = default;
+};
+
+struct TextEntry {
+    graphics::TextBitmap metrics;  // masks released after upload
+    GpuImage gpu;
+};
+
+class Renderer {
+public:
+    Renderer(const Project& project, const BrandConfig& brand, const RenderOptions& options, RenderReport& report)
+        : project_(project), brand_(brand), options_(options), report_(report) {}
+
+    ~Renderer() {
+        for (auto& [id, player] : players_) compositor_.destroy(player.gpu);
+        for (auto& [key, entry] : texts_) compositor_.destroy(entry.gpu);
+        for (auto& [file, picture] : pictures_) compositor_.destroy(picture);
+        compositor_.destroy(studioLogo_);
+        compositor_.destroy(gameLogo_);
+        compositor_.shutdown();
+    }
+
+    std::string prepare() {
+        cut_ = options_.cutId.empty() ? (project_.cuts.empty() ? nullptr : &project_.cuts.front())
+                                      : project_.findCut(options_.cutId);
+        if (!cut_) {
+            return options_.cutId.empty() ? "the project has no cuts" : "the project has no cut named \"" + options_.cutId + "\"";
+        }
+        if (const std::string problem = validateProject(project_); !problem.empty()) return problem;
+        if (cut_->totalFrames() <= 0) return "the cut \"" + cut_->id + "\" is empty";
+        if (std::string error = compositor_.init(); !error.empty()) return error;
+
+        width_ = options_.preset.width;
+        height_ = options_.preset.height;
+        // Every size below is in "units": 1/1080 of the frame's shorter side,
+        // so a layout looks the same in every format and at every resolution.
+        unit_ = static_cast<float>(std::min(width_, height_)) / 1080.0f;
+
+        // Open only the sources this cut uses.
+        for (const Clip& clip : cut_->clips) {
+            if (players_.contains(clip.source)) continue;
+            const ProjectSource* source = project_.findSource(clip.source);
+            const media::ProbeResult probed = media::probe(source->file);
+            if (!probed.ok()) return probed.error;
+            SourcePlayer& player = players_[clip.source];
+            player.source = source;
+            player.info = *probed.info;
+            if (!player.info.video) return pathToUtf8(source->file) + ": the file has no video";
+            if (source->colorMatrix == ColorOverride::BT709) player.info.video->matrix = media::ColorMatrix::BT709;
+            if (source->colorMatrix == ColorOverride::BT601) player.info.video->matrix = media::ColorMatrix::BT601;
+            if (source->colorRange == RangeOverride::Limited) player.info.video->range = media::ColorRange::Limited;
+            if (source->colorRange == RangeOverride::Full) player.info.video->range = media::ColorRange::Full;
+            std::string error;
+            std::unique_ptr<media::VideoReader> reader = media::VideoReader::open(player.info, error);
+            if (!reader) return error;
+            player.video = std::make_unique<media::ConformedVideo>(std::move(reader), project_.frameRate);
+            const int w = player.info.video->width, h = player.info.video->height;
+            player.pixels = media::Image(w, h);
+            player.gpu = compositor_.createImage(w, h);
+            if (player.info.audio) {
+                player.audio = media::AudioReader::open(player.info, error);
+                if (!player.audio) return error;
+            }
+        }
+        if (!project_.music.empty()) {
+            const media::ProbeResult probed = media::probe(project_.music);
+            if (!probed.ok()) return probed.error;
+            std::string error;
+            music_ = media::AudioReader::open(*probed.info, error);
+            if (!music_) return error;
+        }
+        if (!brand_.defaultLut.empty()) {
+            const CubeLutResult lut = loadCubeLut(brand_.defaultLut);
+            if (lut.ok()) {
+                compositor_.setGrade(*lut.lut);
+            } else {
+                report_.warnings.push_back("Color grade not applied: " + lut.error);
+            }
+        }
+        studioLogo_ = loadLogo(brand_.studioLogo, "Studio logo", studioLogoTransparent_);
+        gameLogo_ = loadLogo(brand_.gameLogo, "Game logo", gameLogoTransparent_);
+        return {};
+    }
+
+    std::int64_t totalFrames() const { return cut_->totalFrames(); }
+
+    /// Draws timeline frame `frame` and reads it back.
+    std::string drawFrame(std::int64_t frame, media::Image& out) {
+        if (std::string error = compose(frame); !error.empty()) return error;
+        return compositor_.end(out, true, static_cast<std::uint32_t>(frame));
+    }
+
+    std::string drawFrameLive(std::int64_t frame, bgfx::TextureHandle& texture, bool& flipped) {
+        if (std::string error = compose(frame); !error.empty()) return error;
+        texture = compositor_.endLive(flipped, static_cast<std::uint32_t>(frame));
+        return {};
+    }
+
+    std::string compose(std::int64_t frame) {
+        compositor_.begin(width_, height_);
+        const std::int64_t body = cut_->bodyFrames();
+        if (frame < body) {
+            if (const Clip* clip = cut_->clipAt(frame)) {
+                if (std::string error = drawClip(*clip, frame); !error.empty()) return error;
+            }
+            for (const Overlay& overlay : cut_->overlays) {
+                if (frame >= overlay.timelineFrame && frame < overlay.endFrame()) drawOverlay(overlay, frame);
+            }
+            drawMusicCredit(frame);
+        } else if (cut_->endCard.enabled) {
+            if (!cut_->clips.empty()) {
+                // Make sure the backdrop is the edit's final picture.
+                const Clip& lastClip = cut_->clips.back();
+                if (std::string error = uploadClipFrame(lastClip, lastClip.endFrame() - 1); !error.empty()) return error;
+            }
+            drawEndCard(frame - body);
+        }
+        return {};
+    }
+
+    /// Mixes the sound for timeline frame `frame` into `out` (interleaved
+    /// stereo): music, the clips' own sound and the trailer effects, with the
+    /// music dipping under the effects. Mastering is applied by renderCut.
+    std::string mixAudio(std::int64_t frame, std::vector<float>& out) {
+        const std::int64_t begin = audioIndexOfFrame(frame), end = audioIndexOfFrame(frame + 1);
+        const auto count = static_cast<std::size_t>(end - begin);
+        out.assign(count * kAudioChannels, 0.0f);
+        scratch_.resize(count * kAudioChannels);
+        musicMix_.assign(count * kAudioChannels, 0.0f);
+        effectsMix_.assign(count * kAudioChannels, 0.0f);
+        if (frame != nextAudioFrame_) {
+            // Not continuing from the previous call: reposition everything.
+            if (music_ && !music_->seek(kAudioRate.indexAt(project_.musicIn) + begin)) return music_->error();
+            for (auto& [id, player] : players_) player.audioClip = nullptr;
+            duckLevel_ = 0.0f;
+        }
+        nextAudioFrame_ = frame + 1;
+
+        if (music_) {
+            const std::size_t got = music_->read(scratch_.data(), count);
+            if (!music_->error().empty()) return music_->error();
+            const float gain = decibelsToGain(project_.musicGainDb);
+            // The music fades over the last second and a half rather than stopping dead.
+            const std::int64_t last = audioIndexOfFrame(cut_->totalFrames());
+            constexpr std::int64_t kFadeOut = 72000;
+            for (std::size_t i = 0; i < got; ++i) {
+                const std::int64_t remaining = last - (begin + static_cast<std::int64_t>(i));
+                const float fade = remaining >= kFadeOut ? 1.0f : std::max(0.0f, static_cast<float>(remaining) / kFadeOut);
+                musicMix_[i * 2] = scratch_[i * 2] * gain * fade * fade;
+                musicMix_[i * 2 + 1] = scratch_[i * 2 + 1] * gain * fade * fade;
+            }
+        }
+        const Clip* clip = frame < cut_->bodyFrames() ? cut_->clipAt(frame) : nullptr;
+        if (clip && !clip->gameAudioMuted) {
+            SourcePlayer& player = players_.at(clip->source);
+            if (player.audio) {
+                const std::int64_t clipBegin = audioIndexOfFrame(clip->timelineFrame);
+                const std::int64_t clipEnd = audioIndexOfFrame(clip->endFrame());
+                if (player.audioClip != clip) {
+                    // Sound always plays at normal speed from the clip's in-point.
+                    const std::int64_t sourceIndex = kAudioRate.indexAt(clip->sourceIn) + (begin - clipBegin);
+                    if (!player.audio->seek(sourceIndex)) return player.audio->error();
+                    player.audioClip = clip;
+                }
+                const std::size_t got = player.audio->read(scratch_.data(), count);
+                if (!player.audio->error().empty()) return player.audio->error();
+                const float gain = decibelsToGain(clip->gameAudioGainDb + project_.gameSoundGainDb);
+                // A 5 ms fade at each end of the clip prevents clicks at cuts.
+                constexpr std::int64_t kFade = 240;
+                for (std::size_t i = 0; i < got; ++i) {
+                    const std::int64_t at = begin + static_cast<std::int64_t>(i);
+                    const float edge = static_cast<float>(std::min(at - clipBegin, clipEnd - 1 - at)) / kFade;
+                    const float g = gain * std::clamp(edge, 0.0f, 1.0f);
+                    out[i * 2] += scratch_[i * 2] * g;
+                    out[i * 2 + 1] += scratch_[i * 2 + 1] * g;
+                }
+            }
+        }
+        // Trailer effects: each is placed by its anchor (see SfxKind).
+        for (std::size_t e = 0; e < cut_->soundEffects.size(); ++e) {
+            const SoundEffect& effect = cut_->soundEffects[e];
+            const audio::SfxSound& sound = effectSound(e);
+            const std::int64_t start = audioIndexOfFrame(effect.timelineFrame) - sound.anchor;
+            const std::int64_t from = std::max(begin, start), to = std::min(end, start + sound.frames());
+            const float gain = decibelsToGain(effect.gainDb + project_.effectsGainDb);
+            for (std::int64_t at = from; at < to; ++at) {
+                const auto in = static_cast<std::size_t>(at - start), o = static_cast<std::size_t>(at - begin);
+                effectsMix_[o * 2] += sound.samples[in * 2] * gain;
+                effectsMix_[o * 2 + 1] += sound.samples[in * 2 + 1] * gain;
+            }
+        }
+        // Ducking: the music drops by up to 6 dB while an effect sounds, fast
+        // down (5 ms) and gently back (300 ms), so impacts cut through.
+        constexpr float kAttack = 1.0f / 240.0f, kRelease = 1.0f / 14400.0f;
+        for (std::size_t i = 0; i < count; ++i) {
+            const float level = std::max(std::fabs(effectsMix_[i * 2]), std::fabs(effectsMix_[i * 2 + 1]));
+            duckLevel_ += (level - duckLevel_) * (level > duckLevel_ ? kAttack : kRelease);
+            const float duck = 1.0f - 0.5f * std::min(1.0f, duckLevel_ / 0.25f);
+            out[i * 2] += musicMix_[i * 2] * duck + effectsMix_[i * 2];
+            out[i * 2 + 1] += musicMix_[i * 2 + 1] * duck + effectsMix_[i * 2 + 1];
+        }
+        // For the preview, which is not mastered: keep the sum in range.
+        // Export replaces this with loudness normalization and a limiter.
+        for (float& sample : out) sample = std::clamp(sample, -4.0f, 4.0f);
+        return {};
+    }
+
+private:
+    std::int64_t audioIndexOfFrame(std::int64_t frame) const { return kAudioRate.indexAt(project_.frameRate.timeOf(frame)); }
+
+    const audio::SfxSound& effectSound(std::size_t index) {
+        auto it = effectSounds_.find(index);
+        if (it == effectSounds_.end()) {
+            // A different variation per effect, but always the same for the same id.
+            std::uint64_t variation = 0;
+            for (const char c : cut_->soundEffects[index].id) variation = variation * 131 + static_cast<unsigned char>(c);
+            const SfxKind kind = cut_->soundEffects[index].kind;
+            audio::SfxSound sound = recordedEffect(kind, variation);
+            if (sound.samples.empty()) sound = audio::synthesize(kind, variation);
+            it = effectSounds_.emplace(index, std::move(sound)).first;
+        }
+        return it->second;
+    }
+
+    /// One of the user's own recordings for this kind of effect, or an empty
+    /// sound when there is none (or it cannot be read; that is reported once).
+    audio::SfxSound recordedEffect(SfxKind kind, std::uint64_t variation) {
+        if (!recordedListed_) {
+            recordedListed_ = true;
+            // Sounds chosen for this project come first, in the order given.
+            for (const ProjectSound& sound : project_.sounds) recordedFiles_[sound.kind].push_back(sound.file);
+            std::map<SfxKind, std::vector<std::filesystem::path>> shared;
+            std::error_code ec;
+            for (std::filesystem::directory_iterator it = options_.soundFolder.empty() ? std::filesystem::directory_iterator{} : std::filesystem::directory_iterator(options_.soundFolder, ec), end; !ec && it != end; it.increment(ec)) {
+                std::string name = pathToUtf8(it->path().filename());
+                for (char& c : name) {
+                    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+                }
+                for (const SfxKind each : {SfxKind::Whoosh, SfxKind::Impact, SfxKind::Riser}) {
+                    if (name.rfind(audio::sfxFilePrefix(each), 0) == 0 && it->is_regular_file(ec)) shared[each].push_back(it->path());
+                }
+            }
+            // The shared folder fills in only the kinds the project has no sound for.
+            for (auto& [each, files] : shared) {
+                std::sort(files.begin(), files.end());
+                if (recordedFiles_[each].empty()) recordedFiles_[each] = std::move(files);
+            }
+        }
+        const auto found = recordedFiles_.find(kind);
+        if (found == recordedFiles_.end() || found->second.empty()) return {};
+        const std::filesystem::path& file = found->second[variation % found->second.size()];
+        auto cached = recordedSounds_.find(file);
+        if (cached == recordedSounds_.end()) {
+            audio::SfxSound sound;
+            std::string error;
+            const media::ProbeResult probed = media::probe(file);
+            if (!probed.ok()) {
+                error = probed.error;
+            } else if (auto reader = media::AudioReader::open(*probed.info, error)) {
+                // Read at most a little over the ten seconds an effect may last.
+                std::vector<float> samples(static_cast<std::size_t>(48000) * 12 * 2);
+                const std::size_t got = reader->read(samples.data(), samples.size() / 2);
+                samples.resize(got * 2);
+                error = reader->error();
+                if (error.empty()) sound = audio::prepareRecorded(kind, std::move(samples));
+                if (error.empty() && sound.samples.empty()) error = "it is silent";
+            }
+            if (!error.empty()) report_.warnings.push_back("Sound " + pathToUtf8(file.filename()) + " not used: " + error);
+            cached = recordedSounds_.emplace(file, std::move(sound)).first;
+        }
+        return cached->second;
+    }
+
+    /// `transparent` reports whether the picture has see-through parts. One
+    /// that has none is a full picture, not a mark that can sit over footage.
+    GpuImage loadLogo(const std::filesystem::path& file, const char* what, bool& transparent) {
+        transparent = false;
+        if (file.empty()) return {};
+        std::string error;
+        const media::Image image = media::loadImage(file, error);
+        if (image.empty()) {
+            report_.warnings.push_back(std::string(what) + " not used: " + error);
+            return {};
+        }
+        for (std::size_t i = 3; i < image.pixels.size(); i += 4) {
+            if (image.pixels[i] < 250) {
+                transparent = true;
+                break;
+            }
+        }
+        GpuImage gpu = compositor_.createImage(image.width, image.height);
+        compositor_.updateImage(gpu, image);
+        return gpu;
+    }
+
+    /// The source time shown at timeline frame `frame` of `clip`.
+    Time sourceTimeAt(const Clip& clip, const SourcePlayer& player, std::int64_t frame) const {
+        Time step = project_.frameRate.period();
+        // A source within 0.2 % of the project rate (59.94 in a 60 project)
+        // is played frame for frame instead of repeating one frame every 17 s.
+        const Rate sourceRate = player.info.video->averageRate;
+        if (sourceRate.valid() && !player.info.video->variableFrameRate) {
+            const double ratio = sourceRate.perSecond() / project_.frameRate.perSecond();
+            if (std::fabs(ratio - 1.0) < 0.002 && sourceRate.exact()) step = sourceRate.period();
+        }
+        const double offset = clipSourceFrames(clip, frame - clip.timelineFrame) * static_cast<double>(step.ticks());
+        return clip.sourceIn + Time{static_cast<Ticks>(std::llround(offset))};
+    }
+
+    /// Decodes the picture for `frame` of `clip` and puts it on the GPU.
+    std::string uploadClipFrame(const Clip& clip, std::int64_t frame) {
+        SourcePlayer& player = players_.at(clip.source);
+        const Time target = sourceTimeAt(clip, player, frame);
+        if (player.activeClip != &clip || target < player.lastTarget) {
+            if (!player.video->seekTo(target)) return player.video->reader().error();
+            player.activeClip = &clip;
+        }
+        player.lastTarget = target;
+        AVFrame* decoded = player.video->frameAtTime(target);
+        if (!decoded) {
+            const std::string& why = player.video->reader().error();
+            return why.empty() ? pathToUtf8(player.source->file) + ": no picture at " + std::to_string(target.seconds()) + " s"
+                               : why;
+        }
+        if (!player.uploaded || player.video->sourceTime() != player.uploadedTime) {
+            const media::ColorInterpretation color{player.info.video->matrix, player.info.video->range};
+            if (std::string error = player.converter.convert(decoded, color, media::ScaleFilter::PixelSharp, player.pixels,
+                                                             0, 0, player.pixels.width, player.pixels.height);
+                !error.empty()) {
+                return error;
+            }
+            const EdgeTrim& trim = player.source->trim;
+            const media::VisibleArea visible{trim.left, trim.top, 1.0 - trim.right, 1.0 - trim.bottom};
+            for (const CoverRect& cover : player.source->covers) {
+                media::hidePatch(player.pixels, cover.x, cover.y, cover.width, cover.height, visible);
+            }
+            compositor_.updateImage(player.gpu, player.pixels);
+            player.uploadedTime = player.video->sourceTime();
+            player.uploaded = true;
+        }
+        backdrop_ = &player;
+        return {};
+    }
+
+    std::string drawClip(const Clip& clip, std::int64_t frame) {
+        if (std::string error = uploadClipFrame(clip, frame); !error.empty()) return error;
+        SourcePlayer& player = players_.at(clip.source);
+
+        const FramingResult framing = computeFraming(player.gpu.width, player.gpu.height, player.source->hudCrop,
+                                                     clip.framingFor(options_.preset.aspect), width_, height_,
+                                                     player.source->trim);
+        const auto rect = [](const Box& b) {
+            return RectF{static_cast<float>(b.x), static_cast<float>(b.y), static_cast<float>(b.width),
+                         static_cast<float>(b.height)};
+        };
+        RectF source = rect(framing.source);
+        const TransitionLook look = transitionLook(clip, frame);
+        // Slide and zoom by moving the sampled area; the picture's own edge
+        // pixels fill whatever would otherwise be empty.
+        const float cx = source.x + source.width / 2, cy = source.y + source.height / 2;
+        source.width /= look.zoom;
+        source.height /= look.zoom;
+        source.x = cx - source.width / 2 + look.slideX * source.width;
+        source.y = cy - source.height / 2 + look.slideY * source.height;
+        ImageEffect effect;
+        effect.motionX = look.blurX * source.width;
+        effect.motionY = look.blurY * source.height;
+        effect.glitch = look.glitch;
+        effect.glitchSeed = static_cast<float>(frame % 97);
+
+        if (framing.background) {
+            compositor_.drawBlurredBackground(player.gpu, rect(framing.backgroundSource), 0.35f * look.brightness);
+        }
+        compositor_.drawImage(player.gpu, source, rect(framing.target),
+                              player.source->pixelArt ? ImageFilter::PixelSharp : ImageFilter::Smooth, 1.0f,
+                              look.brightness, effect);
+        if (look.flash > 0.0f) {
+            compositor_.drawFill({0, 0, static_cast<float>(width_), static_cast<float>(height_)}, {1, 1, 1, look.flash});
+        }
+        return {};
+    }
+
+    /// What a transition does to the picture on one frame.
+    struct TransitionLook {
+        float slideX = 0, slideY = 0;  ///< In picture widths and heights.
+        float blurX = 0, blurY = 0;    ///< Streak length, same units.
+        float zoom = 1.0f;
+        float flash = 0;               ///< White over the picture, 0 to 1.
+        float glitch = 0;
+        float brightness = 1.0f;
+    };
+
+    /// Where `frame` is within a transition: 0 at its start, 0.5 at the cut,
+    /// 1 at its end; negative when no transition touches this frame.
+    static float transitionProgress(const Transition& transition, std::int64_t cutFrame, std::int64_t frame, float shift = 0.0f) {
+        if (transition.type == TransitionType::Cut || transition.frames <= 0) return -1.0f;
+        const std::int64_t before = transition.frames / 2, after = transition.frames - before;
+        const std::int64_t offset = frame - cutFrame;  // negative on the outgoing clip
+        if (offset < -before || offset >= after) return -1.0f;
+        const float position = static_cast<float>(offset) + 0.5f + shift;
+        return position < 0 ? 0.5f + 0.5f * position / static_cast<float>(std::max<std::int64_t>(before, 1))
+                            : 0.5f + 0.5f * position / static_cast<float>(after);
+    }
+
+    TransitionLook transitionLook(const Clip& clip, std::int64_t frame) const {
+        // The transition into this clip, or the one into the next clip.
+        const Transition* transition = nullptr;
+        std::int64_t cutFrame = 0;
+        if (transitionProgress(clip.transition, clip.timelineFrame, frame) >= 0.0f && clip.timelineFrame > 0) {
+            transition = &clip.transition;
+            cutFrame = clip.timelineFrame;
+        } else if (const Clip* next = cut_->clipAt(clip.endFrame()); next && transitionProgress(next->transition, next->timelineFrame, frame) >= 0.0f) {
+            transition = &next->transition;
+            cutFrame = next->timelineFrame;
+        }
+        TransitionLook look;
+        if (!transition) return look;
+        const float p = std::clamp(transitionProgress(*transition, cutFrame, frame), 0.0f, 1.0f);
+        const bool outgoing = frame < cutFrame;
+        // 0 far from the cut, 1 at the cut, on either side.
+        const float nearCut = outgoing ? p * 2.0f : (1.0f - p) * 2.0f;
+        const float eased = nearCut * nearCut;  // slow far from the cut, fast at it
+        switch (transition->type) {
+            case TransitionType::WhipLeft:
+            case TransitionType::WhipRight:
+            case TransitionType::WhipUp:
+            case TransitionType::WhipDown: {
+                const bool horizontal = transition->type == TransitionType::WhipLeft || transition->type == TransitionType::WhipRight;
+                const float direction = (transition->type == TransitionType::WhipLeft || transition->type == TransitionType::WhipUp) ? 1.0f : -1.0f;
+                // The camera swings one way throughout: the old picture leaves
+                // in that direction and the new one arrives from the other side.
+                const float slide = direction * 0.9f * eased * (outgoing ? 1.0f : -1.0f);
+                const float blur = 0.9f * nearCut;  // speed is highest at the cut
+                (horizontal ? look.slideX : look.slideY) = slide;
+                (horizontal ? look.blurX : look.blurY) = blur;
+                break;
+            }
+            case TransitionType::ZoomPunch:
+                // Push in on the way out, land from closer on the way in.
+                look.zoom = outgoing ? 1.0f + 0.18f * eased : 1.0f + 0.35f * eased;
+                break;
+            case TransitionType::Flash: look.flash = outgoing ? eased * 0.85f : nearCut * nearCut * nearCut; break;
+            case TransitionType::Glitch: look.glitch = nearCut; break;
+            case TransitionType::DipToBlack: look.brightness = 1.0f - nearCut; break;
+            case TransitionType::Cut: break;
+        }
+        return look;
+    }
+
+    struct Style {
+        graphics::TextStyle text;
+        RgbaF fill, outline, shadow;
+    };
+
+    Style styleFor(const std::string& name, double scale) const {
+        Style style;
+        const bool title = name == "title", callout = name == "callout";
+        const float size = (title ? 170.0f : callout ? 92.0f : 34.0f) * unit_ * static_cast<float>(scale);
+        // Titles and callouts share the heavy display face; small print uses the body face.
+        style.text.font = (title || callout) ? brand_.displayFont : brand_.bodyFont;
+        style.text.size = std::max(size, 4.0f);
+        style.text.tracking = title ? 15.0f : callout ? 25.0f : 60.0f;
+        style.text.lineSpacing = (title || callout) ? 0.95f : 1.1f;
+        style.text.outline = 0.0f;
+        // A wide, soft shadow lifts text off busy footage without a hard edge.
+        style.text.shadowBlur = size * (title || callout ? 0.22f : 0.30f);
+        style.text.shadowOffsetY = size * 0.035f;
+        style.text.align = graphics::TextAlign::Center;
+        style.fill = toRgba(brand_.text);
+        style.outline = toRgba(brand_.shadow, 0.0f);
+        style.shadow = toRgba(brand_.shadow, 0.9f);
+        return style;
+    }
+
+    /// ASCII letters to capitals; display type is set in capitals throughout.
+    static std::string upper(std::string text) {
+        for (char& c : text) {
+            if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+        }
+        return text;
+    }
+
+    const TextEntry* text(const std::string& content, const Style& style) {
+        TextKey key{content, pathToUtf8(style.text.font), static_cast<int>(std::lround(style.text.size * 1000.0f)),
+                    style.text.outline > 0.0f};
+        const auto found = texts_.find(key);
+        if (found != texts_.end()) return found->second.gpu.valid() ? &found->second : nullptr;
+        TextEntry& entry = texts_[key];
+        std::string error;
+        graphics::TextBitmap bitmap = rasterizer_.rasterize(content, style.text, error);
+        if (bitmap.empty()) {
+            report_.warnings.push_back("Text \"" + content + "\" not drawn: " + error);
+            return nullptr;
+        }
+        if (bitmap.missingGlyphs > 0) {
+            report_.warnings.push_back("Text \"" + content + "\": the font lacks " + std::to_string(bitmap.missingGlyphs) +
+                                       " of its characters");
+        }
+        entry.gpu = compositor_.createText(bitmap);
+        bitmap.fill = {};
+        bitmap.outline = {};
+        bitmap.shadow = {};
+        entry.metrics = std::move(bitmap);
+        return &entry;
+    }
+
+    /// The area text and logos stay inside: clear of every platform's own
+    /// interface for this output shape (see core/SafeZones.hpp).
+    Box safeArea() const {
+        const Margins m = options_.safeZones.textMargins(options_.preset.aspect);
+        return {width_ * m.left, height_ * m.top, width_ * (1.0 - m.left - m.right), height_ * (1.0 - m.top - m.bottom)};
+    }
+
+    /// Top-left corner for a block of the given size pinned to `anchor`.
+    void place(Anchor anchor, double blockWidth, double blockHeight, float& x, float& y) const {
+        const Box safe = safeArea();
+        const int column = static_cast<int>(anchor) % 3, row = static_cast<int>(anchor) / 3;
+        const double px = column == 0 ? safe.x : column == 1 ? safe.x + (safe.width - blockWidth) / 2 : safe.x + safe.width - blockWidth;
+        const double py = row == 0 ? safe.y : row == 1 ? safe.y + (safe.height - blockHeight) / 2 : safe.y + safe.height - blockHeight;
+        x = static_cast<float>(px);
+        y = static_cast<float>(py);
+    }
+
+    /// `scale` enlarges the finished text about its center and `offsetY`
+    /// moves it; both are for animation and are 1 and 0 at rest.
+    void drawTextBlock(const std::string& content, Style style, float centerX, float top, float opacity, bool fitWidth,
+                       float scale = 1.0f, float offsetY = 0.0f) {
+        // Shrink a line that would not fit between the safe margins.
+        if (fitWidth) {
+            std::string error;
+            float widest = 0;
+            for (std::size_t start = 0; start <= content.size();) {
+                const std::size_t end = std::min(content.find('\n', start), content.size());
+                widest = std::max(widest, rasterizer_.measure(std::string_view(content).substr(start, end - start), style.text, error));
+                start = end + 1;
+            }
+            const auto limit = static_cast<float>(safeArea().width);
+            if (widest > limit && widest > 0) {
+                const float factor = limit / widest;
+                style.text.size *= factor;
+                style.text.outline *= factor;
+                style.text.shadowBlur *= factor;
+                style.text.shadowOffsetY *= factor;
+            }
+        }
+        const TextEntry* entry = text(content, style);
+        if (!entry) return;
+        const float x = std::round(centerX - entry->metrics.blockWidth / 2.0f) + static_cast<float>(entry->metrics.offsetX);
+        const float y = std::round(top + offsetY) + static_cast<float>(entry->metrics.offsetY);
+        compositor_.drawText(entry->gpu, x, y, style.fill, style.outline, style.shadow, opacity, scale);
+        lastBlockHeight_ = entry->metrics.blockHeight;
+        lastBlockWidth_ = entry->metrics.blockWidth;
+    }
+
+    /// A text block part-way through a Glitch or Wipe arrival; `t` runs from
+    /// 0 to 1 over the arrival and beyond 1 the text is simply drawn.
+    void drawTextArriving(const std::string& content, const Style& style, float centerX, float top, float opacity,
+                          TextAnimation animation, float t, std::int64_t frame) {
+        if (t >= 1.0f) {
+            drawTextBlock(content, style, centerX, top, opacity, false);
+            return;
+        }
+        const TextEntry* entry = text(content, style);
+        if (!entry) return;
+        const float x = std::round(centerX - entry->metrics.blockWidth / 2.0f) + static_cast<float>(entry->metrics.offsetX);
+        const float y = std::round(top) + static_cast<float>(entry->metrics.offsetY);
+        const float w = static_cast<float>(entry->gpu.width), h = static_cast<float>(entry->gpu.height);
+        const RgbaF none{0, 0, 0, 0};
+        t = std::max(t, 0.0f);
+        lastBlockHeight_ = entry->metrics.blockHeight;
+        lastBlockWidth_ = entry->metrics.blockWidth;
+        if (animation == TextAnimation::Wipe) {
+            const float shown = easeOut(t);
+            compositor_.drawTextPart(entry->gpu, x, y, 0.0f, 0.0f, shown, 1.0f, 0.0f, style.fill, style.outline, style.shadow, opacity);
+            // A bright edge leads the reveal and thins out as it finishes.
+            const float edge = std::max(2.0f, std::round(10.0f * unit_ * (1.0f - t)));
+            compositor_.drawFill({std::round(x + w * shown), y + h * 0.12f, edge, h * 0.76f}, toRgba(brand_.primary, opacity * (1.0f - t)));
+            return;
+        }
+        // Glitch: horizontal slices jump sideways and flicker, with a ghost
+        // in the brand color behind them, and settle as t reaches 1. The
+        // pattern changes every other frame and depends only on the frame
+        // number, so every render of the same edit is identical.
+        constexpr int kSlices = 11;
+        const float unsettled = (1.0f - t) * (1.0f - t);
+        const auto step = static_cast<std::uint64_t>(frame / 2);
+        for (int slice = 0; slice < kSlices; ++slice) {
+            std::uint64_t state = (step * 0x9E3779B97F4A7C15ull) ^ (static_cast<std::uint64_t>(slice + 1) * 0xBF58476D1CE4E5B9ull);
+            const auto next = [&state] {
+                state ^= state >> 30;
+                state *= 0xBF58476D1CE4E5B9ull;
+                state ^= state >> 27;
+                state *= 0x94D049BB133111EBull;
+                state ^= state >> 31;
+                return static_cast<float>(state >> 40) / static_cast<float>(1u << 24);  // 0 to 1
+            };
+            const float jump = (next() * 2.0f - 1.0f) * unsettled * w * 0.10f;
+            const bool hidden = next() < (1.0f - t) * 0.30f;
+            const float ghost = (next() * 2.0f - 1.0f) * unsettled * w * 0.06f;
+            const float v0 = static_cast<float>(slice) / kSlices, v1 = static_cast<float>(slice + 1) / kSlices;
+            compositor_.drawTextPart(entry->gpu, x, y, 0.0f, v0, 1.0f, v1, jump + ghost, toRgba(brand_.primary, 1.0f), none, none,
+                                     opacity * 0.7f * (1.0f - t));
+            if (!hidden) compositor_.drawTextPart(entry->gpu, x, y, 0.0f, v0, 1.0f, v1, jump, style.fill, style.outline, style.shadow, opacity);
+        }
+        lastBlockHeight_ = entry->metrics.blockHeight;
+        lastBlockWidth_ = entry->metrics.blockWidth;
+    }
+
+    static float easeOut(float t) {
+        t = std::clamp(t, 0.0f, 1.0f);
+        const float inverse = 1.0f - t;
+        return 1.0f - inverse * inverse * inverse;
+    }
+
+    /// The song credit in the bottom-left corner near the start: an accent
+    /// bar, then title, artist and album, sliding in and fading out.
+    void drawMusicCredit(std::int64_t frame) {
+        const MusicCredit& credit = project_.musicCredit;
+        if (!credit.visible() || project_.music.empty()) return;
+        const float fps = static_cast<float>(project_.frameRate.perSecond());
+        // After the studio card, if the edit opens with one.
+        float start = fps * 0.6f;
+        for (const Overlay& overlay : cut_->overlays) {
+            if (overlay.kind == OverlayKind::StudioCard && overlay.timelineFrame == 0) {
+                start = static_cast<float>(overlay.endFrame()) + fps * 0.3f;
+            }
+        }
+        const float length = fps * 5.0f;
+        const float local = static_cast<float>(frame) - start;
+        if (local < 0.0f || local >= length || frame >= cut_->bodyFrames()) return;
+        const float in = easeOut(local / (fps * 0.4f));
+        const float out = ease((length - local) / (fps * 0.4f));
+        const float opacity = std::min(in, 1.0f) * out;
+
+        struct Line {
+            const std::string* text;
+            const char* style;
+            double scale;
+            RgbaF fill;
+        };
+        const std::string title = credit.title.empty() ? std::string{} : "\xE2\x80\x9C" + credit.title + "\xE2\x80\x9D";  // curly quotes
+        // All three lines in the body face: the credit is small print, and
+        // must not compete with the callouts set in the display face.
+        const Line lines[] = {{&title, "small", 1.45, toRgba(brand_.text)},
+                              {&credit.artist, "small", 1.0, toRgba(brand_.secondary)},
+                              {&credit.album, "small", 0.82, toRgba(brand_.text, 0.8f)}};
+        // Measure first: the block is laid out from its bottom edge upwards.
+        float heights[3] = {0, 0, 0}, widths[3] = {0, 0, 0}, total = 0;
+        const float gap = 6.0f * unit_;
+        for (int i = 0; i < 3; ++i) {
+            if (lines[i].text->empty()) continue;
+            Style style = styleFor(lines[i].style, lines[i].scale);
+            style.text.align = graphics::TextAlign::Left;
+            style.text.tracking = 20.0f;
+            if (const TextEntry* entry = text(*lines[i].text, style)) {
+                heights[i] = entry->metrics.blockHeight;
+                widths[i] = entry->metrics.blockWidth;
+                total += heights[i] + gap;
+            }
+        }
+        if (total <= 0.0f) return;
+        total -= gap;
+        const Box safe = safeArea();
+        const float barWidth = 8.0f * unit_, barGap = 18.0f * unit_;
+        const float left = static_cast<float>(safe.x) - (1.0f - in) * 70.0f * unit_;
+        const float bottom = static_cast<float>(safe.y + safe.height);
+        const float top = bottom - total;
+        // A dark plate behind the lines keeps them readable over any footage.
+        const float widest = std::max({widths[0], widths[1], widths[2]});
+        const float pad = 16.0f * unit_;
+        compositor_.drawFill({std::round(left), std::round(top - pad), std::round(barWidth + barGap + widest + pad * 1.5f), std::round(total + pad * 2)},
+                             {0, 0, 0, 0.55f * opacity});
+        // The bar grows from the middle as the text arrives.
+        const float fullBar = total + pad * 2;
+        compositor_.drawFill({std::round(left), std::round(top - pad + (fullBar - fullBar * in) / 2.0f), barWidth, fullBar * in}, toRgba(brand_.primary, out));
+        float y = top;
+        for (int i = 0; i < 3; ++i) {
+            if (heights[i] <= 0.0f) continue;
+            Style style = styleFor(lines[i].style, lines[i].scale);
+            style.text.align = graphics::TextAlign::Left;
+            style.text.tracking = 20.0f;
+            style.fill = lines[i].fill;
+            const float x = left + barWidth + barGap;
+            drawTextBlock(*lines[i].text, style, x + widths[i] / 2.0f, y, opacity, false);
+            y += heights[i] + gap;
+        }
+    }
+
+    float fadeFor(std::int64_t frame, std::int64_t start, std::int64_t end) const {
+        // 0.15 s in and out, so overlays never pop.
+        const float fadeFrames = std::max(1.0f, static_cast<float>(project_.frameRate.perSecond()) * 0.15f);
+        const float in = static_cast<float>(frame - start + 1) / fadeFrames;
+        const float out = static_cast<float>(end - frame) / fadeFrames;
+        return ease(std::min(in, out));
+    }
+
+    void drawLogo(const GpuImage& logo, double heightUnits, Anchor anchor, float opacity) {
+        const double h = heightUnits * unit_;
+        const double w = h * logo.width / logo.height;
+        float x = 0, y = 0;
+        place(anchor, w, h, x, y);
+        compositor_.drawImage(logo, {0, 0, static_cast<float>(logo.width), static_cast<float>(logo.height)},
+                              {std::round(x), std::round(y), static_cast<float>(w), static_cast<float>(h)},
+                              ImageFilter::Smooth, opacity);
+    }
+
+    void drawOverlay(const Overlay& overlay, std::int64_t frame) {
+        const float opacity = fadeFor(frame, overlay.timelineFrame, overlay.endFrame());
+        if (overlay.kind == OverlayKind::StudioCard) {
+            drawStudioCard(overlay, frame);
+            return;
+        }
+        if (overlay.kind == OverlayKind::Picture) {
+            // Loaded the first time it is shown; a file that cannot be read is reported once.
+            auto found = pictures_.find(overlay.file);
+            if (found == pictures_.end()) {
+                bool transparent = false;
+                found = pictures_.emplace(overlay.file, loadLogo(overlay.file, "Picture", transparent)).first;
+            }
+            if (!found->second.valid()) return;
+            // At size 1 a picture is 40 % of the frame's height, and never wider than the safe area.
+            const GpuImage& picture = found->second;
+            double heightUnits = 432.0 * overlay.scale;
+            const double widthUnits = heightUnits * picture.width / picture.height;
+            const double limit = static_cast<double>(safeArea().width) / unit_;
+            if (widthUnits > limit) heightUnits *= limit / widthUnits;
+            const float fps = static_cast<float>(project_.frameRate.perSecond());
+            const float local = static_cast<float>(frame - overlay.timelineFrame) + 1.0f;
+            // Slam and Rise mean the same for a picture as for words; anything else fades.
+            float alpha = opacity;
+            if (overlay.animation == TextAnimation::Slam) alpha = std::min(1.0f, local / (fps * 0.07f)) * ease(static_cast<float>(overlay.endFrame() - frame) / std::max(1.0f, fps * 0.15f));
+            drawLogo(picture, heightUnits, overlay.anchor, alpha);
+            return;
+        }
+        if (overlay.kind != OverlayKind::Text) {
+            const bool studio = overlay.kind == OverlayKind::StudioLogo;
+            const GpuImage& logo = studio ? studioLogo_ : gameLogo_;
+            // A logo without transparency is a whole picture; shown small in
+            // a corner it would be a postage stamp, so the name is used instead.
+            if (logo.valid() && (!studio || studioLogoTransparent_)) {
+                drawLogo(logo, 160.0 * overlay.scale, overlay.anchor, opacity);
+                return;
+            }
+            // No logo file yet: fall back to the name in the brand's type.
+            Overlay fallback = overlay;
+            fallback.kind = OverlayKind::Text;
+            fallback.text = studio ? brand_.studioName : brand_.gameTitle;
+            fallback.style = studio ? "small" : "callout";
+            drawOverlay(fallback, frame);
+            return;
+        }
+        Style style = styleFor(overlay.style, overlay.scale);
+        std::string error;
+        // Measure first so the anchor works on the block's real size.
+        const graphics::TextBitmap* metrics = nullptr;
+        if (const TextEntry* entry = text(overlay.text, style)) metrics = &entry->metrics;
+        if (!metrics) return;
+        if (metrics->blockWidth > static_cast<float>(safeArea().width)) {
+            const float factor = static_cast<float>(safeArea().width) / metrics->blockWidth;
+            style = styleFor(overlay.style, overlay.scale * factor);
+            if (const TextEntry* entry = text(overlay.text, style)) metrics = &entry->metrics; else return;
+        }
+        float x = 0, y = 0;
+        place(overlay.anchor, metrics->blockWidth, metrics->blockHeight, x, y);
+        // Arrival: titles slam in from oversize, callouts rise into place.
+        TextAnimation animation = overlay.animation;
+        if (animation == TextAnimation::Auto) {
+            animation = overlay.style == "title" ? TextAnimation::Slam : overlay.style == "callout" ? TextAnimation::Rise : TextAnimation::Fade;
+        }
+        const float fps = static_cast<float>(project_.frameRate.perSecond());
+        const float local = static_cast<float>(frame - overlay.timelineFrame) + 1.0f;
+        const float leaving = ease(static_cast<float>(overlay.endFrame() - frame) / std::max(1.0f, fps * 0.15f));
+        float scale = 1.0f, offsetY = 0.0f, alpha = opacity;
+        if (animation == TextAnimation::Slam) {
+            const float t = local / (fps * 0.18f);
+            scale = 1.0f + 0.9f * (1.0f - easeOut(t));
+            alpha = std::min(1.0f, t * 2.5f) * leaving;
+        } else if (animation == TextAnimation::Rise) {
+            const float t = local / (fps * 0.28f);
+            offsetY = (1.0f - easeOut(t)) * 40.0f * unit_;
+            alpha = std::min(1.0f, t * 1.5f) * leaving;
+        }
+        if (animation == TextAnimation::Glitch || animation == TextAnimation::Wipe) {
+            const float t = local / (fps * (animation == TextAnimation::Glitch ? 0.40f : 0.32f));
+            drawTextArriving(overlay.text, style, x + metrics->blockWidth / 2.0f, y, std::min(1.0f, t * 4.0f) * leaving, animation, t, frame);
+        } else {
+            drawTextBlock(overlay.text, style, x + metrics->blockWidth / 2.0f, y, alpha, false, scale, offsetY);
+        }
+        if (overlay.style == "callout") {
+            // An accent bar wipes out from the center beneath the words.
+            const float grow = easeOut((local - fps * 0.08f) / (fps * 0.30f));
+            const float barWidth = metrics->blockWidth * 0.62f * grow, barHeight = std::max(2.0f, std::round(7.0f * unit_ * static_cast<float>(overlay.scale)));
+            const float center = x + metrics->blockWidth / 2.0f;
+            compositor_.drawFill({std::round(center - barWidth / 2.0f), std::round(y + metrics->blockHeight + 6.0f * unit_), barWidth, barHeight},
+                                 toRgba(brand_.primary, leaving));
+        }
+    }
+
+    /// The studio's logo filling the frame. It appears at once (it opens the
+    /// video) and ends on a hard cut, which the editor puts on a downbeat.
+    void drawStudioCard(const Overlay& overlay, std::int64_t frame) {
+        const float w = static_cast<float>(width_), h = static_cast<float>(height_);
+        compositor_.drawFill({0, 0, w, h}, {0, 0, 0, 1});
+        if (!studioLogo_.valid()) {
+            // No picture: the studio's name, large and widely spaced.
+            Style style = styleFor("callout", 1.0);
+            style.text.tracking = 120.0f;
+            drawTextBlock(upper(brand_.studioName), style, w / 2.0f, h * 0.44f, 1.0f, true);
+            return;
+        }
+        const float iw = static_cast<float>(studioLogo_.width), ih = static_cast<float>(studioLogo_.height);
+        // A slow push-in over the card's life keeps a still picture alive.
+        const float life = static_cast<float>(frame - overlay.timelineFrame) / static_cast<float>(std::max<std::int64_t>(overlay.durationFrames, 1));
+        const float zoom = 1.0f + 0.05f * life;
+        if (!studioLogoTransparent_) {
+            // A full picture: fit it whole, over a blurred copy of itself
+            // where the frame has a different shape.
+            const Box usable = usableSource(studioLogo_.width, studioLogo_.height, 1.0);
+            const Box cover = cropToShape(usable, width_, height_, 1.0, 0.5, 0.5);
+            const bool sameShape = std::fabs(iw / ih - w / h) < 0.02f;
+            if (!sameShape) {
+                compositor_.drawBlurredBackground(studioLogo_, {static_cast<float>(cover.x), static_cast<float>(cover.y), static_cast<float>(cover.width), static_cast<float>(cover.height)}, 0.45f);
+            }
+            const float fit = std::min(w / iw, h / ih) * zoom;
+            const float dw = iw * fit, dh = ih * fit;
+            compositor_.drawImage(studioLogo_, {0, 0, iw, ih}, {(w - dw) / 2, (h - dh) / 2, dw, dh}, ImageFilter::Smooth);
+        } else {
+            const Box safe = safeArea();
+            const float fit = std::min(static_cast<float>(safe.width) * 0.8f / iw, static_cast<float>(safe.height) * 0.6f / ih) * zoom;
+            const float dw = iw * fit, dh = ih * fit;
+            compositor_.drawImage(studioLogo_, {0, 0, iw, ih}, {(w - dw) / 2, (h - dh) / 2, dw, dh}, ImageFilter::Smooth);
+        }
+    }
+
+    void drawEndCard(std::int64_t cardFrame) {
+        const float fps = static_cast<float>(project_.frameRate.perSecond());
+        const float w = static_cast<float>(width_), h = static_cast<float>(height_);
+        const float appear = ease(static_cast<float>(cardFrame + 1) / (fps * 0.30f));
+        const Box safe = safeArea();
+        const auto safeWidth = static_cast<float>(safe.width);
+
+        // Backdrop: the last picture of the edit, blurred and darkened, so the
+        // card belongs to the footage instead of cutting to a blank slide.
+        const bool keyArt = gameLogo_.valid() && !gameLogoTransparent_;
+        if (keyArt) {
+            // The game's key art is a full picture: a blurred copy of it fills
+            // the frame, so the card is one piece whatever its shape.
+            const Box whole = usableSource(gameLogo_.width, gameLogo_.height, 1.0);
+            const Box crop = cropToShape(whole, width_, height_, 1.0, 0.5, 0.5);
+            compositor_.drawBlurredBackground(gameLogo_, {static_cast<float>(crop.x), static_cast<float>(crop.y), static_cast<float>(crop.width), static_cast<float>(crop.height)},
+                                              0.55f);
+        } else if (backdrop_ && backdrop_->uploaded) {
+            const Box usable = usableSource(backdrop_->gpu.width, backdrop_->gpu.height, 1.0, backdrop_->source->trim);
+            // A slow push-in keeps the still background alive.
+            const double zoom = 1.0 + 0.06 * static_cast<double>(cardFrame) / std::max<double>(1.0, static_cast<double>(cut_->endCard.durationFrames));
+            const Box crop = cropToShape(usable, width_, height_, zoom, 0.5, 0.5);
+            compositor_.drawBlurredBackground(backdrop_->gpu, {static_cast<float>(crop.x), static_cast<float>(crop.y), static_cast<float>(crop.width), static_cast<float>(crop.height)},
+                                              0.20f);
+        }
+        // Darken further for contrast behind the type.
+        compositor_.drawFill({0, 0, w, h}, {0, 0, 0, keyArt ? 0.30f : 0.45f});
+        const int glowTop = static_cast<int>(h * 0.50f);
+        for (int row = glowTop; row < height_; row += 2) {
+            const float t = static_cast<float>(row - glowTop) / static_cast<float>(height_ - glowTop);
+            compositor_.drawFill({0, static_cast<float>(row), w, static_cast<float>(std::min(2, height_ - row))},
+                                 toRgba(brand_.primary, 0.38f * t * t * appear));
+        }
+
+        const float centerX = static_cast<float>(safe.x + safe.width / 2.0);
+        // --- the title: the logo if there is one, otherwise set in type ----
+        // Measure the stack (title, rule, button) first, shrink the title if
+        // the frame is too short for it, and center the stack in the space
+        // above the studio line.
+        const float bottom = static_cast<float>(safe.y + safe.height);
+        const float footer = 110.0f * unit_;  // kept clear for the studio line
+        const float available = bottom - footer - static_cast<float>(safe.y);
+        const float belowTitle = (26.0f + 6.0f + 44.0f) * unit_ + 34.0f * 1.55f * unit_ * (1.25f + 1.1f);
+        // A long title reads better on two lines: split at a colon, but only
+        // where the frame is not wide (landscape has room for one line).
+        std::string title = upper(brand_.gameTitle);
+        if (const std::size_t colon = title.find(": "); colon != std::string::npos && title.size() > 12 && width_ < height_ * 5 / 4) {
+            title.replace(colon, 2, ":\n");
+        }
+        float titleScale = 1.0f, titleHeight = 0.0f, logoHeight = 0.0f, logoWidth = 0.0f;
+        if (gameLogo_.valid()) {
+            // A transparent logo is a mark of modest size; key art is the
+            // picture itself and takes all the room there is.
+            logoHeight = (keyArt ? 2000.0f : 360.0f) * unit_;
+            logoWidth = logoHeight * static_cast<float>(gameLogo_.width) / static_cast<float>(gameLogo_.height);
+            const float fit = std::min({1.0f, (keyArt ? w : safeWidth) / logoWidth, (available - belowTitle + (keyArt ? 60.0f * unit_ : 0.0f)) / logoHeight});
+            logoHeight *= std::max(fit, 0.2f);
+            logoWidth *= std::max(fit, 0.2f);
+            titleHeight = logoHeight;
+        } else {
+            for (int attempt = 0; attempt < 4; ++attempt) {
+                Style style = styleFor("title", titleScale);
+                std::string error;
+                float widest = 0;
+                int lineCount = 0;
+                for (std::size_t start = 0; start <= title.size();) {
+                    const std::size_t end = std::min(title.find('\n', start), title.size());
+                    widest = std::max(widest, rasterizer_.measure(std::string_view(title).substr(start, end - start), style.text, error));
+                    ++lineCount;
+                    start = end + 1;
+                }
+                titleHeight = style.text.size * 1.22f * static_cast<float>(lineCount);
+                const float fit = std::min(widest > 0 ? safeWidth / widest : 1.0f, (available - belowTitle) / titleHeight);
+                if (fit >= 0.999f) break;
+                titleScale *= std::max(fit, 0.3f);
+            }
+        }
+        float y = static_cast<float>(safe.y) + std::max(0.0f, (available - titleHeight - belowTitle) * 0.5f);
+        float titleWidth = 0;
+        const float slam = keyArt ? 1.0f + 0.04f * (1.0f - easeOut(static_cast<float>(cardFrame + 1) / (fps * 0.6f)))
+                                  : 1.0f + 0.5f * (1.0f - easeOut(static_cast<float>(cardFrame + 1) / (fps * 0.22f)));
+        if (keyArt) y = std::max(0.0f, y - 60.0f * unit_);  // key art may sit above the text-safe line
+        if (gameLogo_.valid()) {
+            const float sw = logoWidth * slam, sh = logoHeight * slam;
+            compositor_.drawImage(gameLogo_, {0, 0, static_cast<float>(gameLogo_.width), static_cast<float>(gameLogo_.height)},
+                                  {centerX - sw / 2, y + (logoHeight - sh) / 2, sw, sh}, ImageFilter::Smooth, appear);
+            y += logoHeight;
+            titleWidth = logoWidth;
+        } else {
+            drawTextBlock(title, styleFor("title", titleScale), centerX, y, appear, false, slam);
+            y += lastBlockHeight_;
+            titleWidth = lastBlockWidth_;
+        }
+
+        // --- an accent rule that draws outwards beneath the title ----
+        y += 26.0f * unit_;
+        const float rule = easeOut((static_cast<float>(cardFrame) - fps * 0.15f) / (fps * 0.45f));
+        const float ruleWidth = std::min(titleWidth * 0.8f, safeWidth) * rule, ruleHeight = std::max(2.0f, std::round(6.0f * unit_));
+        compositor_.drawFill({std::round(centerX - ruleWidth / 2), std::round(y), ruleWidth, ruleHeight}, toRgba(brand_.primary));
+        y += ruleHeight + 44.0f * unit_;
+
+        // --- the call to action: dark type on a solid slab, like a button ----
+        const int ctaIndex = cut_->endCard.callToAction >= 0 &&
+                                     cut_->endCard.callToAction < static_cast<int>(brand_.callsToAction.size())
+                                 ? cut_->endCard.callToAction
+                                 : static_cast<int>(brand_.defaultCallToAction);
+        if (!brand_.callsToAction.empty()) {
+            const std::string& words = brand_.callsToAction[static_cast<std::size_t>(ctaIndex)];
+            Style cta = styleFor("small", 1.55);
+            cta.text.tracking = 90.0f;
+            cta.fill = toRgba(brand_.shadow);
+            cta.shadow = toRgba(brand_.shadow, 0.0f);
+            cta.text.shadowBlur = 0.0f;
+            cta.text.shadowOffsetY = 0.0f;
+            const float arrive = easeOut((static_cast<float>(cardFrame) - fps * 0.35f) / (fps * 0.35f));
+            if (arrive > 0.0f) {
+                std::string error;
+                float textWidth = rasterizer_.measure(words, cta.text, error);
+                if (textWidth > safeWidth * 0.86f && textWidth > 0) {
+                    const float factor = safeWidth * 0.86f / textWidth;
+                    cta.text.size *= factor;
+                    textWidth *= factor;
+                }
+                const float padX = cta.text.size * 0.85f, padY = cta.text.size * 0.55f;
+                const float slabWidth = textWidth + padX * 2, slabHeight = cta.text.size * 1.25f + padY * 2;
+                const float rise = (1.0f - arrive) * 30.0f * unit_;
+                compositor_.drawFill({std::round(centerX - slabWidth / 2), std::round(y + rise), std::round(slabWidth), std::round(slabHeight)},
+                                     toRgba(brand_.secondary, std::min(1.0f, arrive * 1.5f)));
+                if (const TextEntry* entry = text(words, cta)) {
+                    const float textTop = y + rise + (slabHeight - entry->metrics.blockHeight) / 2.0f;
+                    drawTextBlock(words, cta, centerX, textTop, std::min(1.0f, arrive * 1.5f), false);
+                }
+            }
+        }
+
+        // --- the studio, small and widely spaced, at the foot ----
+        const float late = ease((static_cast<float>(cardFrame) - fps * 0.5f) / (fps * 0.4f));
+        if (studioLogo_.valid() && studioLogoTransparent_) {
+            const float markHeight = 100.0f * unit_;
+            const float markWidth = markHeight * static_cast<float>(studioLogo_.width) / static_cast<float>(studioLogo_.height);
+            compositor_.drawImage(studioLogo_, {0, 0, static_cast<float>(studioLogo_.width), static_cast<float>(studioLogo_.height)},
+                                  {std::round(centerX - markWidth / 2), std::round(bottom - markHeight), markWidth, markHeight},
+                                  ImageFilter::Smooth, late);
+        } else if (!brand_.studioName.empty()) {
+            Style studio = styleFor("small", 0.85);
+            studio.text.tracking = 320.0f;
+            studio.fill.a *= 0.85f;
+            drawTextBlock(upper(brand_.studioName), studio, centerX, bottom - 40.0f * unit_, late, true);
+        }
+        if (!brand_.legalLine.empty()) {
+            Style legal = styleFor("small", 0.6);
+            legal.fill.a *= 0.6f;
+            drawTextBlock(brand_.legalLine, legal, centerX, bottom + 8.0f * unit_, late, true);
+        }
+    }
+
+    const Project& project_;
+    const BrandConfig& brand_;
+    const RenderOptions& options_;
+    RenderReport& report_;
+    const Cut* cut_ = nullptr;
+    Compositor compositor_;
+    graphics::TextRasterizer rasterizer_;
+    std::map<std::string, SourcePlayer> players_;
+    std::map<TextKey, TextEntry> texts_;
+    std::unique_ptr<media::AudioReader> music_;
+    GpuImage studioLogo_, gameLogo_;
+    bool studioLogoTransparent_ = false, gameLogoTransparent_ = false;
+    std::vector<float> scratch_;
+    int width_ = 0, height_ = 0;
+    float unit_ = 1.0f;
+    float lastBlockHeight_ = 0, lastBlockWidth_ = 0;
+    SourcePlayer* backdrop_ = nullptr;  ///< The capture most recently shown: the end card's background.
+    std::int64_t nextAudioFrame_ = -1;
+    std::vector<float> musicMix_, effectsMix_;
+    std::map<std::filesystem::path, GpuImage> pictures_;
+    std::map<std::size_t, audio::SfxSound> effectSounds_;
+    bool recordedListed_ = false;
+    std::map<SfxKind, std::vector<std::filesystem::path>> recordedFiles_;
+    std::map<std::filesystem::path, audio::SfxSound> recordedSounds_;
+    float duckLevel_ = 0.0f;
+};
+
+}  // namespace
+
+struct CutRenderer::Impl {
+    Project project;
+    BrandConfig brand;
+    RenderOptions options;
+    RenderReport report;
+    Renderer renderer;
+    Impl(const Project& p, const BrandConfig& b, const RenderOptions& o)
+        : project(p), brand(b), options(o), renderer(project, brand, options, report) {}
+};
+
+CutRenderer::CutRenderer(const Project& project, const BrandConfig& brand, const RenderOptions& options)
+    : impl_(std::make_unique<Impl>(project, brand, options)) {}
+CutRenderer::~CutRenderer() = default;
+std::string CutRenderer::prepare() { return impl_->renderer.prepare(); }
+std::int64_t CutRenderer::totalFrames() const { return impl_->renderer.totalFrames(); }
+std::string CutRenderer::drawFrame(std::int64_t frame, media::Image& out) { return impl_->renderer.drawFrame(frame, out); }
+std::string CutRenderer::drawFrameLive(std::int64_t frame, bgfx::TextureHandle& texture, bool& flipped) {
+    return impl_->renderer.drawFrameLive(frame, texture, flipped);
+}
+std::string CutRenderer::mixAudio(std::int64_t frame, std::vector<float>& out) { return impl_->renderer.mixAudio(frame, out); }
+const RenderReport& CutRenderer::report() const { return impl_->report; }
+
+std::string renderCut(const Project& project, const BrandConfig& brand, const std::filesystem::path& output,
+                      const RenderOptions& options, RenderReport& report) {
+    report = {};
+    CutRenderer renderer(project, brand, options);
+    // Whatever happens, hand back the warnings gathered so far.
+    struct CopyWarnings {
+        CutRenderer& from;
+        RenderReport& to;
+        ~CopyWarnings() { to.warnings = from.report().warnings; }
+    } copyWarnings{renderer, report};
+    if (std::string error = renderer.prepare(); !error.empty()) return error;
+
+    const std::int64_t total = renderer.totalFrames();
+    const std::int64_t first = std::clamp<std::int64_t>(options.firstFrame, 0, total);
+    const std::int64_t last = options.frameCount > 0 ? std::min(first + options.frameCount, total) : total;
+    if (last <= first) return "there are no frames to render in that range";
+
+    media::MovieSettings settings;
+    settings.format = options.format;
+    settings.speed = options.speed;
+    settings.quality = options.quality;
+    settings.encoderName = options.encoderName;
+    settings.width = options.preset.width;
+    settings.height = options.preset.height;
+    settings.frameRate = project.frameRate;
+    std::string error;
+    std::unique_ptr<media::MovieWriter> writer = media::MovieWriter::create(output, settings, error);
+    if (!writer) return error;
+    report.videoEncoder = writer->videoEncoderName();
+
+    // Sound first: mix the whole range, then master it as one piece, because
+    // loudness is a property of the whole program, not of a moment.
+    std::vector<float> mixed, audio;
+    std::vector<std::size_t> offsets;
+    for (std::int64_t frame = first; frame < last; ++frame) {
+        if (error = renderer.mixAudio(frame, audio); !error.empty()) return error;
+        offsets.push_back(mixed.size());
+        mixed.insert(mixed.end(), audio.begin(), audio.end());
+    }
+    offsets.push_back(mixed.size());
+    const audio::LoudnessReport loudness = audio::master(mixed);
+    report.loudnessMeasured = loudness.measured;
+    report.loudnessLufs = loudness.outputLufs;
+    report.truePeakDb = loudness.truePeakDb;
+    if (!loudness.measured) {
+        // Silent, or nearly: nothing to normalize, but still keep it legal.
+        for (float& sample : mixed) sample = std::clamp(sample, -1.0f, 1.0f);
+    }
+
+    media::Image picture;
+    for (std::int64_t frame = first; frame < last; ++frame) {
+        if (error = renderer.drawFrame(frame, picture); !error.empty()) return error;
+        if (!writer->writeVideo(picture)) return writer->error();
+        const auto index = static_cast<std::size_t>(frame - first);
+        if (!writer->writeAudio(std::span<const float>(mixed).subspan(offsets[index], offsets[index + 1] - offsets[index]))) {
+            return writer->error();
+        }
+        if (options.progress && ((frame - first) % 10 == 0 || frame + 1 == last)) {
+            if (!options.progress(static_cast<double>(frame + 1 - first) / static_cast<double>(last - first))) return "canceled";
+        }
+    }
+    if (!writer->finish()) return writer->error();
+    report.framesWritten = writer->videoFramesWritten();
+    report.audioFramesWritten = writer->audioFramesWritten();
+    return {};
+}
+
+std::string renderStill(const Project& project, const BrandConfig& brand, const RenderOptions& options,
+                        std::int64_t frame, media::Image& out, RenderReport& report) {
+    report = {};
+    CutRenderer renderer(project, brand, options);
+    std::string error = renderer.prepare();
+    if (error.empty() && (frame < 0 || frame >= renderer.totalFrames())) {
+        error = "frame " + std::to_string(frame) + " is outside the cut (0 to " + std::to_string(renderer.totalFrames() - 1) + ")";
+    }
+    if (error.empty()) error = renderer.drawFrame(frame, out);
+    report.warnings = renderer.report().warnings;
+    return error;
+}
+
+}  // namespace tbr

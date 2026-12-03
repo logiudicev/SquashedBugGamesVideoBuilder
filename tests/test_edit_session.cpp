@@ -1,0 +1,241 @@
+#include "core/EditSession.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <cstdlib>
+#include <filesystem>
+
+using namespace tbr;
+namespace fs = std::filesystem;
+
+namespace {
+
+/// A session with one source and three clips of 60, 30 and 90 frames.
+struct Three {
+    EditSession session;
+    std::string source, a, b, c;
+    Three() {
+        source = session.addSource("/captures/fight.mp4");
+        a = session.appendClip(source, Time{}, 60);
+        b = session.appendClip(source, Time::fromSeconds(5), 30);
+        c = session.appendClip(source, Time::fromSeconds(9), 90);
+    }
+    std::vector<std::int64_t> starts() const {
+        std::vector<std::int64_t> out;
+        for (const Clip& clip : session.cut().clips) out.push_back(clip.timelineFrame);
+        return out;
+    }
+    std::vector<std::string> order() const {
+        std::vector<std::string> out;
+        for (const Clip& clip : session.cut().clips) out.push_back(clip.id);
+        return out;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("a new session has one empty cut and nothing to undo", "[edit]") {
+    EditSession session;
+    CHECK(session.project().cuts.size() == 1);
+    CHECK(session.cut().clips.empty());
+    CHECK_FALSE(session.canUndo());
+    CHECK_FALSE(session.modified());
+    CHECK(validateProject(session.project()).empty());
+}
+
+TEST_CASE("clips stay end to end through every edit", "[edit]") {
+    Three t;
+    CHECK(t.starts() == std::vector<std::int64_t>{0, 60, 90});
+    CHECK(t.session.cut().bodyFrames() == 180);
+
+    REQUIRE(t.session.trimClip(t.a, Time::fromSeconds(1), 20));
+    CHECK(t.starts() == std::vector<std::int64_t>{0, 20, 50});
+    CHECK(t.session.cut().clips[0].sourceIn == Time::fromSeconds(1));
+
+    REQUIRE(t.session.moveClip(t.c, 0));
+    CHECK(t.order() == std::vector<std::string>{t.c, t.a, t.b});
+    CHECK(t.starts() == std::vector<std::int64_t>{0, 90, 110});
+
+    REQUIRE(t.session.removeClip(t.a));
+    CHECK(t.order() == std::vector<std::string>{t.c, t.b});
+    CHECK(t.starts() == std::vector<std::int64_t>{0, 90});
+    CHECK(validateProject(t.session.project()).empty());
+}
+
+TEST_CASE("a transition is fitted to the shots on both sides of the cut", "[edit]") {
+    Three t;
+    REQUIRE(t.session.setClipTransition(t.b, TransitionType::WhipLeft));
+    CHECK(t.session.cut().clips[1].transition == Transition{TransitionType::WhipLeft, 12});  // 0.2 s at 60 fps
+    REQUIRE(t.session.setClipTransition(t.c, TransitionType::DipToBlack));
+    CHECK(t.session.cut().clips[2].transition.frames == 24);
+    // Shorten the middle clip: a long transition into the next one no longer fits as it was.
+    REQUIRE(t.session.trimClip(t.b, Time{}, 10));
+    REQUIRE(t.session.setClipTransition(t.c, TransitionType::Flash));
+    CHECK(t.session.cut().clips[2].transition == Transition{TransitionType::Flash, 10});
+    // The first clip has nothing to arrive from, and "cut" removes an effect.
+    REQUIRE(t.session.setClipTransition(t.a, TransitionType::Glitch));
+    CHECK(t.session.cut().clips[0].transition == Transition{});
+    REQUIRE(t.session.setClipTransition(t.c, TransitionType::Cut));
+    CHECK(t.session.cut().clips[2].transition == Transition{});
+    CHECK_FALSE(t.session.setClipTransition("nope", TransitionType::Flash));
+    CHECK(validateProject(t.session.project()).empty());
+}
+
+TEST_CASE("undo and redo step through every change exactly", "[edit]") {
+    Three t;
+    const Project before = t.session.project();
+    REQUIRE(t.session.removeClip(t.b));
+    const Project after = t.session.project();
+    CHECK(t.session.undoLabel() == "Remove clip");
+
+    t.session.undo();
+    CHECK(t.session.project() == before);
+    CHECK(t.session.redoLabel() == "Remove clip");
+    t.session.redo();
+    CHECK(t.session.project() == after);
+
+    // A new edit after an undo discards the redo history.
+    t.session.undo();
+    REQUIRE(t.session.setClipLocked(t.a, true));
+    CHECK_FALSE(t.session.canRedo());
+
+    // Everything can be undone back to the empty project.
+    while (t.session.canUndo()) t.session.undo();
+    CHECK(t.session.project().sources.empty());
+    CHECK(t.session.cut().clips.empty());
+}
+
+TEST_CASE("dragging a control is one undo step", "[edit]") {
+    Three t;
+    const Project before = t.session.project();
+    for (int i = 1; i <= 50; ++i) {
+        Framing framing;
+        framing.centerX = i / 100.0;
+        REQUIRE(t.session.setClipFraming(t.a, AspectClass::Vertical9x16, framing, true));
+    }
+    CHECK(t.session.cut().clips[0].framingFor(AspectClass::Vertical9x16).centerX == 0.5);
+    t.session.undo();
+    CHECK(t.session.project() == before);
+
+    // A refused value in the middle of a drag keeps the drag so far.
+    Framing good;
+    good.centerX = 0.25;
+    REQUIRE(t.session.setClipFraming(t.a, AspectClass::Vertical9x16, good, true));
+    Framing bad = good;
+    bad.zoom = 99.0;
+    CHECK_FALSE(t.session.setClipFraming(t.a, AspectClass::Vertical9x16, bad, true));
+    CHECK(t.session.cut().clips[0].framingFor(AspectClass::Vertical9x16).centerX == 0.25);
+    t.session.undo();
+    CHECK(t.session.project() == before);
+
+    // A different kind of change in between starts a new step.
+    REQUIRE(t.session.setClipAudio(t.a, -6.0, false, true));
+    REQUIRE(t.session.setClipSpeed(t.a, 0.5, true));
+    REQUIRE(t.session.setClipAudio(t.a, -3.0, false, true));
+    t.session.undo();
+    CHECK(t.session.cut().clips[0].gameAudioGainDb == -6.0);
+    CHECK(t.session.cut().clips[0].speed == 0.5);
+}
+
+TEST_CASE("invalid edits are refused and leave no trace", "[edit]") {
+    Three t;
+    const Project before = t.session.project();
+    const std::uint64_t revision = t.session.revision();
+    CHECK_FALSE(t.session.trimClip(t.a, Time{}, 0));         // a clip needs at least one frame
+    CHECK_FALSE(t.session.trimClip(t.a, Time{-5}, 10));      // before the start of the source
+    CHECK_FALSE(t.session.setClipSpeed(t.a, 0.0));
+    CHECK_FALSE(t.session.removeClip("no-such-clip"));
+    CHECK_FALSE(t.session.moveClip(t.a, 7));
+    CHECK_FALSE(t.session.setSourceOptions(t.source, false, 3.0));
+    CHECK(t.session.appendClip("no-such-source", Time{}, 10).empty());
+    Framing bad;
+    bad.zoom = 0.2;
+    CHECK_FALSE(t.session.setClipFraming(t.a, AspectClass::Square1x1, bad));
+    CHECK(t.session.project() == before);
+    CHECK(t.session.revision() == revision);
+    CHECK(t.session.undoLabel() == "Add clip");  // nothing was recorded for the refused edits
+}
+
+TEST_CASE("footage is added once, and overlays can be added, changed and removed", "[edit]") {
+    EditSession session;
+    const std::string first = session.addSource("/captures/a.mp4");
+    CHECK(session.addSource("/captures/a.mp4") == first);
+    CHECK(session.addSource("/captures/../captures/a.mp4") == first);
+    CHECK(session.project().sources.size() == 1);
+    CHECK(session.addSource("/captures/b.mp4") != first);
+
+    const std::string text = session.addTextOverlay("BRUTAL", 10, 60);
+    REQUIRE_FALSE(text.empty());
+    Overlay changed = session.cut().overlays[0];
+    changed.text = "BRUTAL COMBAT";
+    changed.anchor = Anchor::Top;
+    REQUIRE(session.updateOverlay(changed));
+    CHECK(session.cut().overlays[0].text == "BRUTAL COMBAT");
+    changed.text.clear();
+    CHECK_FALSE(session.updateOverlay(changed));  // a text overlay may not be empty
+    CHECK(session.cut().overlays[0].text == "BRUTAL COMBAT");
+    REQUIRE(session.removeOverlay(text));
+    CHECK(session.cut().overlays.empty());
+    CHECK_FALSE(session.removeOverlay(text));
+}
+
+TEST_CASE("saving, the modified flag and autosave recovery", "[edit]") {
+    const fs::path dir = fs::temp_directory_path() / ("tbr_session_test_" + std::to_string(std::rand()));
+    fs::create_directories(dir);
+    const fs::path file = dir / "trailer.tbrproj";
+
+    Three t;
+    CHECK(t.session.modified());
+    REQUIRE(t.session.save());                     // no file name yet: an error
+    REQUIRE_FALSE(t.session.autosave());           // and nothing to autosave beside
+    REQUIRE_FALSE(t.session.saveAs(file));
+    CHECK_FALSE(t.session.modified());
+    CHECK_FALSE(EditSession::newerAutosave(file));
+
+    REQUIRE(t.session.removeClip(t.b));
+    CHECK(t.session.modified());
+    REQUIRE_FALSE(t.session.autosave());
+    const auto recovered = EditSession::newerAutosave(file);
+    REQUIRE(recovered);
+
+    // The autosave holds the unsaved change; the project file does not.
+    EditSession fromFile, fromAutosave;
+    REQUIRE_FALSE(fromFile.open(file));
+    REQUIRE_FALSE(fromAutosave.open(*recovered));
+    CHECK(fromFile.cut().clips.size() == 3);
+    CHECK(fromAutosave.cut().clips.size() == 2);
+    CHECK(fromAutosave.project().sources[0].file == fromFile.project().sources[0].file);
+
+    // Recovering opens the backup's contents as unsaved changes to the real file.
+    EditSession recoveredSession;
+    REQUIRE_FALSE(recoveredSession.openRecovered(file, *recovered));
+    CHECK(recoveredSession.cut().clips.size() == 2);
+    CHECK(recoveredSession.file() == file);
+    CHECK(recoveredSession.modified());
+
+    // Saving makes the project file current and removes the autosave.
+    REQUIRE_FALSE(t.session.save());
+    CHECK_FALSE(EditSession::newerAutosave(file));
+    CHECK_FALSE(fs::exists(*recovered));
+
+    // Undoing back to the saved state is still "modified" only when it differs.
+    REQUIRE(t.session.setClipLocked(t.a, true));
+    CHECK(t.session.modified());
+
+    EditSession other;
+    CHECK(other.open(dir / "missing.tbrproj"));
+    fs::remove_all(dir);
+}
+
+TEST_CASE("overall mix levels are edited, undone and range-checked", "[session]") {
+    EditSession session;
+    REQUIRE(session.setMix(-6.0, 3.0));
+    CHECK(session.project().gameSoundGainDb == -6.0);
+    CHECK(session.project().effectsGainDb == 3.0);
+    CHECK_FALSE(session.setMix(40.0, 0.0));           // out of range: refused, nothing changes
+    CHECK(session.project().gameSoundGainDb == -6.0);
+    session.undo();
+    CHECK(session.project().gameSoundGainDb == 0.0);
+    CHECK(session.project().effectsGainDb == 0.0);
+}

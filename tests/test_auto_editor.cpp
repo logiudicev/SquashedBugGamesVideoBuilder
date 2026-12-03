@@ -1,0 +1,395 @@
+#include "core/Random.hpp"
+#include "core/SpeedRamp.hpp"
+#include "editor/AutoEditor.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <set>
+
+using namespace tbr;
+using namespace tbr::editor;
+using analysis::BeatGrid;
+using analysis::FootageAnalysis;
+using analysis::FootageWindow;
+
+namespace {
+
+/// Footage of `seconds` with bursts of action every few seconds, some still
+/// stretches, and the action drifting from left to right.
+FootageAnalysis footage(double seconds, std::uint64_t seed) {
+    FootageAnalysis a;
+    Random random(seed);
+    const int count = static_cast<int>(seconds * 4);
+    for (int i = 0; i < count; ++i) {
+        FootageWindow w;
+        const double burst = std::pow(std::max(0.0, std::sin(i * 0.37 + static_cast<double>(seed))), 3.0);
+        w.motion = static_cast<float>(std::clamp(0.15 + 0.8 * burst + random.range(-0.05, 0.05), 0.0, 1.0));
+        w.flash = static_cast<float>(burst > 0.7 ? 0.8 : 0.1);
+        w.sound = static_cast<float>(burst);
+        w.intensity = 0.55f * w.motion + 0.20f * w.flash + 0.25f * w.sound;
+        w.centerX = static_cast<float>(0.2 + 0.6 * i / count);
+        w.usable = (i / 16) % 5 != 3;  // every fifth four-second stretch is a "menu"
+        a.windows.push_back(w);
+    }
+    return a;
+}
+
+/// 120 BPM with a quiet first third and a loud last third.
+BeatGrid music(double seconds, double bpm = 120.0) {
+    BeatGrid grid = analysis::regularGrid(bpm, Time::fromSecondsRounded(0.5), Time::fromSecondsRounded(seconds));
+    for (std::size_t i = 0; i < grid.beats.size(); ++i) {
+        const double t = static_cast<double>(i) / static_cast<double>(grid.beats.size());
+        grid.energy[i] = t < 0.33f ? 0.15f : t < 0.66f ? 0.5f : 0.95f;
+    }
+    return grid;
+}
+
+struct Setup {
+    std::vector<FootageAnalysis> analyses;
+    std::vector<AutoEditSource> sources;
+    AutoEditOptions options;
+    Setup(int count = 5, double seconds = 90.0) {
+        for (int i = 0; i < count; ++i) analyses.push_back(footage(seconds, static_cast<std::uint64_t>(i + 1)));
+        for (int i = 0; i < count; ++i) sources.push_back({"s" + std::to_string(i + 1), &analyses[static_cast<std::size_t>(i)]});
+        options.beats = music(120.0);
+        options.callouts = {"BRUTAL COMBAT", "GORE SYSTEM", "METAL SOUNDTRACK"};
+    }
+    Project asProject(const Cut& cut) const {
+        Project project;
+        for (const AutoEditSource& s : sources) project.sources.push_back({s.id, "/footage/" + s.id + ".mp4", false, 1.0, ColorOverride::Auto, RangeOverride::Auto, {}, {}});
+        project.cuts.push_back(cut);
+        return project;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("the random generator gives the same numbers everywhere", "[autoedit]") {
+    Random random(42);
+    // Reference values of SplitMix64 for seed 42.
+    CHECK(random.next() == 13679457532755275413ull);
+    CHECK(random.next() == 2949826092126892291ull);
+    Random a(7), b(7);
+    for (int i = 0; i < 100; ++i) {
+        const double v = a.unit();
+        REQUIRE(v == b.unit());
+        REQUIRE(v >= 0.0);
+        REQUIRE(v < 1.0);
+    }
+    std::set<std::uint64_t> seen;
+    for (int i = 0; i < 2000; ++i) seen.insert(a.below(6));
+    CHECK(seen == std::set<std::uint64_t>{0, 1, 2, 3, 4, 5});
+}
+
+TEST_CASE("an automatic edit is valid, on the beat and the right length", "[autoedit]") {
+    Setup s;
+    const AutoEditResult result = autoEdit(s.sources, s.options);
+    INFO(result.error);
+    REQUIRE(result.error.empty());
+    const Cut& cut = result.cut;
+    REQUIRE(validateProject(s.asProject(cut)).empty());
+    REQUIRE(cut.clips.size() > 10);
+
+    // Starts on a bar line of the music, past its quiet opening third (the
+    // fixture's first 40 s), and lasts about a minute, ending on a bar line.
+    CHECK(result.musicIn == Time::fromSecondsRounded(40.5));
+    const double seconds = static_cast<double>(cut.bodyFrames()) / 60.0;
+    CHECK(std::fabs(seconds - 60.0) <= 1.0);
+    CHECK(cut.bodyFrames() % 120 == 0);  // 120 BPM at 60 fps: a bar is 120 frames
+
+    // Every cut is on a beat (30 frames apart at this tempo), with no gaps.
+    std::int64_t expected = 0;
+    for (const Clip& clip : cut.clips) {
+        REQUIRE(clip.timelineFrame == expected);
+        REQUIRE(clip.timelineFrame % 30 == 0);
+        REQUIRE(clip.durationFrames % 30 == 0);
+        expected = clip.endFrame();
+    }
+
+    // Shots get shorter as the trailer builds and the music gets louder.
+    double early = 0, late = 0;
+    int earlyCount = 0, lateCount = 0;
+    for (const Clip& clip : cut.clips) {
+        const double position = static_cast<double>(clip.timelineFrame) / static_cast<double>(cut.bodyFrames());
+        if (position < 0.25) { early += static_cast<double>(clip.durationFrames); ++earlyCount; }
+        if (position > 0.75) { late += static_cast<double>(clip.durationFrames); ++lateCount; }
+    }
+    REQUIRE(earlyCount > 0);
+    REQUIRE(lateCount > 0);
+    CHECK(early / earlyCount >= 4.0 * late / lateCount);
+    CHECK(late / lateCount <= 30.0);  // one beat or less in the montage
+}
+
+TEST_CASE("footage is never repeated, never unusable, and the best is kept for the peak", "[autoedit]") {
+    Setup s;
+    const AutoEditResult result = autoEdit(s.sources, s.options);
+    REQUIRE(result.error.empty());
+    const Time frame = rates::fps60.period();
+    struct Range { std::string source; Time start, end; };
+    std::vector<Range> ranges;
+    double earlyIntensity = 0, lateIntensity = 0;
+    int earlyCount = 0, lateCount = 0;
+    for (const Clip& clip : result.cut.clips) {
+        const Time length = Time{static_cast<Ticks>(std::llround(clipSourceFrames(clip, clip.durationFrames) * static_cast<double>(frame.ticks())))};
+        const std::size_t index = static_cast<std::size_t>(std::stoi(clip.source.substr(1)) - 1);
+        const FootageAnalysis& a = s.analyses[index];
+        INFO(clip.id << " from " << clip.source << " at " << clip.sourceIn.seconds());
+        REQUIRE(a.usableOver(clip.sourceIn, length));
+        for (const Range& other : ranges) {
+            if (other.source == clip.source) REQUIRE((clip.sourceIn >= other.end || other.start >= clip.sourceIn + length));
+        }
+        ranges.push_back({clip.source, clip.sourceIn, clip.sourceIn + length});
+        const double position = static_cast<double>(clip.timelineFrame) / static_cast<double>(result.cut.bodyFrames());
+        const double intensity = a.intensityOver(clip.sourceIn, length);
+        if (position < 0.25) { earlyIntensity += intensity; ++earlyCount; }
+        if (position > 0.75) { lateIntensity += intensity; ++lateCount; }
+        // Non-landscape crops are aimed at the action.
+        double x = 0, y = 0;
+        a.centerOver(clip.sourceIn, length, x, y);
+        CHECK(std::fabs(clip.framingFor(AspectClass::Vertical9x16).centerX - std::clamp(x, 0.15, 0.85)) < 1e-9);
+        CHECK(clip.framingFor(AspectClass::Landscape16x9) == Framing{});
+    }
+    CHECK(lateIntensity / lateCount > earlyIntensity / earlyCount + 0.1);
+
+    // Neighboring shots mostly come from different captures.
+    int sameAsPrevious = 0;
+    for (std::size_t i = 1; i < result.cut.clips.size(); ++i) {
+        sameAsPrevious += result.cut.clips[i].source == result.cut.clips[i - 1].source;
+    }
+    CHECK(sameAsPrevious * 4 <= static_cast<int>(result.cut.clips.size()));
+}
+
+TEST_CASE("the same seed repeats the edit; another seed changes it", "[autoedit]") {
+    Setup s;
+    s.options.seed = 1234;
+    const AutoEditResult a = autoEdit(s.sources, s.options), b = autoEdit(s.sources, s.options);
+    CHECK(a.cut == b.cut);
+    s.options.seed = 1235;
+    const AutoEditResult c = autoEdit(s.sources, s.options);
+    REQUIRE(c.error.empty());
+    CHECK_FALSE(a.cut == c.cut);
+    // The rhythm belongs to the music, not the seed: the cut points are the same.
+    REQUIRE(a.cut.clips.size() == c.cut.clips.size());
+    for (std::size_t i = 0; i < a.cut.clips.size(); ++i) CHECK(a.cut.clips[i].timelineFrame == c.cut.clips[i].timelineFrame);
+}
+
+TEST_CASE("profiles differ in length and pace", "[autoedit]") {
+    Setup s;
+    s.options.profile = PacingProfile::Teaser;
+    const AutoEditResult teaser = autoEdit(s.sources, s.options);
+    s.options.profile = PacingProfile::Loop;
+    const AutoEditResult loop = autoEdit(s.sources, s.options);
+    REQUIRE(teaser.error.empty());
+    REQUIRE(loop.error.empty());
+    CHECK(std::fabs(static_cast<double>(teaser.cut.bodyFrames()) / 60.0 - 20.0) <= 1.0);
+    CHECK(std::fabs(static_cast<double>(loop.cut.bodyFrames()) / 60.0 - 12.0) <= 1.0);
+    for (const Clip& clip : teaser.cut.clips) CHECK(clip.durationFrames <= 120);
+    CHECK(loop.cut.overlays.size() <= 1);
+    CHECK(validateProject(s.asProject(teaser.cut)).empty());
+    CHECK(validateProject(s.asProject(loop.cut)).empty());
+
+    s.options.profile = PacingProfile::Trailer;
+    s.options.bodySeconds = 30.0;
+    const AutoEditResult half = autoEdit(s.sources, s.options);
+    CHECK(std::fabs(static_cast<double>(half.cut.bodyFrames()) / 60.0 - 30.0) <= 1.0);
+}
+
+TEST_CASE("callouts start on bar lines, do not overlap and stay inside the edit", "[autoedit]") {
+    Setup s;
+    const AutoEditResult result = autoEdit(s.sources, s.options);
+    REQUIRE(result.cut.overlays.size() == 3);
+    for (std::size_t i = 0; i < result.cut.overlays.size(); ++i) {
+        const Overlay& overlay = result.cut.overlays[i];
+        CHECK(overlay.timelineFrame % 120 == 0);
+        CHECK(overlay.timelineFrame > 0);
+        CHECK(overlay.endFrame() <= result.cut.bodyFrames());
+        CHECK(overlay.text == s.options.callouts[i]);
+        if (i > 0) CHECK(overlay.timelineFrame >= result.cut.overlays[i - 1].endFrame());
+    }
+}
+
+TEST_CASE("transitions are rare, fit their shots, and each has its sound", "[autoedit]") {
+    Setup s;
+    const AutoEditResult result = autoEdit(s.sources, s.options);
+    REQUIRE(result.error.empty());
+    const Cut& cut = result.cut;
+    REQUIRE(validateProject(s.asProject(cut)).empty());
+    int effects = 0;
+    std::int64_t previousEffect = -100000;
+    for (std::size_t i = 0; i < cut.clips.size(); ++i) {
+        const Clip& clip = cut.clips[i];
+        if (clip.transition.type == TransitionType::Cut) {
+            CHECK(clip.transition.frames == 0);
+            continue;
+        }
+        ++effects;
+        REQUIRE(i > 0);
+        CHECK(clip.timelineFrame % 120 == 0);  // on a bar line
+        CHECK(clip.transition.frames >= 4);
+        CHECK(clip.transition.frames <= clip.durationFrames);
+        CHECK(clip.transition.frames <= cut.clips[i - 1].durationFrames);
+        CHECK(clip.timelineFrame - previousEffect >= 360);  // six seconds apart at least
+        previousEffect = clip.timelineFrame;
+        // Its sound sits exactly on the cut.
+        const bool moving = clip.transition.type != TransitionType::Flash && clip.transition.type != TransitionType::Glitch;
+        const auto matches = std::count_if(cut.soundEffects.begin(), cut.soundEffects.end(), [&](const SoundEffect& e) {
+            return e.timelineFrame == clip.timelineFrame && e.kind == (moving ? SfxKind::Whoosh : SfxKind::Impact);
+        });
+        CHECK(matches == 1);
+    }
+    // Most cuts are plain cuts; a minute-long trailer has a handful of effects.
+    CHECK(effects >= 2);
+    CHECK(effects <= 10);
+    CHECK(effects * 4 < static_cast<int>(cut.clips.size()));
+
+    // The title lands with an impact, and a riser leads into it or into the montage.
+    const std::int64_t body = cut.bodyFrames();
+    CHECK(std::count_if(cut.soundEffects.begin(), cut.soundEffects.end(), [&](const SoundEffect& e) {
+              return e.kind == SfxKind::Impact && e.timelineFrame == body;
+          }) == 1);
+    CHECK(std::count_if(cut.soundEffects.begin(), cut.soundEffects.end(), [](const SoundEffect& e) { return e.kind == SfxKind::Riser; }) >= 1);
+    for (const SoundEffect& effect : cut.soundEffects) CHECK(effect.timelineFrame <= body);
+
+    // Same seed, same effects.
+    CHECK(autoEdit(s.sources, s.options).cut == cut);
+}
+
+TEST_CASE("a trailer can open with the studio card, which ends on a beat", "[autoedit]") {
+    Setup s;
+    s.options.studioCard = true;
+    s.options.calloutsNotBeforeSeconds = 6.0;
+    const AutoEditResult result = autoEdit(s.sources, s.options);
+    REQUIRE(result.error.empty());
+    REQUIRE(validateProject(s.asProject(result.cut)).empty());
+    const auto card = std::find_if(result.cut.overlays.begin(), result.cut.overlays.end(),
+                                   [](const Overlay& o) { return o.kind == OverlayKind::StudioCard; });
+    REQUIRE(card != result.cut.overlays.end());
+    CHECK(card->timelineFrame == 0);
+    CHECK(card->durationFrames == 120);  // two seconds: four beats at 120 BPM
+    CHECK(card->durationFrames <= result.cut.clips.front().durationFrames);
+    // Callouts wait for the card and then for the music credit.
+    for (const Overlay& overlay : result.cut.overlays) {
+        if (overlay.kind == OverlayKind::Text) CHECK(overlay.timelineFrame >= 480);
+    }
+    // Teasers and loops go straight to the action.
+    s.options.profile = PacingProfile::Teaser;
+    const AutoEditResult teaser = autoEdit(s.sources, s.options);
+    CHECK(std::none_of(teaser.cut.overlays.begin(), teaser.cut.overlays.end(),
+                       [](const Overlay& o) { return o.kind == OverlayKind::StudioCard; }));
+}
+
+TEST_CASE("a few long, intense shots get a speed ramp aimed at their moment", "[autoedit]") {
+    Setup s;
+    const AutoEditResult result = autoEdit(s.sources, s.options);
+    REQUIRE(result.error.empty());
+    REQUIRE(validateProject(s.asProject(result.cut)).empty());
+    const Time frame = rates::fps60.period();
+    int ramped = 0;
+    std::int64_t previous = -100000;
+    for (const Clip& clip : result.cut.clips) {
+        if (!clip.ramp.enabled) continue;
+        ++ramped;
+        CHECK(clip.durationFrames >= 72);                 // 1.2 s or longer
+        CHECK(clip.timelineFrame - previous >= 480);      // eight seconds apart
+        previous = clip.timelineFrame;
+        CHECK(clip.gameAudioMuted);
+        // The most intense quarter second of the shot's footage lies in or
+        // right beside the slow section.
+        const std::size_t index = static_cast<std::size_t>(std::stoi(clip.source.substr(1)) - 1);
+        const FootageAnalysis& a = s.analyses[index];
+        const auto at = [&](std::int64_t offset) {
+            return clip.sourceIn + Time{static_cast<Ticks>(std::llround(clipSourceFrames(clip, offset) * static_cast<double>(frame.ticks())))};
+        };
+        const Time slowStart = at(clip.ramp.slowAtFrame - clip.ramp.slowFrames / 2), slowEnd = at(clip.ramp.slowAtFrame + clip.ramp.slowFrames / 2);
+        const Time whole = at(clip.durationFrames) - clip.sourceIn;
+        const double inSlow = a.intensityOver(slowStart - a.windowLength, slowEnd - slowStart + a.windowLength * 2);
+        CHECK(inSlow >= a.intensityOver(clip.sourceIn, whole) - 0.05);
+    }
+    CHECK(ramped >= 1);
+    CHECK(ramped <= 8);
+}
+
+TEST_CASE("re-rolling keeps locked clips exactly where they are", "[autoedit]") {
+    Setup s;
+    AutoEditResult first = autoEdit(s.sources, s.options);
+    REQUIRE(first.error.empty());
+    Cut cut = first.cut;
+    cut.clips[3].locked = true;
+    cut.clips[10].locked = true;
+    cut.overlays[1].locked = true;
+    cut.clips[3].transition = Transition{TransitionType::DipToBlack, 20};
+    cut.soundEffects.front().locked = true;
+    const SoundEffect lockedEffect = cut.soundEffects.front();
+    const Clip lockedA = cut.clips[3], lockedB = cut.clips[10];
+    const Overlay lockedText = cut.overlays[1];
+
+    s.options.seed = 99;
+    s.options.keepLockedFrom = &cut;
+    const AutoEditResult rerolled = autoEdit(s.sources, s.options);
+    INFO(rerolled.error);
+    REQUIRE(rerolled.error.empty());
+    REQUIRE(validateProject(s.asProject(rerolled.cut)).empty());
+    CHECK(rerolled.cut.bodyFrames() == first.cut.bodyFrames());
+    int found = 0, changed = 0;
+    for (const Clip& clip : rerolled.cut.clips) {
+        if (clip == lockedA || clip == lockedB) ++found;
+    }
+    CHECK(found == 2);
+    for (std::size_t i = 0; i < std::min(first.cut.clips.size(), rerolled.cut.clips.size()); ++i) {
+        changed += !(first.cut.clips[i] == rerolled.cut.clips[i]);
+    }
+    CHECK(changed > 5);
+    // Locked footage is not shown a second time elsewhere.
+    const Time frame = rates::fps60.period();
+    for (const Clip& clip : rerolled.cut.clips) {
+        if (clip.locked || clip.source != lockedA.source) continue;
+        const Time end = clip.sourceIn + frame * clip.durationFrames, lockedEnd = lockedA.sourceIn + frame * lockedA.durationFrames;
+        CHECK((clip.sourceIn >= lockedEnd || lockedA.sourceIn >= end));
+    }
+    CHECK(std::count(rerolled.cut.overlays.begin(), rerolled.cut.overlays.end(), lockedText) == 1);
+    CHECK(std::count(rerolled.cut.soundEffects.begin(), rerolled.cut.soundEffects.end(), lockedEffect) == 1);
+}
+
+TEST_CASE("slow music is cut in half-beats, and a quiet introduction is skipped", "[autoedit]") {
+    Setup s;
+    // 90 BPM, silent for the first 8 bars (about 21 s), then loud throughout.
+    BeatGrid grid = analysis::regularGrid(90.0, Time::fromSecondsRounded(0.4), Time::fromSeconds(200));
+    for (std::size_t i = 0; i < grid.beats.size(); ++i) grid.energy[i] = i < 32 ? 0.05f : 0.9f;
+    s.options.beats = grid;
+    const AutoEditResult result = autoEdit(s.sources, s.options);
+    REQUIRE(result.error.empty());
+    REQUIRE(validateProject(s.asProject(result.cut)).empty());
+    // The edit starts where the music does, on one of its bar lines.
+    CHECK(result.musicIn == grid.beats[32]);
+    // A beat is 40 frames at this tempo; the montage uses half of that.
+    std::int64_t shortest = 1000;
+    for (const Clip& clip : result.cut.clips) {
+        CHECK(clip.timelineFrame % 20 == 0);
+        shortest = std::min(shortest, clip.durationFrames);
+    }
+    CHECK(shortest == 20);
+}
+
+TEST_CASE("it copes with no music, little footage and no footage", "[autoedit]") {
+    Setup s;
+    s.options.beats = {};
+    const AutoEditResult noMusic = autoEdit(s.sources, s.options);
+    REQUIRE(noMusic.error.empty());
+    CHECK(noMusic.musicIn == Time{});
+    CHECK(std::fabs(static_cast<double>(noMusic.cut.bodyFrames()) / 60.0 - 60.0) <= 1.0);
+
+    // Ten seconds of footage cannot fill a minute: it says so and does what it can.
+    Setup little(1, 10.0);
+    const AutoEditResult stretched = autoEdit(little.sources, little.options);
+    REQUIRE(stretched.error.empty());
+    CHECK_FALSE(stretched.notes.empty());
+    CHECK(validateProject(little.asProject(stretched.cut)).empty());
+
+    Setup still(1, 10.0);
+    for (FootageWindow& w : still.analyses[0].windows) w.usable = false;
+    CHECK_THAT(autoEdit(still.sources, still.options).error, Catch::Matchers::ContainsSubstring("no usable footage"));
+    CHECK_THAT(autoEdit({}, s.options).error, Catch::Matchers::ContainsSubstring("add some footage"));
+}

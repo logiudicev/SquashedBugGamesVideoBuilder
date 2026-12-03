@@ -1,0 +1,710 @@
+// TBR Trailer Studio entry point: one program, interface or command line.
+
+#include "app/Doctor.hpp"
+#include "app/StudioApp.hpp"
+#include "core/OutputPreset.hpp"
+#include "core/PathText.hpp"
+#include "core/EditSession.hpp"
+#include "editor/AutoEditJob.hpp"
+#include "media/FFmpeg.hpp"
+#include "media/MediaInfo.hpp"
+#include "media/TestPattern.hpp"
+#include "media/Transcode.hpp"
+#include "platform/Resources.hpp"
+#include "core/BrandConfig.hpp"
+#include "core/Project.hpp"
+#include "analysis/HudDetect.hpp"
+#include "app/MakeAll.hpp"
+#include "core/ExportReport.hpp"
+#include "core/SafeZones.hpp"
+#include "graphics/BoxArt.hpp"
+#include "media/ImageFile.hpp"
+#include "media/ImageFile.hpp"
+#include "render/GpuDevice.hpp"
+#include "render/ProjectRenderer.hpp"
+#include "version.hpp"
+
+#include <CLI/CLI.hpp>
+#include <SDL3/SDL_main.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <fstream>
+#include <string>
+
+int main(int argc, char** argv) {
+    CLI::App cli{"TBR Trailer Studio: turns gameplay captures, music and a brand profile into beat-synced trailers."};
+    // Options such as --backend and --brand may follow a subcommand too.
+    cli.fallthrough();
+    cli.set_version_flag("--version", std::string("tbr_studio ") + tbr::kVersionString);
+
+    std::string rootText, brandText, screenshotText;
+    std::string backend = "auto";
+    bool doctor = false, gpu = false, listPresets = false;
+    cli.add_flag("--doctor", doctor, "Check libraries, encoders, bundled assets and the brand profile, then exit");
+    cli.add_flag("--gpu", gpu, "With --doctor: also start the GPU backend and render a 4K frame offscreen");
+    cli.add_flag("--list-presets", listPresets, "Print the output formats and exit");
+    cli.add_option("--root", rootText, "Folder that contains assets/ and config/ (default: found automatically)");
+    cli.add_option("--brand", brandText, "Brand profile to load (default: <root>/config/brand_config.json)");
+    cli.add_option("--backend", backend, std::string("GPU backend: ") + tbr::GpuDevice::backendNames());
+    std::string projectText;
+    cli.add_option("project-file", projectText, "A .tbrproj file to open in the editor");
+    int screenshotFrame = 8;
+    std::string screenshotPanel;
+    double screenshotTimelineZoom = 0;
+    float screenshotPictureZoom = 0, screenshotTextSize = 0;
+    bool autoPlay = false;
+    cli.add_option("--screenshot-frame", screenshotFrame, "With --screenshot: which interface frame to capture")
+        ->group("Diagnostics");
+    cli.add_flag("--play", autoPlay, "Start playing as soon as the project is open")->group("Diagnostics");
+    cli.add_option("--screenshot-panel", screenshotPanel, "With --screenshot: bring this panel to the front first")->group("");
+    cli.add_option("--screenshot-timeline-zoom", screenshotTimelineZoom)->group("");
+    cli.add_option("--screenshot-picture-zoom", screenshotPictureZoom)->group("");
+    cli.add_option("--screenshot-text-size", screenshotTextSize)->group("");
+    cli.add_option("--screenshot", screenshotText, "Open the interface, save a PNG of it to this file and exit")
+        ->group("Diagnostics");
+
+    // tbr_studio probe <file>
+    std::string probeFile;
+    CLI::App* probeCommand = cli.add_subcommand("probe", "Describe a video or audio file");
+    probeCommand->add_option("file", probeFile, "The file to describe")->required();
+
+    // tbr_studio transcode <input> <output> ...
+    std::string transcodeInput, transcodeOutput, transcodePreset = "16x9-1080p", transcodeEncoder;
+    int transcodeFps = 60, transcodeQuality = 0;
+    bool transcodeProRes = false, transcodeDraft = false, transcodePixelSharp = false;
+    CLI::App* transcodeCommand = cli.add_subcommand(
+        "transcode", "Convert one capture to an output format: conform the frame rate, fit the picture, keep sync");
+    transcodeCommand->add_option("input", transcodeInput, "Source file")->required();
+    transcodeCommand->add_option("output", transcodeOutput, "File to write (.mp4, or .mov with --prores)")->required();
+    transcodeCommand->add_option("--preset", transcodePreset, "Output format id; see --list-presets")
+        ->capture_default_str();
+    transcodeCommand->add_option("--fps", transcodeFps, "Output frame rate: 24, 25, 30, 50 or 60")
+        ->capture_default_str();
+    transcodeCommand->add_flag("--prores", transcodeProRes, "Write ProRes 422 HQ with PCM sound instead of H.264");
+    transcodeCommand->add_flag("--draft", transcodeDraft, "Encode fast instead of at master quality");
+    transcodeCommand->add_flag("--pixel-sharp", transcodePixelSharp, "Scale with nearest neighbor, for pixel art");
+    transcodeCommand->add_option("--quality", transcodeQuality, "H.264 quality level, lower is better (default 15)");
+    transcodeCommand->add_option("--encoder", transcodeEncoder, "Force an H.264 encoder, e.g. h264_nvenc");
+
+    // tbr_studio testpattern <output> ...
+    std::string patternOutput, patternPreset = "16x9-1080p";
+    int patternSeconds = 10, patternFps = 60;
+    bool patternDraft = false;
+    CLI::App* patternCommand = cli.add_subcommand(
+        "testpattern", "Write a reference movie (color bars, gray ramp, moving marker, beep and flash each second)");
+    patternCommand->add_option("output", patternOutput, "File to write (.mp4)")->required();
+    patternCommand->add_option("--preset", patternPreset, "Output format id; see --list-presets")->capture_default_str();
+    patternCommand->add_option("--seconds", patternSeconds, "Length")->capture_default_str();
+    patternCommand->add_option("--fps", patternFps, "Frame rate: 24, 25, 30, 50 or 60")->capture_default_str();
+    patternCommand->add_flag("--draft", patternDraft, "Encode fast instead of at master quality");
+
+    // tbr_studio new <project> <files...>
+    std::string newProjectFile, newName;
+    std::vector<std::string> newFiles;
+    bool newForce = false;
+    CLI::App* newCommand = cli.add_subcommand("new", "Create a project from gameplay captures and a music file");
+    newCommand->add_option("project", newProjectFile, "The .tbrproj file to create")->required();
+    newCommand->add_option("files", newFiles, "Video files become footage; the first audio file becomes the music")->required();
+    newCommand->add_option("--name", newName, "Project name (default: the file name)");
+    std::string newSongTitle, newArtist, newAlbum;
+    newCommand->add_option("--song", newSongTitle, "Song title for the on-screen music credit (default: from the music file's name)");
+    newCommand->add_option("--artist", newArtist, "Artist for the music credit");
+    newCommand->add_option("--album", newAlbum, "Album for the music credit");
+    tbr::EdgeTrim newTrim;
+    newCommand->add_option("--trim-top", newTrim.top, "Cut this fraction (0 to 0.35) off the top of every capture, to hide a HUD");
+    newCommand->add_option("--trim-bottom", newTrim.bottom, "The same for the bottom");
+    newCommand->add_option("--trim-left", newTrim.left, "The same for the left");
+    newCommand->add_option("--trim-right", newTrim.right, "The same for the right");
+    std::vector<std::string> newCovers;
+    newCommand->add_option("--cover", newCovers, "Blur out an area of every capture: left,top,width,height as fractions (e.g. 0.9,0.86,0.1,0.12); repeatable");
+    std::vector<std::string> newSounds, makeSounds;
+    newCommand->add_option("--sound", newSounds, "Use your own sound for an effect: whoosh=FILE, impact=FILE or riser=FILE; repeatable");
+    bool newDetectHud = false;
+    newCommand->add_flag("--detect-hud", newDetectHud, "Find the game's fixed interface and trim or blur it (ignored when --trim-* or --cover is given)");
+    newCommand->add_flag("--force", newForce, "Replace the project file if it exists");
+
+    // tbr_studio autoedit <project> ...
+    std::string autoProject, autoOutput, autoProfileText = "trailer", autoHud = "none";
+    unsigned long long autoSeed = 0;
+    double autoLength = 0.0, autoBpm = 0.0;
+    int autoBarShift = 0, makeBarShift = 0;
+    CLI::App* autoCommand = cli.add_subcommand("autoedit", "Build the edit of a project automatically from its footage and music");
+    autoCommand->add_option("project", autoProject, "The .tbrproj file")->required();
+    autoCommand->add_option("-o,--output", autoOutput, "Write the result here instead of back to the project");
+    autoCommand->add_option("--profile", autoProfileText, "teaser (20 s), trailer (60 s) or loop (12 s)")->capture_default_str();
+    autoCommand->add_option("--seed", autoSeed, "Which version to make (default: the project's seed)");
+    autoCommand->add_option("--length", autoLength, "Length of the clips part in seconds (default: the profile's)");
+    autoCommand->add_option("--bpm", autoBpm, "Use this tempo instead of detecting it");
+    autoCommand->add_option("--bar-shift", autoBarShift, "Start the bars 1, 2 or 3 beats later, if the big moments land off the \"one\"")
+        ->check(CLI::Range(0, 3));
+    bool autoNoCard = false;
+    autoCommand->add_flag("--no-studio-card", autoNoCard, "Do not open a trailer with the studio's logo card");
+    autoCommand->add_option("--hud", autoHud, "Screen areas to ignore: none, bars or corners")->capture_default_str();
+
+    // tbr_studio render <project> <output> ...
+    std::string renderProject, renderOutput, renderPreset = "16x9-1080p", renderCutId, renderEncoder;
+    long long renderStill = -1, renderFirst = 0, renderCount = 0;
+    int renderQuality = 0;
+    bool renderDraft = false, renderProRes = false;
+    // tbr_studio make <files...> -o <folder>
+    tbr::MakeAllOptions make;
+    std::string makeFolder, makePresets, makeSong, makeArtist, makeAlbum, makeHud;
+    tbr::EdgeTrim makeTrim;
+    unsigned long long makeSeed = 0;
+    double makeLength = 0.0, makeBpm = 0.0;
+    bool makeNoThumbnail = false, makeNoCard = false;
+    CLI::App* makeCommand = cli.add_subcommand(
+        "make", "Do everything: make a project from captures and a song, edit it to the music, render every format and the thumbnail");
+    makeCommand->add_option("files", make.files, "Gameplay captures and one music file")->required();
+    makeCommand->add_option("-o,--output", makeFolder, "Folder to write everything into")->required();
+    makeCommand->add_option("--name", make.name, "Project name (default: the folder's name)");
+    makeCommand->add_option("--profile", make.profile, "teaser (20 s), trailer (60 s) or loop (12 s)")->capture_default_str();
+    makeCommand->add_option("--presets", makePresets, "Formats to render, separated by commas (default: every shape at 1080p)");
+    makeCommand->add_flag("--4k", make.fourK, "Render every shape at 4K instead of 1080p");
+    makeCommand->add_flag("--draft", make.draft, "Encode fast instead of at master quality");
+    makeCommand->add_flag("--no-thumbnail", makeNoThumbnail, "Do not write the box-art thumbnail");
+    makeCommand->add_option("--headline", make.headline, "Words beside the box on the thumbnail; use | for a new line");
+    makeCommand->add_option("--song", makeSong, "Song title for the on-screen music credit (default: from the music file's name)");
+    makeCommand->add_option("--artist", makeArtist, "Artist for the music credit");
+    makeCommand->add_option("--album", makeAlbum, "Album for the music credit");
+    makeCommand->add_option("--trim-top", makeTrim.top, "Cut this fraction (0 to 0.35) off the top of every capture, to hide a HUD");
+    makeCommand->add_option("--trim-bottom", makeTrim.bottom, "The same for the bottom");
+    makeCommand->add_option("--trim-left", makeTrim.left, "The same for the left");
+    makeCommand->add_option("--trim-right", makeTrim.right, "The same for the right");
+    std::vector<std::string> makeCovers;
+    makeCommand->add_option("--sound", makeSounds, "Use your own sound for an effect: whoosh=FILE, impact=FILE or riser=FILE; repeatable");
+    makeCommand->add_option("--cover", makeCovers, "Blur out an area of every capture: left,top,width,height as fractions; repeatable");
+    bool makeKeepHud = false;
+    makeCommand->add_flag("--keep-hud", makeKeepHud, "Leave the game's interface in the picture (by default it is found and trimmed or blurred)");
+    makeCommand->add_option("--seed", makeSeed, "Which version of the edit to make");
+    makeCommand->add_option("--variations", make.variations, "Make this many different edits of the same material (1 to 20)")
+        ->check(CLI::Range(1, 20));
+    makeCommand->add_option("--length", makeLength, "Length of the clips part in seconds (default: the profile's)");
+    makeCommand->add_option("--bpm", makeBpm, "Use this tempo instead of detecting it");
+    makeCommand->add_option("--bar-shift", makeBarShift, "Start the bars 1, 2 or 3 beats later")->check(CLI::Range(0, 3));
+    makeCommand->add_option("--hud", makeHud, "Screen areas to ignore when judging footage: none, bars or corners");
+    makeCommand->add_flag("--no-studio-card", makeNoCard, "Do not open with the studio's logo card");
+
+    // tbr_studio thumbnail <output.png> ...
+    std::string thumbOutput, thumbHeadline, thumbSize = "1280x720";
+    double thumbTurn = 32.0;
+    CLI::App* thumbCommand = cli.add_subcommand(
+        "thumbnail", "Write a promotional thumbnail: the game as a big-box release, from the brand profile");
+    thumbCommand->add_option("output", thumbOutput, "PNG file to write")->required();
+    thumbCommand->add_option("--size", thumbSize, "Width x height in pixels")->capture_default_str();
+    thumbCommand->add_option("--headline", thumbHeadline, "Words beside the box, e.g. \"OUT NOW\"; use | for a new line");
+    thumbCommand->add_option("--turn", thumbTurn, "How far the box is turned, in degrees; negative shows the other side")
+        ->check(CLI::Range(-60.0, 60.0))
+        ->capture_default_str();
+
+    CLI::App* renderCommand = cli.add_subcommand("render", "Render a cut of a project to a movie, or one frame to a PNG");
+    renderCommand->add_option("project", renderProject, "The .tbrproj file")->required();
+    renderCommand->add_option("output", renderOutput, "File to write: .mp4, .mov with --prores, or .png with --still")
+        ->required();
+    renderCommand->add_option("--cut", renderCutId, "Which cut to render (default: the first)");
+    renderCommand->add_option("--preset", renderPreset, "Output format id; see --list-presets")->capture_default_str();
+    renderCommand->add_option("--still", renderStill, "Render only this frame number, as a PNG");
+    renderCommand->add_option("--first-frame", renderFirst, "Start at this frame instead of the beginning");
+    renderCommand->add_option("--frame-count", renderCount, "Render this many frames instead of to the end");
+    renderCommand->add_flag("--prores", renderProRes, "Write ProRes 422 HQ with PCM sound instead of H.264");
+    renderCommand->add_flag("--draft", renderDraft, "Encode fast instead of at master quality");
+    renderCommand->add_option("--quality", renderQuality, "H.264 quality level, lower is better (default 15)");
+    bool renderProgressLines = false;
+    renderCommand->add_flag("--progress-lines", renderProgressLines,
+                            "Print progress as lines (\"progress 0.42\") on standard output, for other programs to read");
+    renderCommand->add_option("--encoder", renderEncoder, "Force an H.264 encoder, e.g. h264_nvenc");
+
+    CLI11_PARSE(cli, argc, argv);
+    tbr::media::routeLogging();
+
+    // The list of output formats is data: config/formats.json, if it is there.
+    if (const auto formatsRoot = tbr::findResourceRoot(tbr::pathFromUtf8(rootText))) {
+        const std::filesystem::path formatsFile = *formatsRoot / "config" / "formats.json";
+        if (const auto error = tbr::loadOutputFormats(formatsFile)) {
+            std::fprintf(stderr, "%s: %s\nUsing the built-in formats instead.\n", tbr::pathToUtf8(formatsFile).c_str(), error->c_str());
+        }
+    }
+
+    if (*newCommand) {
+        const std::filesystem::path file = tbr::pathFromUtf8(newProjectFile);
+        std::error_code ec;
+        if (std::filesystem::exists(file, ec) && !newForce) {
+            std::fprintf(stderr, "%s already exists; use --force to replace it\n", newProjectFile.c_str());
+            return 1;
+        }
+        tbr::EditSession session;
+        session.setName(newName.empty() ? tbr::pathToUtf8(file.stem()) : newName);
+        int footage = 0;
+        bool music = false;
+        for (const std::string& text : newFiles) {
+            const std::filesystem::path path = tbr::pathFromUtf8(text);
+            const tbr::media::ProbeResult probed = tbr::media::probe(path);
+            if (!probed.ok()) {
+                std::fprintf(stderr, "%s\n", probed.error.c_str());
+                return 1;
+            }
+            if (probed.info->video) {
+                if (probed.info->video->hdr) {
+                    std::fprintf(stderr, "%s is HDR, which is not supported; record in SDR\n", text.c_str());
+                    return 1;
+                }
+                session.addSource(std::filesystem::absolute(path, ec));
+                ++footage;
+            } else if (!music) {
+                session.setMusic(std::filesystem::absolute(path, ec), 0.0, tbr::Time{});
+                music = true;
+                tbr::MusicCredit credit;
+                credit.title = newSongTitle.empty() ? tbr::songTitleFromFile(path) : newSongTitle;
+                credit.artist = newArtist;
+                credit.album = newAlbum;
+                session.setMusicCredit(credit);
+            } else {
+                std::fprintf(stderr, "warning: %s ignored; the project already has music\n", text.c_str());
+            }
+        }
+        if (footage == 0) {
+            std::fprintf(stderr, "None of the files is a video.\n");
+            return 1;
+        }
+        if (newTrim.any() && !session.setSourceTrim("", newTrim)) {
+            std::fprintf(stderr, "The trim values must be between 0 and 0.35.\n");
+            return 2;
+        }
+        if (newDetectHud && !newTrim.any() && newCovers.empty()) {
+            std::vector<std::filesystem::path> captures;
+            for (const tbr::ProjectSource& source : session.project().sources) captures.push_back(source.file);
+            std::fprintf(stderr, "Looking for the game's interface\n");
+            const tbr::analysis::HudDetectResult detected = tbr::analysis::detectHud(captures);
+            if (!detected.error.empty()) {
+                std::fprintf(stderr, "warning: could not look for a HUD: %s\n", detected.error.c_str());
+            } else {
+                std::printf("HUD: %s\n", detected.suggestion.describe().c_str());
+                if (detected.suggestion.trim.any()) session.setSourceTrim("", detected.suggestion.trim);
+                if (!detected.suggestion.covers.empty()) session.setSourceCovers("", detected.suggestion.covers);
+            }
+        }
+        for (const std::string& text : newSounds) {
+            const std::size_t equals = text.find('=');
+            const auto kind = tbr::sfxKindFromName(text.substr(0, equals));
+            if (equals == std::string::npos || !kind || equals + 1 >= text.size()) {
+                std::fprintf(stderr, "--sound must look like riser=my_riser.wav (whoosh, impact or riser)\n");
+                return 2;
+            }
+            std::error_code soundError;
+            const std::filesystem::path soundFile = std::filesystem::absolute(tbr::pathFromUtf8(text.substr(equals + 1)), soundError);
+            if (soundError || !std::filesystem::is_regular_file(soundFile, soundError)) {
+                std::fprintf(stderr, "--sound: cannot find %s\n", text.substr(equals + 1).c_str());
+                return 2;
+            }
+            session.addSound(*kind, soundFile);
+        }
+        if (!newCovers.empty()) {
+            std::vector<tbr::CoverRect> covers;
+            for (const std::string& text : newCovers) {
+                tbr::CoverRect cover;
+                char extra = 0;
+                if (std::sscanf(text.c_str(), "%lf,%lf,%lf,%lf%c", &cover.x, &cover.y, &cover.width, &cover.height, &extra) != 4) {
+                    std::fprintf(stderr, "--cover must look like 0.9,0.86,0.1,0.12 (left, top, width, height)\n");
+                    return 2;
+                }
+                covers.push_back(cover);
+            }
+            if (!session.setSourceCovers("", covers)) {
+                std::fprintf(stderr, "--cover values must be between 0 and 1, and there may be at most %d areas.\n",
+                             static_cast<int>(tbr::kMaxCovers));
+                return 2;
+            }
+        }
+        if (const auto error = session.saveAs(file)) {
+            std::fprintf(stderr, "%s\n", error->c_str());
+            return 1;
+        }
+        std::printf("Created %s: %d captures, %s\n", newProjectFile.c_str(), footage, music ? "with music" : "no music");
+        return 0;
+    }
+
+    if (*autoCommand) {
+        tbr::EditSession session;
+        if (const auto error = session.open(tbr::pathFromUtf8(autoProject))) {
+            std::fprintf(stderr, "%s\n", error->c_str());
+            return 1;
+        }
+        tbr::editor::AutoEditJobOptions job;
+        job.project = session.project();
+        job.cacheDir = session.file().parent_path() / ".tbr_cache";
+        job.seed = autoSeed != 0 ? autoSeed : session.project().seed;
+        job.bodySeconds = autoLength;
+        job.forcedBpm = autoBpm;
+        job.downbeatShift = autoBarShift;
+        if (autoProfileText == "teaser") {
+            job.profile = tbr::editor::PacingProfile::Teaser;
+        } else if (autoProfileText == "loop") {
+            job.profile = tbr::editor::PacingProfile::Loop;
+        } else if (autoProfileText != "trailer") {
+            std::fprintf(stderr, "--profile must be teaser, trailer or loop\n");
+            return 2;
+        }
+        if (autoHud == "bars") {
+            job.masks = tbr::editor::maskPreset(tbr::editor::MaskPreset::TopAndBottomBars);
+        } else if (autoHud == "corners") {
+            job.masks = tbr::editor::maskPreset(tbr::editor::MaskPreset::Corners);
+        } else if (autoHud != "none") {
+            std::fprintf(stderr, "--hud must be none, bars or corners\n");
+            return 2;
+        }
+        const auto root = tbr::findResourceRoot(tbr::pathFromUtf8(rootText));
+        const std::filesystem::path brandPath = !brandText.empty() ? tbr::pathFromUtf8(brandText)
+                                                                   : root.value_or(std::filesystem::path{}) / "config" / "brand_config.json";
+        if (const tbr::BrandLoadResult brand = tbr::loadBrandConfig(brandPath); brand.ok()) {
+            job.callouts = brand.config->featureCallouts;
+            std::error_code logoError;
+            job.studioCard = !autoNoCard && std::filesystem::is_regular_file(brand.config->studioLogo, logoError);
+        }
+        std::string lastStage;
+        job.progress = [&](double, const std::string& stage) {
+            if (stage != lastStage) {
+                std::fprintf(stderr, "%s\n", stage.c_str());
+                lastStage = stage;
+            }
+            return true;
+        };
+        const tbr::editor::AutoEditJobResult result = tbr::editor::runAutoEdit(job);
+        if (!result.error.empty()) {
+            std::fprintf(stderr, "%s\n", result.error.c_str());
+            return 1;
+        }
+        for (const std::string& note : result.notes) std::fprintf(stderr, "note: %s\n", note.c_str());
+        session.applyAutoEdit(result.cut, result.musicIn, job.seed);
+        const auto error = autoOutput.empty() ? session.save() : session.saveAs(tbr::pathFromUtf8(autoOutput));
+        if (error) {
+            std::fprintf(stderr, "%s\n", error->c_str());
+            return 1;
+        }
+        std::printf("%d shots, %.1f s plus the end card", static_cast<int>(result.cut.clips.size()),
+                    static_cast<double>(result.cut.bodyFrames()) / session.project().frameRate.perSecond());
+        if (result.bpm > 0.0) std::printf(", music at %.1f BPM", result.bpm);
+        std::printf("\nSaved %s\n", autoOutput.empty() ? autoProject.c_str() : autoOutput.c_str());
+        return 0;
+    }
+
+    if (*makeCommand) {
+        make.folder = tbr::pathFromUtf8(makeFolder);
+        make.thumbnail = !makeNoThumbnail;
+        for (std::size_t start = 0; start <= makePresets.size() && !makePresets.empty();) {
+            const std::size_t comma = std::min(makePresets.find(',', start), makePresets.size());
+            if (comma > start) make.presetIds.push_back(makePresets.substr(start, comma - start));
+            start = comma + 1;
+        }
+        const auto pass = [](std::vector<std::string>& to, const char* flag, const std::string& value) {
+            if (!value.empty()) to.insert(to.end(), {flag, value});
+        };
+        const auto number = [](double value) { return value > 0.0 ? std::to_string(value) : std::string(); };
+        pass(make.newArgs, "--song", makeSong);
+        pass(make.newArgs, "--artist", makeArtist);
+        pass(make.newArgs, "--album", makeAlbum);
+        pass(make.newArgs, "--trim-top", number(makeTrim.top));
+        pass(make.newArgs, "--trim-bottom", number(makeTrim.bottom));
+        pass(make.newArgs, "--trim-left", number(makeTrim.left));
+        pass(make.newArgs, "--trim-right", number(makeTrim.right));
+        for (const std::string& cover : makeCovers) pass(make.newArgs, "--cover", cover);
+        for (const std::string& sound : makeSounds) pass(make.newArgs, "--sound", sound);
+        if (!makeKeepHud) make.newArgs.emplace_back("--detect-hud");
+        make.seed = makeSeed;
+        pass(make.autoArgs, "--length", number(makeLength));
+        pass(make.autoArgs, "--bpm", number(makeBpm));
+        if (makeBarShift > 0) pass(make.autoArgs, "--bar-shift", std::to_string(makeBarShift));
+        pass(make.autoArgs, "--hud", makeHud);
+        if (makeNoCard) make.autoArgs.emplace_back("--no-studio-card");
+        {
+            const auto makeRoot = tbr::findResourceRoot(tbr::pathFromUtf8(rootText));
+            const std::filesystem::path makeBrand = !brandText.empty() ? tbr::pathFromUtf8(brandText)
+                                                                       : makeRoot.value_or(std::filesystem::path{}) / "config" / "brand_config.json";
+            if (const tbr::BrandLoadResult brand = tbr::loadBrandConfig(makeBrand); brand.ok()) make.filePrefix = tbr::exportPrefix(*brand.config);
+        }
+        pass(make.commonArgs, "--root", rootText);
+        pass(make.commonArgs, "--brand", brandText);
+        if (backend != "auto") pass(make.commonArgs, "--backend", backend);
+        return tbr::makeAll(make);
+    }
+
+    if (*thumbCommand) {
+        const auto resourceRoot = tbr::findResourceRoot(tbr::pathFromUtf8(rootText));
+        const std::filesystem::path brandPath =
+            !brandText.empty() ? tbr::pathFromUtf8(brandText)
+                               : resourceRoot.value_or(std::filesystem::path{}) / "config" / "brand_config.json";
+        const tbr::BrandLoadResult brand = tbr::loadBrandConfig(brandPath);
+        if (!brand.ok()) {
+            std::fprintf(stderr, "%s\n", brand.error.c_str());
+            return 1;
+        }
+        tbr::graphics::BoxArtOptions options;
+        options.turnDegrees = thumbTurn;
+        char separator = 0;
+        if (std::sscanf(thumbSize.c_str(), "%d%c%d", &options.width, &separator, &options.height) != 3 ||
+            (separator != 'x' && separator != 'X')) {
+            std::fprintf(stderr, "--size must look like 1280x720\n");
+            return 1;
+        }
+        options.headline = thumbHeadline;
+        std::replace(options.headline.begin(), options.headline.end(), '|', '\n');
+        std::string error;
+        const tbr::media::Image image = tbr::graphics::renderBoxArt(*brand.config, options, error);
+        if (image.empty()) {
+            std::fprintf(stderr, "%s\n", error.c_str());
+            return 1;
+        }
+        if (error = tbr::media::savePng(image, tbr::pathFromUtf8(thumbOutput)); !error.empty()) {
+            std::fprintf(stderr, "%s\n", error.c_str());
+            return 1;
+        }
+        std::printf("Wrote %s (%d x %d)\n", thumbOutput.c_str(), image.width, image.height);
+        return 0;
+    }
+
+    if (*renderCommand) {
+        const auto preset = tbr::findOutputPreset(renderPreset);
+        if (!preset) {
+            std::fprintf(stderr, "Unknown preset \"%s\". Run tbr_studio --list-presets.\n", renderPreset.c_str());
+            return 2;
+        }
+        const tbr::ProjectLoadResult loaded = tbr::loadProject(tbr::pathFromUtf8(renderProject));
+        if (!loaded.ok()) {
+            std::fprintf(stderr, "%s\n", loaded.error.c_str());
+            return 1;
+        }
+        const auto resourceRoot = tbr::findResourceRoot(tbr::pathFromUtf8(rootText));
+        const std::filesystem::path brandPath =
+            !brandText.empty() ? tbr::pathFromUtf8(brandText)
+                               : resourceRoot.value_or(std::filesystem::path{}) / "config" / "brand_config.json";
+        const tbr::BrandLoadResult brand = tbr::loadBrandConfig(brandPath);
+        if (!brand.ok()) {
+            std::fprintf(stderr, "%s\n", brand.error.c_str());
+            return 1;
+        }
+        tbr::HeadlessGpu headless;
+        if (const std::string error = headless.start(backend); !error.empty()) {
+            std::fprintf(stderr, "%s\n", error.c_str());
+            return 1;
+        }
+        tbr::RenderOptions options;
+        options.cutId = renderCutId;
+        options.preset = *preset;
+        options.format = renderProRes ? tbr::media::MovieFormat::ProResMov : tbr::media::MovieFormat::H264Mp4;
+        options.speed = renderDraft ? tbr::media::EncodeSpeed::Draft : tbr::media::EncodeSpeed::Master;
+        options.quality = renderQuality;
+        if (const auto zonesFile = resourceRoot.value_or(std::filesystem::path{}) / "config" / "safe_zones.json";
+            std::filesystem::exists(zonesFile)) {
+            tbr::SafeZonesResult zones = tbr::loadSafeZones(zonesFile);
+            if (!zones.warning.empty()) std::fprintf(stderr, "warning: %s\n", zones.warning.c_str());
+            options.safeZones = std::move(zones.zones);
+        }
+        if (resourceRoot) options.soundFolder = *resourceRoot / "assets" / "sfx";
+        options.encoderName = renderEncoder;
+        options.firstFrame = renderFirst;
+        options.frameCount = renderCount;
+        int lastPercent = -1;
+        options.progress = [&](double progress) {
+            const int percent = static_cast<int>(progress * 100.0);
+            if (percent != lastPercent) {
+                if (renderProgressLines) {
+                    std::printf("progress %.2f\n", progress);
+                    std::fflush(stdout);
+                } else {
+                    std::fprintf(stderr, "\r%3d %%", percent);
+                    std::fflush(stderr);
+                }
+                lastPercent = percent;
+            }
+            return true;
+        };
+        tbr::RenderReport report;
+        std::string error;
+        if (renderStill >= 0) {
+            tbr::media::Image picture;
+            error = tbr::renderStill(*loaded.project, *brand.config, options, renderStill, picture, report);
+            if (error.empty()) error = tbr::media::savePng(picture, tbr::pathFromUtf8(renderOutput));
+        } else {
+            error = tbr::renderCut(*loaded.project, *brand.config, tbr::pathFromUtf8(renderOutput), options, report);
+            if (!renderProgressLines) std::fputc('\n', stderr);
+        }
+        for (const std::string& warning : report.warnings) std::fprintf(stderr, "warning: %s\n", warning.c_str());
+        if (!error.empty()) {
+            std::fprintf(stderr, "%s\n", error.c_str());
+            return 1;
+        }
+        if (renderStill >= 0) {
+            std::printf("Wrote %s (%s, %s)\n", renderOutput.c_str(), renderPreset.c_str(), headless.device().rendererName());
+        } else {
+            std::printf("Wrote %s\n  %lld frames, %lld audio samples, %s, encoder %s, GPU %s\n", renderOutput.c_str(),
+                        static_cast<long long>(report.framesWritten), static_cast<long long>(report.audioFramesWritten),
+                        renderPreset.c_str(), report.videoEncoder.c_str(), headless.device().rendererName());
+            if (report.loudnessMeasured) {
+                std::printf("  sound: %.1f LUFS, true peak %.1f dBTP\n", report.loudnessLufs, report.truePeakDb);
+            } else {
+                std::printf("  sound: silent\n");
+            }
+            // The report beside the movie: which version this is and how it was made.
+            const std::filesystem::path moviePath = tbr::pathFromUtf8(renderOutput);
+            const tbr::Cut* cut = renderCutId.empty() ? &loaded.project->cuts.front() : loaded.project->findCut(renderCutId);
+            tbr::ExportReport summary;
+            summary.programVersion = tbr::kVersionString;
+            summary.writtenUtc = tbr::utcNow();
+            summary.file = tbr::pathToUtf8(moviePath.filename());
+            summary.project = loaded.project->name;
+            summary.cut = cut ? cut->id : renderCutId;
+            summary.seed = loaded.project->seed;
+            summary.preset = std::string(preset->id);
+            summary.width = preset->width;
+            summary.height = preset->height;
+            summary.framesPerSecond = loaded.project->frameRate.perSecond();
+            summary.frames = report.framesWritten;
+            summary.seconds = static_cast<double>(report.framesWritten) / summary.framesPerSecond;
+            summary.container = renderProRes ? "mov" : "mp4";
+            summary.videoEncoder = report.videoEncoder;
+            summary.draft = renderDraft;
+            summary.gpu = headless.device().rendererName();
+            summary.hasSound = report.loudnessMeasured;
+            summary.loudnessLufs = report.loudnessLufs;
+            summary.truePeakDb = report.truePeakDb;
+            summary.warnings = report.warnings;
+            std::filesystem::path reportPath = moviePath;
+            reportPath.replace_extension(".json");
+            if (std::ofstream stream(reportPath, std::ios::binary); !(stream << tbr::exportReportToJson(summary))) {
+                std::fprintf(stderr, "warning: could not write the report %s\n", tbr::pathToUtf8(reportPath).c_str());
+            }
+        }
+        return 0;
+    }
+
+    if (*patternCommand) {
+        const auto preset = tbr::findOutputPreset(patternPreset);
+        if (!preset || (patternFps != 24 && patternFps != 25 && patternFps != 30 && patternFps != 50 && patternFps != 60)) {
+            std::fprintf(stderr, "Unknown preset or frame rate. Run tbr_studio --list-presets.\n");
+            return 2;
+        }
+        tbr::media::MovieSettings settings;
+        settings.width = preset->width;
+        settings.height = preset->height;
+        settings.frameRate = tbr::Rate{patternFps, 1};
+        settings.speed = patternDraft ? tbr::media::EncodeSpeed::Draft : tbr::media::EncodeSpeed::Master;
+        const std::string error = tbr::media::writeTestPattern(tbr::pathFromUtf8(patternOutput), settings, patternSeconds);
+        if (!error.empty()) {
+            std::fprintf(stderr, "%s\n", error.c_str());
+            return 1;
+        }
+        std::printf("Wrote %s\n", patternOutput.c_str());
+        return 0;
+    }
+
+    if (*probeCommand) {
+        const tbr::media::ProbeResult probed = tbr::media::probe(tbr::pathFromUtf8(probeFile));
+        if (!probed.ok()) {
+            std::fprintf(stderr, "%s\n", probed.error.c_str());
+            return 1;
+        }
+        std::fputs(probed.info->describe().c_str(), stdout);
+        return 0;
+    }
+
+    if (*transcodeCommand) {
+        const auto preset = tbr::findOutputPreset(transcodePreset);
+        if (!preset) {
+            std::fprintf(stderr, "Unknown preset \"%s\". Run tbr_studio --list-presets.\n", transcodePreset.c_str());
+            return 2;
+        }
+        tbr::Rate rate{transcodeFps, 1};
+        if (transcodeFps != 24 && transcodeFps != 25 && transcodeFps != 30 && transcodeFps != 50 &&
+            transcodeFps != 60) {
+            std::fprintf(stderr, "--fps must be 24, 25, 30, 50 or 60\n");
+            return 2;
+        }
+        tbr::media::TranscodeOptions options;
+        options.input = tbr::pathFromUtf8(transcodeInput);
+        options.output = tbr::pathFromUtf8(transcodeOutput);
+        options.movie.format = transcodeProRes ? tbr::media::MovieFormat::ProResMov : tbr::media::MovieFormat::H264Mp4;
+        options.movie.speed = transcodeDraft ? tbr::media::EncodeSpeed::Draft : tbr::media::EncodeSpeed::Master;
+        options.movie.width = preset->width;
+        options.movie.height = preset->height;
+        options.movie.frameRate = rate;
+        options.movie.quality = transcodeQuality;
+        options.movie.encoderName = transcodeEncoder;
+        options.filter = transcodePixelSharp ? tbr::media::ScaleFilter::PixelSharp : tbr::media::ScaleFilter::Smooth;
+        int lastPercent = -1;
+        options.progress = [&](double progress) {
+            const int percent = static_cast<int>(progress * 100.0);
+            if (percent != lastPercent) {
+                std::fprintf(stderr, "\r%3d %%", percent);
+                std::fflush(stderr);
+                lastPercent = percent;
+            }
+            return true;
+        };
+        tbr::media::TranscodeReport report;
+        const std::string error = tbr::media::transcode(options, report);
+        std::fputc('\n', stderr);
+        if (!error.empty()) {
+            std::fprintf(stderr, "%s\n", error.c_str());
+            return 1;
+        }
+        std::printf("Wrote %s\n  %lld frames (%lld distinct source frames), %lld audio samples%s, encoder %s\n",
+                    transcodeOutput.c_str(), static_cast<long long>(report.framesWritten),
+                    static_cast<long long>(report.sourceFramesUsed),
+                    static_cast<long long>(report.audioFramesWritten),
+                    report.sourceHadAudio ? "" : " (silent: the source has no sound)", report.videoEncoder.c_str());
+        return 0;
+    }
+
+    if (gpu && !doctor) {
+        std::fprintf(stderr, "--gpu only has an effect together with --doctor\n");
+        return 2;
+    }
+
+    if (listPresets) {
+        for (const tbr::OutputPreset& preset : tbr::outputPresets()) {
+            std::printf("%-12s %4d x %-4d  %-22.*s %.*s\n", std::string(preset.id).c_str(), preset.width,
+                        preset.height, static_cast<int>(preset.label.size()), preset.label.data(),
+                        static_cast<int>(preset.platforms.size()), preset.platforms.data());
+        }
+        return 0;
+    }
+
+    const auto root = tbr::findResourceRoot(tbr::pathFromUtf8(rootText));
+    if (!root && !rootText.empty()) {
+        std::fprintf(stderr, "--root %s does not contain assets/fonts\n", rootText.c_str());
+        return 2;
+    }
+    const std::filesystem::path rootDir = root.value_or(std::filesystem::path{});
+    const std::filesystem::path brandFile =
+        brandText.empty() ? rootDir / "config" / "brand_config.json" : tbr::pathFromUtf8(brandText);
+
+    if (doctor) {
+        std::printf("tbr_studio %s system check\n", tbr::kVersionString);
+        std::vector<tbr::Check> checks = tbr::runSystemChecks({rootDir, brandFile});
+        if (gpu) {
+            const std::vector<tbr::Check> gpuChecks = tbr::runGpuChecks(backend);
+            checks.insert(checks.end(), gpuChecks.begin(), gpuChecks.end());
+        }
+        return tbr::printChecks(checks) == 0 ? 0 : 1;
+    }
+
+    if (!root) {
+        std::fprintf(stderr,
+                     "Cannot find the assets folder. Run from the repository, pass --root <folder>,\n"
+                     "or set TBR_STUDIO_ROOT to the folder that contains assets/ and config/.\n");
+        return 1;
+    }
+    tbr::StudioOptions options;
+    options.root = rootDir;
+    options.brandFile = brandFile;
+    options.backend = backend;
+    options.screenshot = tbr::pathFromUtf8(screenshotText);
+    options.project = tbr::pathFromUtf8(projectText);
+    options.screenshotFrame = screenshotFrame;
+    options.screenshotPanel = screenshotPanel;
+    options.screenshotTimelineZoom = screenshotTimelineZoom;
+    options.screenshotPictureZoom = screenshotPictureZoom;
+    options.screenshotTextSize = screenshotTextSize;
+    options.autoPlay = autoPlay;
+    return tbr::runStudio(options);
+}
