@@ -10,6 +10,7 @@
 #include "ui/ImGuiBgfx.hpp"
 #include "version.hpp"
 
+#include <cctype>
 #include <SDL3/SDL.h>
 #include <imgui_internal.h>
 #include <imgui_stdlib.h>
@@ -1485,6 +1486,34 @@ bool Editor::fileRow(const char* label, const BrandFileSlot& slot, PickKind kind
                 brandChanged_ = true;
             }
         });
+    }
+    if (kind == PickKind::Font) {
+        // The fonts that ship with the studio, one click away; "Choose..."
+        // still takes any font file from anywhere.
+        ImGui::SameLine();
+        if (ImGui::Button("Bundled...")) {
+            if (!bundledFontsListed_) {
+                bundledFontsListed_ = true;
+                std::error_code scanError;
+                for (fs::recursive_directory_iterator it(options_.root / "assets" / "fonts", scanError), end; !scanError && it != end; it.increment(scanError)) {
+                    std::string extension = pathToUtf8(it->path().extension());
+                    std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                    if (extension == ".ttf" || extension == ".otf") bundledFonts_.push_back(it->path());
+                }
+                std::sort(bundledFonts_.begin(), bundledFonts_.end());
+            }
+            ImGui::OpenPopup("bundled-fonts");
+        }
+        if (ImGui::BeginPopup("bundled-fonts")) {
+            if (bundledFonts_.empty()) ImGui::TextDisabled("No fonts found in assets/fonts.");
+            for (const fs::path& font : bundledFonts_) {
+                if (ImGui::Selectable(pathToUtf8(font.stem()).c_str(), font == file)) {
+                    file = font;
+                    changed = true;
+                }
+            }
+            ImGui::EndPopup();
+        }
     }
     ImGui::SameLine();
     ImGui::BeginDisabled(file.empty());

@@ -204,6 +204,8 @@ private:
     int nextPickId_ = 1;
     std::map<int, PickHandler> pickHandlers_;
     std::vector<std::pair<int, std::vector<std::string>>> pickResults_;  // guarded by dialogMutex_
+    std::vector<std::filesystem::path> bundledFonts_;  // every font under assets/fonts, found on first use
+    bool bundledFontsListed_ = false;
     bool brandChanged_ = false;   // edited in the Brand panel, not yet applied and saved
     std::string brandSaveError_;
     std::string statusText_;

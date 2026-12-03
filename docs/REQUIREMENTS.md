@@ -244,7 +244,7 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 | FR-2.2 | The profile is validated on load. Errors name the offending key. Missing logos are warnings, not failures. | Done |
 | FR-2.3 | The profile is editable in the interface and saved atomically. | Done: the Brand tab edits everything in the profile, imports its files and saves as you go |
 | FR-2.4 | A project may override any brand value without changing the global profile. | M3 |
-| FR-2.5 | Bundled fonts, all SIL Open Font License: Anton, Bebas Neue, Cinzel, Oswald (display); Montserrat (callouts); Inter (interface). Any other TTF or OTF can be added. | Done |
+| FR-2.5 | Bundled fonts, all SIL Open Font License: Anton, Bebas Neue, Cinzel, Oswald (display); fourteen brutal display faces (Metal Mania, New Rocker, Pirata One, Nosifer, Rubik Wet Paint, Butcherman, Eater, Creepster, Protest Revolution, Road Rage, Rubik Distressed, Rubik Dirt, Rubik Glitch, Black Ops One); Montserrat (callouts); Inter (interface). Bundled fonts are offered in a list in the Brand tab; any other TTF or OTF can be chosen. | Done |
 | FR-2.6 | Logos: PNG with alpha. Animated logos: video with alpha (WebM VP9, ProRes 4444). | PNG done; animated M5 |
 | FR-2.7 | Text rendering: FreeType at exact output size, HarfBuzz shaping and kerning, tracking, fill, outline, soft shadow, sub-pixel positioning. | Done |
 | FR-2.8 | Text animations: slam with shake, glitch reveal, wipe, fade, per-letter stagger; each with an eased curve and a duration in beats or frames. | Slam, rise, fade, glitch reveal and wipe done; per-letter stagger not yet |
