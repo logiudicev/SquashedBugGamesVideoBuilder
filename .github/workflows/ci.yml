@@ -1,12 +1,16 @@
 name: CI
 
-# Runs for every push and pull request. A push to a branch that has a pull
-# request raises both events; they share one concurrency group, so only the
-# latest waiting run for a branch survives. A run that has started is left to
-# finish: the first Windows run compiles the libraries for well over an hour,
-# and canceling it would throw that away.
+# Runs for every pull request and for pushes to main. Branch pushes are not
+# run on their own: a pull request's run and a branch push's run keep separate
+# dependency caches, so whichever of the two started first on Windows could
+# miss the cache and compile the libraries for two hours. A cache saved by a
+# run on main can be read by every branch.
+# A run that has started is left to finish: the first Windows run on a new
+# cache compiles the libraries for well over an hour, and canceling it would
+# throw that away.
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
