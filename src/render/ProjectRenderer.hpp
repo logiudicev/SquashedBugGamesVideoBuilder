@@ -65,6 +65,10 @@ public:
 
     /// Opens the sources. Returns an empty string on success.
     [[nodiscard]] std::string prepare();
+    /// After prepare(): shows this project and brand instead, keeping every
+    /// capture, the music and the color grade open. Returns false, changing
+    /// nothing, when they differ in what has to be opened; make a new renderer then.
+    [[nodiscard]] bool update(const Project& project, const BrandConfig& brand);
     [[nodiscard]] std::int64_t totalFrames() const;
     [[nodiscard]] std::string drawFrame(std::int64_t frame, media::Image& out);
     /// Draws a frame for showing in the interface in the current GPU frame,

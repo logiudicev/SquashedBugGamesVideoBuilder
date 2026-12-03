@@ -260,6 +260,17 @@ Project readProject(const Node& root, const fs::path& baseDir) {
             project.musicCredit.album = credit.string("album", "");
         }
     }
+    if (root.has("auto_edit")) {
+        const Node edit = root.at("auto_edit");
+        edit.requireObject();
+        project.edit.kind = static_cast<int>(edit.integer("kind", 0, 2, 1));
+        project.edit.seconds = edit.number("seconds", 0.0, 600.0, 0.0);
+        project.edit.ignoreHud = static_cast<int>(edit.integer("ignore_hud", 0, 2, 0));
+        project.edit.bpm = edit.number("bpm", 0.0, 400.0, 0.0);
+        project.edit.barShift = static_cast<int>(edit.integer("bar_shift", 0, 3, 0));
+        project.edit.studioCard = edit.boolean("studio_card", true);
+        project.edit.hideHud = edit.boolean("hide_hud", true);
+    }
     root.each("sources", [&](const Node& item) {
         item.requireObject();
         ProjectSource source;
@@ -591,6 +602,13 @@ std::string projectToJson(const Project& project, const fs::path& baseDir) {
                        {"title", project.musicCredit.title},
                        {"artist", project.musicCredit.artist},
                        {"album", project.musicCredit.album}}}};
+    // Written only when something was chosen, so ordinary files stay short.
+    if (project.edit != EditChoices{}) {
+        root["auto_edit"] = {{"kind", project.edit.kind},       {"seconds", project.edit.seconds},
+                             {"ignore_hud", project.edit.ignoreHud}, {"bpm", project.edit.bpm},
+                             {"bar_shift", project.edit.barShift},   {"studio_card", project.edit.studioCard},
+                             {"hide_hud", project.edit.hideHud}};
+    }
     root["sources"] = OrderedJson::array();
     for (const ProjectSource& source : project.sources) {
         OrderedJson covers = OrderedJson::array();

@@ -239,3 +239,75 @@ TEST_CASE("overall mix levels are edited, undone and range-checked", "[session]"
     CHECK(session.project().gameSoundGainDb == 0.0);
     CHECK(session.project().effectsGainDb == 0.0);
 }
+
+TEST_CASE("the automatic edit's settings belong to the project: a new project starts clean", "[session]") {
+    const fs::path dir = fs::temp_directory_path() / ("tbr_choices_test_" + std::to_string(std::rand()));
+    fs::create_directories(dir);
+    EditSession session;
+    EditChoices choices;
+    choices.kind = 0;
+    choices.bpm = 174.0;
+    choices.barShift = 2;
+    choices.studioCard = false;
+    REQUIRE(session.setEditChoices(choices));
+    CHECK(session.modified());
+    CHECK_FALSE(session.setEditChoices({5, 0.0, 0, 0.0, 0, true, true}));    // no such kind
+    CHECK_FALSE(session.setEditChoices({1, 0.0, 0, 9000.0, 0, true, true})); // no such tempo
+    CHECK(session.project().edit == choices);
+
+    // Saved with the project and back when it is opened...
+    REQUIRE_FALSE(session.saveAs(dir / "a.tbrproj"));
+    EditSession reopened;
+    REQUIRE_FALSE(reopened.open(dir / "a.tbrproj"));
+    CHECK(reopened.project().edit == choices);
+
+    // ...one undo step while a slider is dragged...
+    choices.bpm = 100.0;
+    REQUIRE(reopened.setEditChoices(choices, true));
+    choices.bpm = 101.0;
+    REQUIRE(reopened.setEditChoices(choices, true));
+    reopened.undo();
+    CHECK(reopened.project().edit.bpm == 174.0);
+
+    // ...and never carried into the next project.
+    reopened.newProject();
+    CHECK(reopened.project().edit == EditChoices{});
+    CHECK(reopened.project().musicCredit == MusicCredit{});
+    CHECK(reopened.project().sources.empty());
+    fs::remove_all(dir);
+}
+
+TEST_CASE("a HUD found automatically is hidden in every capture the user has not trimmed", "[session]") {
+    EditSession session;
+    const std::string a = session.addSource("/captures/a.mp4");
+    const std::string b = session.addSource("/captures/b.mp4");
+    const std::string c = session.addSource("/captures/c.mp4");
+    const EdgeTrim mine{0.0, 0.1, 0.0, 0.0};
+    REQUIRE(session.setSourceTrim(b, mine));
+
+    const EdgeTrim found{0.16, 0.0, 0.0, 0.0};
+    const std::vector<CoverRect> patches{{0.9, 0.87, 0.1, 0.09}};
+    CHECK(session.applyHudFix({}, {}) == 0);  // nothing found: nothing changes
+    CHECK(session.applyHudFix(found, patches) == 2);
+    CHECK(session.project().findSource(a)->trim == found);
+    CHECK(session.project().findSource(a)->covers == patches);
+    CHECK(session.project().findSource(b)->trim == mine);  // set by hand: kept
+    CHECK(session.project().findSource(b)->covers.empty());
+    CHECK(session.project().findSource(c)->trim == found);
+    CHECK(session.applyHudFix(found, patches) == 0);  // already done
+
+    // One undo step for all of it.
+    session.undo();
+    CHECK_FALSE(session.project().findSource(a)->trim.any());
+    CHECK(session.project().findSource(b)->trim == mine);
+    session.redo();
+
+    // "Show the HUD" removes every trim and patch, the user's too.
+    REQUIRE(session.clearHudFix());
+    for (const ProjectSource& source : session.project().sources) {
+        CHECK_FALSE(source.trim.any());
+        CHECK(source.covers.empty());
+    }
+    session.undo();
+    CHECK(session.project().findSource(c)->covers == patches);
+}

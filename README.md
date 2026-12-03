@@ -365,14 +365,18 @@ Adjusting by hand:
   says so in red.
 - **Vertical, square and portrait videos follow the hero.** The automatic edit finds the
   player's character in each capture and moves the crop with them through every shot;
-  vertical video is also pushed in a little at the height of the action, so the
-  characters fill the frame. Click a shot to see **Following the hero** under Framing;
+  phone-shaped (9:16) video shows a wide, sharp piece of the picture across the
+  full width over a blurred copy that fills the rest, because filling the whole
+  tall frame would enlarge the footage more than two times and look soft. To fill
+  the frame anyway, click a shot and set **Mode** to **Fill the frame**. Click a shot to see **Following the hero** under Framing;
   **Stop following** holds the crop still so you can place it by hand.
 - **Add text** puts a callout at the playhead; click it to edit the words, style,
   position and timing. With nothing selected the Inspector shows the project: name,
   music, end card.
-- **A HUD the game cannot hide:** click a shot and press **Find the HUD automatically**; it
-  trims or blurs the interface on all footage. To adjust by hand, use **Trim top / bottom / left /
+- **A HUD the game cannot hide** is found and hidden by itself when the edit is made:
+  interface that stays put while the game moves is trimmed off or blurred, and the
+  screen says what was done ("HUD hidden: trim the top 16 %, blur 2 areas").
+  Uncheck **Hide the game's HUD** to show it again. To adjust by hand, click a shot and use **Trim top / bottom / left /
   right** to cut the strip it sits on; the picture is enlarged just enough to fill
   the frame, in every format. **Use this trim for all footage** applies it to every
   capture. Trimmed strips are also ignored when the editor looks for action.
@@ -382,9 +386,11 @@ Adjusting by hand:
 - If cuts feel off the beat, fix the tempo in Auto Edit: play the music and click
   **Tap** on each beat (four or more times), or press **Half** or **Double** if the
   edit feels twice too busy or too slow. If cuts are on the beat but the title and
-  section changes land on the wrong beat of the bar, change **Bars start**. Then
-  press **Generate again**.
-- If health bars or timers are being mistaken for action, set **Ignore HUD**.
+  section changes land on the wrong beat of the bar, change **Bars start**. The edit
+  is made again by itself when a setting changes (unless you locked or placed
+  clips by hand; then press **Generate again**). These settings are saved with
+  the project, so a new project starts from the defaults.
+- If health bars or timers are being mistaken for action, set **Not action**.
 
 The same from a terminal, for scripts:
 
@@ -528,6 +534,17 @@ badges and their pictures, the legal line, and what exported file names start
 with. Press **Choose...** to import any file from anywhere on the computer.
 Changes show in the preview at once and are saved as you go.
 
+On the simple screen the same settings are behind two buttons:
+
+- **Cards and text...**: the opening studio card (on or off, logo, your own
+  background picture), the music credit (song, artist, album), the text cards
+  shown between shots, and the end card (on or off, how long it holds, the call
+  to action, key art, your own background picture, legal line). **Show in
+  preview** jumps to the card being changed.
+- **Look and sound...**: everything in the Brand tab, including **Backgrounds**
+  (pictures behind the end card and the studio card) and **Stock sounds** (your
+  own whooshes, impacts and risers, used by every project).
+
 Nothing about one particular game is built into the program. To use it for
 another game, change the names and pictures in the Brand tab (or pass
 `--brand another_profile.json`). Exported files start with the game's initials
@@ -557,7 +574,11 @@ supplied. To use your own recordings (WAV, MP3, OGG, FLAC, M4A, any file names):
   and choose one file or several. They are kept with the project.
 - **From a terminal:** `--sound riser=my_build_up.wav` on `new` or `make`, as often
   as needed.
-- **For every project:** put files in `assets/sfx/` with names starting with
+- **For every project, in the editor:** **Look and sound...** (or the Brand tab)
+  has **Stock sounds**: **Add whooshes...**, **Add impacts...**, **Add risers...**.
+  They are saved in the brand profile. A project's own sounds come first, then
+  these, then the `assets/sfx/` folder, then the built-in sound.
+- **For every project, by folder:** put files in `assets/sfx/` with names starting with
   `whoosh`, `impact` or `riser`. A project's own sounds win over these.
 
 Nothing else is needed. Silence at the ends is cut off, the level is matched to

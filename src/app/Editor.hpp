@@ -8,6 +8,7 @@
 #include "app/StudioApp.hpp"
 #include "audio/AudioOutput.hpp"
 #include "core/BrandConfig.hpp"
+#include "analysis/HudDetect.hpp"
 #include "core/EditSession.hpp"
 #include "editor/AutoEditJob.hpp"
 #include "media/MediaInfo.hpp"
@@ -56,7 +57,7 @@ public:
     /// True while the picture changes without the user doing anything
     /// (playback, an edit being built, an export running). Otherwise the
     /// window only needs redrawing when something is clicked or typed.
-    [[nodiscard]] bool animating() const { return playing_ || autoEditWanted_ || autoEdit_.running.load() || exports_.busy(); }
+    [[nodiscard]] bool animating() const { return playing_ || autoEditWanted_ || choicesRemake_ || cardsRemake_ || autoEdit_.running.load() || exports_.busy(); }
 
     [[nodiscard]] const BrandConfig* brand() const { return brand_.ok() ? &*brand_.config : nullptr; }
     [[nodiscard]] std::string windowTitle() const;
@@ -189,7 +190,13 @@ private:
         std::string stage;                  // guarded by mutex
         editor::AutoEditJobResult result;   // written by the worker, read after done
         std::uint64_t seed = 1;
-        std::uint64_t revisionAtStart = 0;
+        // What the edit was made from. Only a change to these makes it stale:
+        // typing a song title while it builds must not throw the work away.
+        std::vector<ProjectSource> sourcesAtStart;
+        std::filesystem::path musicAtStart;
+        std::vector<Clip> clipsAtStart;
+        analysis::HudSuggestion hud;                    // what the worker found, if it looked
+        std::vector<std::filesystem::path> hudLooked;   // the captures it looked through
     };
     AutoEditState autoEdit_;
     int autoProfile_ = 1;       // Trailer
@@ -199,6 +206,15 @@ private:
     int autoBarShift_ = 0;            // 0 to 3 beats
     std::vector<double> tempoTaps_;   // times of recent taps, in seconds
     bool autoStudioCard_ = true;
+    bool autoHideHud_ = true;
+    std::vector<std::filesystem::path> hudLookedIn_;  // captures already searched for a HUD
+    std::string hudNote_;                             // what was hidden, for the screen
+    bool choicesRemake_ = false;         // a setting changed that the automatic edit is made from
+    std::uint64_t choicesChangedTicks_ = 0;
+    EditChoices choicesShown_;  // what the controls above held when last compared with the project
+    [[nodiscard]] EditChoices shownChoices() const;
+    void forgetProjectState();  // another project is coming: nothing of this one may linger
+    void startNewProject();
     std::vector<std::string> autoNotes_;
     bool autoEditWanted_ = false;  // footage or music arrived: build the edit without being asked
     [[nodiscard]] bool cutIsAutomatic() const;  // nothing on the timeline was placed or kept by hand
@@ -222,6 +238,14 @@ private:
     std::uint64_t lastAutosaveTicks_ = 0;
     bool layoutBuilt_ = false;
     bool autoPlay_ = false;
+    bool rendererStale_ = false;  // the brand changed: the preview has to take it in
+    bool showCards_ = false;   // the cards window: opening card, music credit, text cards, end card
+    std::optional<std::filesystem::path> studioLogoSeen_;  // to notice a new studio logo
+    bool cardsRemake_ = false; // a card change the automatic edit has to be made again for
+    void cardsWindow();
+    void hideHudCheckbox();
+    void saveBrandWhenChanged();
+    bool showBrand_ = false;   // the simple screen: the brand settings as a window of their own
     bool fullEditor_ = false;  // false: the simple screen; true: timeline, inspector and the rest
     void makePanel();          // the simple screen's one panel: footage, the edit, export
     void exportBody();         // formats, the Export button and the list of exports

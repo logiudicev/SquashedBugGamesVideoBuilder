@@ -147,8 +147,13 @@ TEST_CASE("footage is never repeated, never unusable, and the best is kept for t
         if (position < 0.25) { earlyIntensity += intensity; ++earlyCount; }
         if (position > 0.75) { lateIntensity += intensity; ++lateCount; }
         // Non-landscape crops are aimed at the action.
-        const double cropWidth = (9.0 / 16.0) / (16.0 / 9.0);
+        const double cropWidth = 1.0 / editor::kTallZoom;
         const Framing vertical = clip.framingFor(AspectClass::Vertical9x16);
+        // Phone-shaped frames are not blown up to fill: a wide, sharp piece over a blurred copy.
+        CHECK(vertical.mode == FramingMode::BlurFit);
+        CHECK(vertical.zoom == editor::kTallZoom);
+        CHECK(clip.framingFor(AspectClass::Square1x1).mode == FramingMode::Fill);
+        CHECK(clip.framingFor(AspectClass::Square1x1).zoom == 1.0);
         if (vertical.follow.empty()) {
             const double aim = std::clamp(a.heroCropCenterOver(clip.sourceIn, length, cropWidth), cropWidth / 2.0, 1.0 - cropWidth / 2.0);
             CHECK(std::fabs(vertical.centerX - aim) < 1e-9);

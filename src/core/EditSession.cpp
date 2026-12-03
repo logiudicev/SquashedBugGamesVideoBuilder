@@ -535,6 +535,44 @@ bool EditSession::setMusicCredit(const MusicCredit& credit, bool coalesce) {
     return commit();
 }
 
+int EditSession::applyHudFix(const EdgeTrim& trim, const std::vector<CoverRect>& covers) {
+    const auto untouched = [](const ProjectSource& source) { return !source.trim.any() && source.covers.empty(); };
+    if ((!trim.any() && covers.empty()) || std::none_of(project_.sources.begin(), project_.sources.end(), untouched)) return 0;
+    begin("Hide the HUD", false);
+    int changed = 0;
+    for (ProjectSource& source : project_.sources) {
+        if (!untouched(source)) continue;  // what the user set by hand stays
+        source.trim = trim;
+        source.covers = covers;
+        ++changed;
+    }
+    return commit() ? changed : 0;
+}
+
+bool EditSession::clearHudFix() {
+    if (std::none_of(project_.sources.begin(), project_.sources.end(),
+                     [](const ProjectSource& source) { return source.trim.any() || !source.covers.empty(); })) {
+        return true;
+    }
+    begin("Show the HUD", false);
+    for (ProjectSource& source : project_.sources) {
+        source.trim = {};
+        source.covers.clear();
+    }
+    return commit();
+}
+
+bool EditSession::setEditChoices(const EditChoices& choices, bool coalesce) {
+    if (project_.edit == choices) return true;
+    if (choices.kind < 0 || choices.kind > 2 || choices.ignoreHud < 0 || choices.ignoreHud > 2 || choices.barShift < 0 ||
+        choices.barShift > 3 || !(choices.seconds >= 0.0 && choices.seconds <= 600.0) || !(choices.bpm >= 0.0 && choices.bpm <= 400.0)) {
+        return false;
+    }
+    begin("Change the automatic edit", coalesce);
+    project_.edit = choices;
+    return commit();
+}
+
 bool EditSession::setName(const std::string& name) {
     begin("Rename project", true);
     project_.name = name;

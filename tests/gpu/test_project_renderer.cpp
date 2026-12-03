@@ -1,6 +1,7 @@
 // End-to-end: a project in, finished pictures and a finished movie out.
 
 #include "media/AudioReader.hpp"
+#include "media/ImageFile.hpp"
 #include "media/MediaInfo.hpp"
 #include "media/TestPattern.hpp"
 #include "render/ProjectRenderer.hpp"
@@ -226,4 +227,72 @@ TEST_CASE("a sound placed on the timeline is heard only where it was placed", "[
     bool told = !missing.empty();
     for (const std::string& warning : second.warnings) told = told || warning.find("gone.wav") != std::string::npos;
     CHECK(told);
+}
+
+TEST_CASE("a running renderer takes in an edit and shows what a new one would", "[render]") {
+    Fixture f;
+    const RenderOptions options = f.options("16x9-1080p");
+    CutRenderer running(f.project, f.brand, options);
+    REQUIRE(running.prepare().empty());
+    media::Image before, updated, fresh;
+    REQUIRE(running.drawFrame(35, before).empty());
+
+    // Text, timing, the end card and the brand's words: nothing new to open.
+    Project edited = f.project;
+    edited.cuts[0].overlays[0].text = "BLOOD";
+    edited.cuts[0].clips[0].durationFrames = 50;
+    edited.cuts[0].endCard.durationFrames = 40;
+    BrandConfig brand = f.brand;
+    brand.gameTitle = "Titans";
+    brand.endCardBackground = f.dir / "missing.png";  // reported, not fatal
+    REQUIRE(running.update(edited, brand));
+    CHECK(running.totalFrames() == 90);
+    for (const std::int64_t frame : {35, 80}) {
+        CAPTURE(frame);
+        REQUIRE(running.drawFrame(frame, updated).empty());
+        RenderReport report;
+        REQUIRE(renderStill(edited, brand, options, frame, fresh, report).empty());
+        REQUIRE(updated.pixels.size() == fresh.pixels.size());
+        CHECK((updated.pixels == fresh.pixels));
+    }
+    REQUIRE(running.drawFrame(35, updated).empty());
+    CHECK((updated.pixels != before.pixels));
+    std::vector<float> sound;
+    CHECK(running.mixAudio(10, sound).empty());
+
+    // Another capture has to be opened: that is a new renderer's job, and
+    // the running one is left exactly as it was.
+    Project other = edited;
+    other.sources.push_back({"more", f.dir / "bars.mp4", false, 1.0, ColorOverride::Auto, RangeOverride::Auto, {}, {}});
+    other.cuts[0].clips[0].source = "more";
+    CHECK_FALSE(running.update(other, brand));
+    other = edited;
+    other.sources[0].colorMatrix = ColorOverride::BT601;
+    CHECK_FALSE(running.update(other, brand));
+    REQUIRE(running.drawFrame(35, fresh).empty());
+    CHECK((fresh.pixels == updated.pixels));
+}
+
+TEST_CASE("the studio's own pictures go behind the end card and the studio card", "[render]") {
+    Fixture f;
+    // A flat magenta picture: nothing else on either card is that color.
+    media::Image magenta(64, 36);
+    for (std::size_t i = 0; i < magenta.pixels.size(); i += 4) {
+        magenta.pixels[i] = 255, magenta.pixels[i + 1] = 0, magenta.pixels[i + 2] = 255, magenta.pixels[i + 3] = 255;
+    }
+    REQUIRE(media::savePng(magenta, f.dir / "back.png").empty());
+    const RenderOptions options = f.options("16x9-1080p");
+    const auto magentaCorners = [](const media::Image& image) {
+        int count = 0;
+        for (const auto& [x, y] : {std::pair{30, 30}, {1890, 30}, {30, 1050}, {1890, 1050}}) count += near(image.at(x, y), 255, 0, 255, 40);
+        return count;
+    };
+    media::Image plain, backed;
+    RenderReport report;
+    REQUIRE(renderStill(f.project, f.brand, options, 110, plain, report).empty());
+    CHECK(magentaCorners(plain) == 0);
+    f.brand.endCardBackground = f.dir / "back.png";
+    REQUIRE(renderStill(f.project, f.brand, options, 110, backed, report).empty());
+    CHECK(magentaCorners(backed) == 4);  // fills the frame, edge to edge
+    CHECK(report.warnings.empty());
 }
