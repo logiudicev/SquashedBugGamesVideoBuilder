@@ -18,6 +18,7 @@ TEST_CASE("preferences survive being saved and read back", "[preferences]") {
     preferences.exportPresets = std::vector<std::string>{"9x16-1080p", "1x1-1080p"};
     preferences.exportDraft = true;
     preferences.exportThumbnail = false;
+    preferences.fullEditor = true;
     REQUIRE_FALSE(savePreferences(preferences, file));
     CHECK(loadPreferences(file) == preferences);
 

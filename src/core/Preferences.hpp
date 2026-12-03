@@ -16,6 +16,8 @@ struct Preferences {
     std::optional<std::vector<std::string>> exportPresets;
     bool exportDraft = false;
     bool exportThumbnail = true;
+    /// False: the simple screen (preview, the automatic edit, export). True: timeline, inspector and all.
+    bool fullEditor = false;
     bool operator==(const Preferences&) const = default;
 };
 

@@ -107,6 +107,7 @@ Editor::Editor(const StudioOptions& options, SDL_Window* window) : options_(opti
         setInterfaceZoom(static_cast<float>(remembered.interfaceZoom));
         exportDraft_ = remembered.exportDraft;
         exportThumbnail_ = remembered.exportThumbnail;
+        fullEditor_ = remembered.fullEditor;
         if (remembered.exportPresets) {
             for (std::size_t i = 0; i < presets.size(); ++i) {
                 exportPresets_[i] = std::find(remembered.exportPresets->begin(), remembered.exportPresets->end(), presets[i].id) != remembered.exportPresets->end();
@@ -124,6 +125,7 @@ Preferences Editor::currentPreferences() const {
     preferences.interfaceZoom = static_cast<double>(std::round(interfaceZoom_ * 10.0f)) / 10.0;
     preferences.exportDraft = exportDraft_;
     preferences.exportThumbnail = exportThumbnail_;
+    preferences.fullEditor = fullEditor_;
     std::vector<std::string> ids;
     const auto presets = outputPresets();
     for (std::size_t i = 0; i < presets.size() && i < exportPresets_.size(); ++i) {
@@ -1832,6 +1834,11 @@ void Editor::inspectorPanel() {
 
 void Editor::exportPanel() {
     ImGui::Begin("Export");
+    exportBody();
+    ImGui::End();
+}
+
+void Editor::exportBody() {
     const auto presets = outputPresets();
     if (ImGui::BeginTable("formats", 2, ImGuiTableFlags_SizingStretchSame)) {
         for (std::size_t i = 0; i < presets.size(); ++i) {
@@ -1904,10 +1911,69 @@ void Editor::exportPanel() {
             ImGui::PopStyleColor();
         }
     }
-    ImGui::End();
 }
 
 // --- automatic edit -----------------------------------------------------------------
+
+void Editor::makePanel() {
+    ImGui::Begin("Trailer");
+    const Project& project = session_.project();
+    const bool running = autoEdit_.running;
+
+    ImGui::SeparatorText("1. Footage and music");
+    if (project.sources.empty()) {
+        ImGui::TextWrapped("Drop your gameplay captures and a song on the window.");
+    } else {
+        ImGui::Text("%d capture%s", static_cast<int>(project.sources.size()), project.sources.size() == 1 ? "" : "s");
+        ImGui::TextWrapped("%s", project.music.empty() ? "No music yet: drop a song for cuts on the beat." : fileLabel(project.music).c_str());
+    }
+    if (ImGui::Button("Add footage...")) showDialog(DialogKind::AddFootage);
+    ImGui::SameLine();
+    if (ImGui::Button("Choose music...")) showDialog(DialogKind::ChooseMusic);
+
+    ImGui::SeparatorText("2. The edit");
+    ImGui::BeginDisabled(running);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::Combo("##kind", &autoProfile_, "Teaser (about 20 s)\0Trailer (about 60 s)\0Loop (about 12 s)\0") && !project.sources.empty()) {
+        startAutoEdit(false);
+    }
+    ImGui::EndDisabled();
+    if (running) {
+        std::string stage;
+        {
+            const std::lock_guard lock(autoEdit_.mutex);
+            stage = autoEdit_.stage;
+        }
+        ImGui::ProgressBar(static_cast<float>(autoEdit_.progress.load()), ImVec2(-FLT_MIN, 0), stage.c_str());
+        if (ImGui::Button("Cancel")) autoEdit_.cancel = true;
+    } else if (!project.sources.empty()) {
+        const Cut& cut = session_.cut();
+        if (cut.clips.empty()) {
+            if (ImGui::Button("Make the edit", ImVec2(-FLT_MIN, 0))) startAutoEdit(false);
+        } else {
+            ImGui::TextDisabled("%d shots, cut to the music", static_cast<int>(cut.clips.size()));
+            if (ImGui::Button("Another version", ImVec2(-FLT_MIN, 0))) startAutoEdit(true);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Different shots, same rhythm. Edit > Undo brings the previous one back.");
+        }
+    }
+    for (const std::string& note : autoNotes_) {
+        ImGui::PushStyleColor(ImGuiCol_Text, kWarnColor);
+        ImGui::TextWrapped("%s", note.c_str());
+        ImGui::PopStyleColor();
+    }
+
+    ImGui::SeparatorText("3. Export");
+    exportBody();
+
+    ImGui::Separator();
+    if (ImGui::Button("Fine-tune in the full editor", ImVec2(-FLT_MIN, 0))) {
+        fullEditor_ = true;
+        layoutBuilt_ = false;
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Timeline, text, sounds, colors and fonts.\nView > Full editor switches back.");
+    ImGui::End();
+}
+
 
 void Editor::startAutoEdit(bool newSeed) {
     if (autoEdit_.running) return;
@@ -2182,6 +2248,10 @@ void Editor::menuBar(const char* rendererName, bool& quit) {
             if (ImGui::MenuItem("Normal text size", "Ctrl 0", false, interfaceZoom_ != 1.0f)) setInterfaceZoom(1.0f);
             ImGui::Separator();
         }
+        if (ImGui::MenuItem("Full editor (timeline, inspector, brand)", nullptr, fullEditor_)) {
+            fullEditor_ = !fullEditor_;
+            layoutBuilt_ = false;
+        }
         if (ImGui::MenuItem("Reset layout")) layoutBuilt_ = false;
         ImGui::MenuItem("System check", nullptr, &showChecks_);
         ImGui::MenuItem("Keyboard and mouse shortcuts", "F1", &showShortcuts_);
@@ -2372,24 +2442,35 @@ void Editor::frame(const char* rendererName, bool& quit) {
         ImGui::DockBuilderAddNode(dockspace, ImGuiDockNodeFlags_DockSpace);
         ImGui::DockBuilderSetNodeSize(dockspace, ImGui::GetMainViewport()->WorkSize);
         ImGuiID center = dockspace;
-        const ImGuiID right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.26f, nullptr, &center);
-        const ImGuiID bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.24f, nullptr, &center);
-        ImGuiID rightTop = right;
-        const ImGuiID rightBottom = ImGui::DockBuilderSplitNode(rightTop, ImGuiDir_Down, 0.36f, nullptr, &rightTop);
-        ImGui::DockBuilderDockWindow("Preview", center);
-        ImGui::DockBuilderDockWindow("Timeline", bottom);
-        ImGui::DockBuilderDockWindow("Auto Edit", rightTop);
-        ImGui::DockBuilderDockWindow("Brand", rightTop);
-        ImGui::DockBuilderDockWindow("Inspector", rightTop);
-        ImGui::DockBuilderDockWindow("Export", rightBottom);
+        if (fullEditor_) {
+            const ImGuiID right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.26f, nullptr, &center);
+            const ImGuiID bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.24f, nullptr, &center);
+            ImGuiID rightTop = right;
+            const ImGuiID rightBottom = ImGui::DockBuilderSplitNode(rightTop, ImGuiDir_Down, 0.36f, nullptr, &rightTop);
+            ImGui::DockBuilderDockWindow("Preview", center);
+            ImGui::DockBuilderDockWindow("Timeline", bottom);
+            ImGui::DockBuilderDockWindow("Auto Edit", rightTop);
+            ImGui::DockBuilderDockWindow("Brand", rightTop);
+            ImGui::DockBuilderDockWindow("Inspector", rightTop);
+            ImGui::DockBuilderDockWindow("Export", rightBottom);
+        } else {
+            // The simple screen: the picture, and one panel that makes the trailer.
+            const ImGuiID right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.24f, nullptr, &center);
+            ImGui::DockBuilderDockWindow("Preview", center);
+            ImGui::DockBuilderDockWindow("Trailer", right);
+        }
         ImGui::DockBuilderFinish(dockspace);
     }
     previewPanel();
-    timelinePanel();
-    inspectorPanel();
-    autoEditPanel();
-    brandPanel();
-    exportPanel();
+    if (fullEditor_) {
+        timelinePanel();
+        inspectorPanel();
+        autoEditPanel();
+        brandPanel();
+        exportPanel();
+    } else {
+        makePanel();
+    }
     checksWindow();
     shortcutsWindow();
     popups(quit);

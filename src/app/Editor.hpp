@@ -222,6 +222,9 @@ private:
     std::uint64_t lastAutosaveTicks_ = 0;
     bool layoutBuilt_ = false;
     bool autoPlay_ = false;
+    bool fullEditor_ = false;  // false: the simple screen; true: timeline, inspector and the rest
+    void makePanel();          // the simple screen's one panel: footage, the edit, export
+    void exportBody();         // formats, the Export button and the list of exports
     std::map<std::string, media::ProbeResult> probes_;
 };
 
