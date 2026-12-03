@@ -1056,10 +1056,12 @@ private:
             compositor_.drawBlurredBackground(backdrop_->gpu, {static_cast<float>(crop.x), static_cast<float>(crop.y), static_cast<float>(crop.width), static_cast<float>(crop.height)},
                                               0.20f);
         }
-        // Darken further for contrast behind the type.
-        compositor_.drawFill({0, 0, w, h}, {0, 0, 0, keyArt ? 0.30f : 0.45f});
+        // Darken further for contrast behind the type. The studio's own
+        // background is shown as it was made: barely darkened, no glow.
+        const bool ownBackground = endCardBackground_.valid();
+        compositor_.drawFill({0, 0, w, h}, {0, 0, 0, ownBackground ? 0.12f : keyArt ? 0.30f : 0.45f});
         const int glowTop = static_cast<int>(h * 0.50f);
-        for (int row = glowTop; row < height_; row += 2) {
+        for (int row = ownBackground ? height_ : glowTop; row < height_; row += 2) {
             const float t = static_cast<float>(row - glowTop) / static_cast<float>(height_ - glowTop);
             compositor_.drawFill({0, static_cast<float>(row), w, static_cast<float>(std::min(2, height_ - row))},
                                  toRgba(brand_.primary, 0.38f * t * t * appear));

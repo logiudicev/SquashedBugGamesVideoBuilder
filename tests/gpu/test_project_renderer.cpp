@@ -1,6 +1,7 @@
 // End-to-end: a project in, finished pictures and a finished movie out.
 
 #include "media/AudioReader.hpp"
+#include "media/ImageFile.hpp"
 #include "media/MediaInfo.hpp"
 #include "media/TestPattern.hpp"
 #include "render/ProjectRenderer.hpp"
@@ -270,4 +271,28 @@ TEST_CASE("a running renderer takes in an edit and shows what a new one would", 
     CHECK_FALSE(running.update(other, brand));
     REQUIRE(running.drawFrame(35, fresh).empty());
     CHECK((fresh.pixels == updated.pixels));
+}
+
+TEST_CASE("the studio's own pictures go behind the end card and the studio card", "[render]") {
+    Fixture f;
+    // A flat magenta picture: nothing else on either card is that color.
+    media::Image magenta(64, 36);
+    for (std::size_t i = 0; i < magenta.pixels.size(); i += 4) {
+        magenta.pixels[i] = 255, magenta.pixels[i + 1] = 0, magenta.pixels[i + 2] = 255, magenta.pixels[i + 3] = 255;
+    }
+    REQUIRE(media::savePng(magenta, f.dir / "back.png").empty());
+    const RenderOptions options = f.options("16x9-1080p");
+    const auto magentaCorners = [](const media::Image& image) {
+        int count = 0;
+        for (const auto& [x, y] : {std::pair{30, 30}, {1890, 30}, {30, 1050}, {1890, 1050}}) count += near(image.at(x, y), 255, 0, 255, 40);
+        return count;
+    };
+    media::Image plain, backed;
+    RenderReport report;
+    REQUIRE(renderStill(f.project, f.brand, options, 110, plain, report).empty());
+    CHECK(magentaCorners(plain) == 0);
+    f.brand.endCardBackground = f.dir / "back.png";
+    REQUIRE(renderStill(f.project, f.brand, options, 110, backed, report).empty());
+    CHECK(magentaCorners(backed) == 4);  // fills the frame, edge to edge
+    CHECK(report.warnings.empty());
 }

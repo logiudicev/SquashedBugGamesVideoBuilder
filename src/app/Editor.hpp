@@ -57,7 +57,7 @@ public:
     /// True while the picture changes without the user doing anything
     /// (playback, an edit being built, an export running). Otherwise the
     /// window only needs redrawing when something is clicked or typed.
-    [[nodiscard]] bool animating() const { return playing_ || autoEditWanted_ || autoEdit_.running.load() || exports_.busy(); }
+    [[nodiscard]] bool animating() const { return playing_ || autoEditWanted_ || choicesRemake_ || cardsRemake_ || autoEdit_.running.load() || exports_.busy(); }
 
     [[nodiscard]] const BrandConfig* brand() const { return brand_.ok() ? &*brand_.config : nullptr; }
     [[nodiscard]] std::string windowTitle() const;
@@ -209,6 +209,8 @@ private:
     bool autoHideHud_ = true;
     std::vector<std::filesystem::path> hudLookedIn_;  // captures already searched for a HUD
     std::string hudNote_;                             // what was hidden, for the screen
+    bool choicesRemake_ = false;         // a setting changed that the automatic edit is made from
+    std::uint64_t choicesChangedTicks_ = 0;
     EditChoices choicesShown_;  // what the controls above held when last compared with the project
     [[nodiscard]] EditChoices shownChoices() const;
     void forgetProjectState();  // another project is coming: nothing of this one may linger

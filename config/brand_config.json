@@ -16,7 +16,7 @@
   ],
   "default_call_to_action": 0,
   "feature_callouts": [
-    "BRUTAL 2.5D COMBATxy",
+    "BRUTAL 2.5D COMBAT",
     "GORE & SLICING SYSTEM",
     "ORIGINAL HEAVY METAL SOUNDTRACK"
   ],
@@ -55,16 +55,7 @@
   "default_lut": "",
   "end_card": {
     "hold_seconds": 3.5,
-    "legal_line": "",
-    "background": ""
-  },
-  "studio_card": {
-    "background": ""
-  },
-  "sounds": {
-    "impact": [],
-    "riser": [],
-    "whoosh": []
+    "legal_line": ""
   },
   "export": {
     "file_prefix": ""

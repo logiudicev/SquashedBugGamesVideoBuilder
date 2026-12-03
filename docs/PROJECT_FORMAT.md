@@ -73,6 +73,7 @@ tbr_studio render trailer.tbrproj frame.png --preset 16x9-2160p --still 45
 | `seed` | Seed for the automatic editor | `1` |
 | `mix` | `game_sound_gain_db`, `effects_gain_db` and `sounds_gain_db` (-96 to 24): overall levels for the captures' own sound, for the trailer effects and for your own sounds on the timeline, on top of each item's own level. `mute_music`, `mute_game_sound`, `mute_effects`, `mute_sounds` (true or false) silence a part, in exports too | `0` each, nothing muted |
 | `music` | `file`, `gain_db`, `in_ticks` (where in the track the edit starts), and `credit`: `{"show", "title", "artist", "album"}`, shown in the bottom-left corner for five seconds near the start | none |
+| `auto_edit` | How the automatic edit is made for this project: `kind` (0 teaser, 1 trailer, 2 loop), `seconds` (length; 0 = usual for the kind), `ignore_hud` (parts of the screen not judged as action: 0 none, 1 bars at top and bottom, 2 corners), `bpm` (0 = found from the music), `bar_shift` (0 to 3 beats), `studio_card` (open with the studio card), `hide_hud` (find the game's fixed interface and trim or blur it). Written only when something differs from the defaults | kind 1, the rest 0, both switches on |
 | `sounds` | Your own effect sounds: a list of `{"kind": "whoosh" / "impact" / "riser", "file"}`. Several of a kind are rotated through; a kind with none uses the shared folder or the built-in sound | none |
 | `sources` | The capture files | |
 | `cuts` | The edits. A project can hold several, for example a trailer and a short loop | |

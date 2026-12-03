@@ -316,6 +316,7 @@ void Editor::forgetProjectState() {
     autoEdit_.done = false;
     autoEditWanted_ = false;
     cardsRemake_ = false;
+    choicesRemake_ = false;
     autoNotes_.clear();
     hudNote_.clear();
     hudLookedIn_.clear();
@@ -1724,6 +1725,14 @@ void Editor::brandPanel() {
             lines.erase(lines.begin() + static_cast<std::ptrdiff_t>(*remove));
             if (chosen && *chosen >= lines.size()) *chosen = lines.empty() ? 0 : lines.size() - 1;
             if (chosen && *remove < *chosen) --*chosen;
+            if (chosen) {
+                // The open project names its call to action by position: keep it on the same words.
+                EndCard card = session_.cut().endCard;
+                const int gone = static_cast<int>(*remove);
+                if (card.callToAction == gone) card.callToAction = -1;
+                else if (card.callToAction > gone) --card.callToAction;
+                session_.setEndCard(card);
+            }
             changed = true;
         }
         if (ImGui::Button(addLabel)) lines.emplace_back(fresh), changed = true;
@@ -2164,9 +2173,7 @@ void Editor::makePanel() {
     ImGui::SeparatorText("2. The edit");
     ImGui::BeginDisabled(running);
     ImGui::SetNextItemWidth(-FLT_MIN);
-    if (ImGui::Combo("##kind", &autoProfile_, "Teaser (about 20 s)\0Trailer (about 60 s)\0Loop (about 12 s)\0") && !project.sources.empty()) {
-        startAutoEdit(false);
-    }
+    ImGui::Combo("##kind", &autoProfile_, "Teaser (about 20 s)\0Trailer (about 60 s)\0Loop (about 12 s)\0");
     ImGui::EndDisabled();
     if (running) {
         std::string stage;
@@ -2356,7 +2363,7 @@ void Editor::autoEditPanel() {
     ImGui::BeginDisabled(running);
     ImGui::Combo("Kind", &autoProfile_, "Teaser (about 20 s)\0Trailer (about 60 s)\0Loop (about 12 s)\0");
     ImGui::SliderFloat("Length", &autoLength_, 0.0f, 120.0f, autoLength_ <= 0.0f ? "usual for this kind" : "%.0f s");
-    ImGui::Combo("Ignore HUD", &autoMask_, "Nothing\0Bars at top and bottom\0The four corners\0");
+    ImGui::Combo("Not action", &autoMask_, "Nothing\0Bars at top and bottom\0The four corners\0");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Parts of the screen to disregard when judging how much is happening,\nso health bars and timers do not count as action.");
     hideHudCheckbox();
     ImGui::Checkbox("Open with the studio card", &autoStudioCard_);
@@ -2784,10 +2791,23 @@ void Editor::frame(const char* rendererName, bool& quit) {
     if (showCards_) cardsWindow();
     saveBrandWhenChanged();
     if (const EditChoices now = shownChoices(); now != choicesShown_) {
+        // The HUD checkbox takes care of itself; everything else changes the cut.
+        EditChoices exceptHud = now;
+        exceptHud.hideHud = choicesShown_.hideHud;
+        if (exceptHud != choicesShown_) {
+            choicesRemake_ = true;
+            choicesChangedTicks_ = SDL_GetTicks();
+        }
         choicesShown_ = now;
         session_.setEditChoices(now, true);
         // A float slider cannot hold every number the file can.
         if (session_.project().edit != now) choicesShown_ = session_.project().edit;
+    }
+    // A new kind, length or tempo is a new edit, made without being asked
+    // once the control is let go (and a run of tempo taps has ended).
+    if (choicesRemake_ && !ImGui::IsAnyItemActive() && !autoEdit_.running && SDL_GetTicks() - choicesChangedTicks_ > 700) {
+        choicesRemake_ = false;
+        if (!session_.project().sources.empty() && cutIsAutomatic()) autoEditWanted_ = true;
     }
     // The words on the text cards are part of the edit: once the typing
     // stops, the automatic edit is made again with them.
