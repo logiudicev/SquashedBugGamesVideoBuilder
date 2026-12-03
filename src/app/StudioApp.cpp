@@ -1,6 +1,7 @@
 #include "app/StudioApp.hpp"
 
 #include "app/Editor.hpp"
+#include "core/AutoreleasePool.hpp"
 #include "core/BrandConfig.hpp"
 #include "core/Log.hpp"
 #include "core/OutputPreset.hpp"
@@ -196,6 +197,7 @@ int runStudio(const StudioOptions& options) {
         bool screenshotRequested = false;
         float appliedZoom = 1.0f;
         while (!quit) {
+            const AutoreleasePool framePool;  // macOS: free this frame's system objects
             SDL_Event event;
             while (SDL_PollEvent(&event)) {
                 ImGui_ImplSDL3_ProcessEvent(&event);
