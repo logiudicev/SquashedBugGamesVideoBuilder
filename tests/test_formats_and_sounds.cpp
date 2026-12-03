@@ -123,8 +123,12 @@ TEST_CASE("a project keeps its own effect sounds", "[project][sound]") {
     const ProjectLoadResult loaded = loadProject(folder / "p.tbrproj");
     REQUIRE(loaded.ok());
     CHECK(loaded.project->sounds == session.project().sounds);
-    std::ifstream in(folder / "p.tbrproj");
-    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::string text;
+    {
+        // Closed again before the folder is removed: Windows will not delete an open file.
+        std::ifstream in(folder / "p.tbrproj");
+        text.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    }
     CHECK(text.find("\"file\": \"Big Boom.wav\"") != std::string::npos);
     CHECK(text.find("\"kind\": \"riser\"") != std::string::npos);
 
