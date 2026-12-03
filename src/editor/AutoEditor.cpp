@@ -417,13 +417,17 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
         // The clip's own sound cannot follow a change of speed; the music carries it.
         if (ramp.enabled) clip.gameAudioMuted = true;
         // Aim every non-landscape crop at the action, away from the very edge.
-        double x = 0.5, y = 0.5;
-        sources[chosen.source].analysis->centerOver(bestIn, length, x, y);
-        Framing framing;
-        framing.mode = FramingMode::Fill;
-        framing.centerX = std::clamp(x, 0.15, 0.85);
-        framing.centerY = 0.5;
-        for (const char* shape : {"9:16", "1:1", "4:5"}) clip.framing[shape] = framing;
+        // Each shape keeps a different share of the width, so each is aimed
+        // on its own: the crop that holds the most of the action. (Captures
+        // are taken to be 16:9; for other shapes the aim is still sensible.)
+        for (const auto& [shape, aspect] : {std::pair{"9:16", 9.0 / 16.0}, std::pair{"1:1", 1.0}, std::pair{"4:5", 4.0 / 5.0}}) {
+            const double cropWidth = aspect / (16.0 / 9.0);
+            Framing framing;
+            framing.mode = FramingMode::Fill;
+            framing.centerX = std::clamp(sources[chosen.source].analysis->heroCropCenterOver(bestIn, length, cropWidth), cropWidth / 2.0, 1.0 - cropWidth / 2.0);
+            framing.centerY = 0.5;
+            clip.framing[shape] = framing;
+        }
     }
 
     // --- assemble: clips end to end; an unfilled slot is absorbed by its neighbor --------

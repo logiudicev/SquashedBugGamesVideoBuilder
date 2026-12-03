@@ -50,7 +50,7 @@ What you can run today:
 | --- | --- |
 | `tbr_studio [project.tbrproj]` | Opens the editor |
 | `tbr_studio new <project.tbrproj> <captures...> <music>` | Creates a project from files |
-| `tbr_studio moments <capture.mp4>` | Shows what the automatic editor sees in a capture: its best moments, and for every quarter second the score, movement, camera travel, flashes and sound hits. Fights score high; running across the level (steady camera travel) is marked down |
+| `tbr_studio moments <capture.mp4>` | Shows what the automatic editor sees in a capture: its best moments, and for every quarter second the score, movement, camera travel, flashes and sound hits. Fights score high; running across the level (steady camera travel) is marked down. It also says where on screen the hero usually is, which is where vertical crops are kept |
 | `tbr_studio autoedit <project.tbrproj> --profile trailer` | Builds the edit automatically (`teaser`, `trailer` or `loop`; `--seed` for another version; `--hud bars` to ignore HUD areas) |
 | `tbr_studio --doctor` | Checks every library, encoder, decoder, bundled font and the brand profile |
 | `tbr_studio --doctor --gpu` | Also starts the GPU backend and renders a 3840x2160 16-bit frame offscreen, the path 4K export will use |

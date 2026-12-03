@@ -302,3 +302,74 @@ TEST_CASE("running across the level is told apart from a fight", "[footage]") {
     CHECK(moments[0].peak >= Time::fromSeconds(3));
     CHECK(moments[1].peak >= Time::fromSeconds(3));
 }
+
+TEST_CASE("a crop is aimed at the busier group, not at the gap between two", "[footage]") {
+    FootageAnalysis a;
+    a.windows.resize(8);
+    for (FootageWindow& w : a.windows) {
+        w.motion = 0.8f;
+        // A fighter at about 0.34 the whole time, and something smaller far right.
+        w.columns[5] = 0.7f;
+        w.columns[14] = 0.3f;
+        w.centerX = 0.7f * 0.34f + 0.3f * 0.91f;
+    }
+    const Time whole = a.duration();
+    // The average lands between the two, where a narrow crop would show neither.
+    double x = 0, y = 0;
+    a.centerOver(Time{}, whole, x, y);
+    CHECK(x > 0.45);
+    CHECK(x < 0.6);
+    // The crop frames the fighter.
+    const double narrow = a.cropCenterOver(Time{}, whole, 0.316);
+    CHECK(narrow > 0.25);
+    CHECK(narrow < 0.43);
+    // A crop wide enough for both takes both.
+    const double wide = a.cropCenterOver(Time{}, whole, 0.75);
+    CHECK(wide > 0.5);
+    // One loud window on the far side does not pull the crop off the fighter.
+    a.windows[3].columns = {};
+    a.windows[3].columns[15] = 1.0f;
+    a.windows[3].motion = 1.0f;
+    const double after = a.cropCenterOver(Time{}, whole, 0.316);
+    CHECK(after < 0.43);
+    // Nothing moving, or a crop of the full width: the middle.
+    CHECK(FootageAnalysis{}.cropCenterOver(Time{}, whole, 0.316) == 0.5);
+    CHECK(a.cropCenterOver(Time{}, whole, 1.0) == 0.5);
+}
+
+TEST_CASE("crops stay with the hero where the game keeps one place for them", "[footage]") {
+    FootageAnalysis a;
+    a.windows.resize(40);
+    for (std::size_t i = 0; i < a.windows.size(); ++i) {
+        FootageWindow& w = a.windows[i];
+        w.motion = 0.6f;
+        // The hero, always near the middle; enemies come and go everywhere else.
+        w.columns[7] = 0.2f;
+        w.columns[8] = 0.2f;
+        w.columns[(i * 5) % 16] += 0.6f;
+    }
+    const std::optional<double> hero = a.heroPosition();
+    REQUIRE(hero);
+    CHECK(*hero > 0.45);
+    CHECK(*hero < 0.58);
+    // A shot whose loudest movement is far to one side still keeps the hero in the crop.
+    for (std::size_t i = 4; i < 8; ++i) {
+        a.windows[i].columns = {};
+        a.windows[i].columns[7] = 0.1f;
+        a.windows[i].columns[8] = 0.1f;
+        a.windows[i].columns[14] = 0.8f;
+    }
+    const double cropWidth = 0.316;
+    const Time start = a.windowLength * 4, length = a.windowLength * 4;
+    CHECK(a.cropCenterOver(start, length, cropWidth) > 0.75);  // the action alone would leave the hero out
+    const double aim = a.heroCropCenterOver(start, length, cropWidth);
+    CHECK(aim > *hero);                         // it leans toward the action...
+    CHECK(aim <= *hero + 0.2 * cropWidth + 1e-9);  // ...but the hero stays in the middle of the crop
+
+    // A capture with movement spread evenly has no such place, and crops follow the action.
+    FootageAnalysis even;
+    even.windows.resize(16);
+    for (std::size_t i = 0; i < even.windows.size(); ++i) even.windows[i].columns[i] = 1.0f;
+    CHECK_FALSE(even.heroPosition());
+    CHECK(even.heroCropCenterOver(Time{}, even.windowLength, cropWidth) == even.cropCenterOver(Time{}, even.windowLength, cropWidth));
+}

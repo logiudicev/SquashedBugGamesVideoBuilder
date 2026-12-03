@@ -14,6 +14,8 @@
 #include "core/BrandConfig.hpp"
 #include "core/Project.hpp"
 #include "analysis/FootageAnalysis.hpp"
+
+#include <array>
 #include "analysis/HudDetect.hpp"
 #include "app/MakeAll.hpp"
 #include "core/ExportReport.hpp"
@@ -624,6 +626,24 @@ int main(int argc, char** argv) {
         for (const tbr::analysis::Moment& moment : tbr::analysis::findMoments(footage, tbr::Time::fromSecondsRounded(1.0))) {
             std::printf("  %7.2f s   score %.2f\n", moment.peak.seconds(), moment.score);
             if (++shown == 12) break;
+        }
+        {
+            // Where the movement is, left to right, over the whole capture.
+            std::array<double, 16> strips{};
+            for (const tbr::analysis::FootageWindow& w : footage.windows) {
+                if (!w.usable) continue;
+                for (std::size_t i = 0; i < strips.size(); ++i) strips[i] += static_cast<double>(w.columns[i]);
+            }
+            double total = 0;
+            for (const double v : strips) total += v;
+            std::printf("\nWhere the movement is, left to right (percent):\n ");
+            for (const double v : strips) std::printf(" %2.0f", total > 0 ? 100.0 * v / total : 0.0);
+            std::printf("\n");
+            if (const auto hero = footage.heroPosition()) {
+                std::printf("The hero is usually %.0f%% of the way across; vertical crops stay close to that.\n", 100.0 * *hero);
+            } else {
+                std::printf("No part of the picture stands out as the hero's place; crops follow the action.\n");
+            }
         }
         std::printf("\n   time  score  movement  travel  flash  sound\n");
         for (std::size_t i = 0; i < footage.windows.size(); ++i) {

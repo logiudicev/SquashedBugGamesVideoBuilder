@@ -26,6 +26,7 @@ constexpr double kFullTravel = 3.0;     // this much shift per picture is plain 
 /// Raw measurements for one window, before scaling to 0..1.
 struct Raw {
     double motion = 0, flash = 0, sound = 0, weightX = 0, weightY = 0, weight = 0, brightness = 0, contrast = 0, shift = 0;
+    std::array<double, 16> columns{};
     int pictures = 0;
 };
 
@@ -110,6 +111,85 @@ void FootageAnalysis::centerOver(Time start, Time length, double& x, double& y) 
     }
     x = sumX / weight;
     y = sumY / weight;
+}
+
+double FootageAnalysis::cropCenterOver(Time start, Time length, double cropWidth) const {
+    if (windows.empty() || length <= Time{} || cropWidth >= 1.0) return 0.5;
+    cropWidth = std::max(cropWidth, 0.05);
+    const std::size_t first = windowAt(start), last = windowAt(start + length - Time{1});
+    constexpr std::size_t kStrips = 16;
+    // Add the strips up over the range. Each window counts by how much moves
+    // in it, but no window counts for much more than another: one explosion
+    // must not outvote the fighter who is there the whole time.
+    std::array<double, kStrips> strips{};
+    double total = 0;
+    for (std::size_t i = first; i <= last; ++i) {
+        const double weight = 0.25 + 0.75 * windows[i].motion;
+        for (std::size_t s = 0; s < kStrips; ++s) strips[s] += windows[i].columns[s] * weight;
+    }
+    // Games keep the hero near the middle: lean that way a little.
+    for (std::size_t s = 0; s < kStrips; ++s) {
+        const double x = (static_cast<double>(s) + 0.5) / kStrips;
+        strips[s] *= 1.0 - 0.5 * std::fabs(x - 0.5);
+        total += strips[s];
+    }
+    if (total <= 0.0) return 0.5;
+    // Movement inside a crop from `left` to `left + cropWidth`, strips counted in part.
+    const auto inside = [&](double left) {
+        double sum = 0;
+        for (std::size_t s = 0; s < kStrips; ++s) {
+            const double a = static_cast<double>(s) / kStrips, b = static_cast<double>(s + 1) / kStrips;
+            const double overlap = std::min(b, left + cropWidth) - std::max(a, left);
+            if (overlap > 0) sum += strips[s] * overlap * kStrips;
+        }
+        return sum;
+    };
+    constexpr int kSteps = 96;
+    double best = -1.0;
+    for (int i = 0; i <= kSteps; ++i) best = std::max(best, inside((1.0 - cropWidth) * i / kSteps));
+    // Several positions hold nearly everything; take the middle of them, so
+    // the action sits in the middle of the crop and not against its edge.
+    double sum = 0;
+    int count = 0;
+    for (int i = 0; i <= kSteps; ++i) {
+        const double left = (1.0 - cropWidth) * i / kSteps;
+        if (inside(left) >= best * 0.97) sum += left, ++count;
+    }
+    return sum / count + cropWidth / 2.0;
+}
+
+std::optional<double> FootageAnalysis::heroPosition() const {
+    constexpr std::size_t kStrips = 16;
+    std::array<double, kStrips> strips{};
+    double total = 0;
+    for (const FootageWindow& w : windows) {
+        if (!w.usable) continue;
+        for (std::size_t s = 0; s < kStrips; ++s) strips[s] += w.columns[s], total += w.columns[s];
+    }
+    if (total <= 0.0) return std::nullopt;
+    // The busiest pair of neighboring strips.
+    std::size_t best = 0;
+    for (std::size_t s = 0; s + 1 < kStrips; ++s) {
+        if (strips[s] + strips[s + 1] > strips[best] + strips[best + 1]) best = s;
+    }
+    // It must stand out: an even spread would give each pair an eighth.
+    if ((strips[best] + strips[best + 1]) / total < 0.18) return std::nullopt;
+    // Its center of weight, with one strip of margin on each side.
+    double sum = 0, weight = 0;
+    for (std::size_t s = best > 0 ? best - 1 : 0; s <= std::min(kStrips - 1, best + 2); ++s) {
+        sum += strips[s] * (static_cast<double>(s) + 0.5) / kStrips;
+        weight += strips[s];
+    }
+    return sum / weight;
+}
+
+double FootageAnalysis::heroCropCenterOver(Time start, Time length, double cropWidth) const {
+    const double action = cropCenterOver(start, length, cropWidth);
+    const std::optional<double> hero = heroPosition();
+    if (!hero || cropWidth >= 1.0) return action;
+    // Lean toward the action, but keep the hero within the middle of the crop.
+    const double reach = 0.2 * cropWidth;
+    return std::clamp(action, *hero - reach, *hero + reach);
 }
 
 std::vector<Moment> findMoments(const FootageAnalysis& analysis, Time minimumGap) {
@@ -289,6 +369,7 @@ AnalyzeResult analyzeFootage(const fs::path& file, const AnalyzeOptions& options
                     const int d = std::abs(static_cast<int>(luma[i]) - static_cast<int>(previous[j]));
                     if (d < 6) continue;  // below this is compression noise
                     change += d;
+                    w.columns[static_cast<std::size_t>(x * 16 / kWidth)] += d;
                     wx += d * (x + 0.5);
                     wy += d * (y + 0.5);
                 }
@@ -363,6 +444,7 @@ AnalyzeResult analyzeFootage(const fs::path& file, const AnalyzeOptions& options
         out.travel = static_cast<float>(std::clamp(w.shift / kFullTravel, 0.0, 1.0));
         out.brightness = static_cast<float>(w.brightness);
         if (w.weight > 0) {
+            for (std::size_t s = 0; s < out.columns.size(); ++s) out.columns[s] = static_cast<float>(w.columns[s] / w.weight);
             out.centerX = static_cast<float>(std::clamp(w.weightX / w.weight, 0.0, 1.0));
             out.centerY = static_cast<float>(std::clamp(w.weightY / w.weight, 0.0, 1.0));
         }
@@ -412,6 +494,7 @@ std::string analysisToJson(const FootageAnalysis& analysis) {
     root["windows"] = nlohmann::ordered_json::array();
     for (const FootageWindow& w : analysis.windows) {
         root["windows"].push_back({w.motion, w.flash, w.sound, w.intensity, w.centerX, w.centerY, w.brightness, w.usable ? 1 : 0, w.travel});
+        for (const float share : w.columns) root["windows"].back().push_back(share);
     }
     return root.dump();
 }
@@ -441,6 +524,7 @@ AnalyzeResult analysisFromJson(std::string_view text) {
             w.brightness = row.at(6).get<float>();
             w.usable = row.at(7).get<int>() != 0;
             w.travel = row.at(8).get<float>();
+            for (std::size_t s = 0; s < w.columns.size(); ++s) w.columns[s] = row.at(9 + s).get<float>();
             analysis.windows.push_back(w);
         }
         result.analysis = std::move(analysis);
