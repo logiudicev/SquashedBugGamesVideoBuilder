@@ -142,7 +142,8 @@ that is wider than the safe area is shrunk to fit. Overlays fade in and out over
 
 ### Sound effect
 
-Listed under `sound_effects` in a cut. The sounds are synthesized by the program.
+Listed under `sound_effects` in a cut. Each plays one of the project's own `sounds` of
+its kind if there are any, and otherwise a sound synthesized by the program.
 
 | Key | Meaning | Default |
 | --- | --- | --- |
@@ -155,6 +156,21 @@ Listed under `sound_effects` in a cut. The sounds are synthesized by the program
 On export the whole sound track (music, clip sound, effects) is normalized to
 -14 LUFS with a true-peak ceiling of -1 dBTP. Music dips by up to 6 dB under effects
 and fades over the last second and a half.
+
+### Sound on the timeline
+
+Listed under `audio_clips` in a cut: any sound file of your own (a voice-over, a
+stinger, a one-off effect), played at normal speed from its beginning. They may
+overlap each other. At most 64 in a cut.
+
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `id` | Required, unique within the cut | |
+| `file` | The sound file, relative to the project. Required | |
+| `timeline_frame` | Where it starts | `0` |
+| `duration_frames` | How much of the file is played. Required, at least 1 | |
+| `gain_db` | Level, -60 to 24 | `0` |
+| `duck_music` | Lower the music while it plays, as under an effect | `true` |
 
 ### End card
 

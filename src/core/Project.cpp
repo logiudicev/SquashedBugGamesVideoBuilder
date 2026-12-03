@@ -177,6 +177,19 @@ Cut readCut(const Node& node, const fs::path& baseDir) {
         effect.locked = item.boolean("locked", false);
         cut.soundEffects.push_back(std::move(effect));
     });
+    node.each("audio_clips", [&](const Node& item) {
+        item.requireObject();
+        AudioClip clip;
+        clip.id = readId(item);
+        const std::string file = item.string("file");
+        if (file.empty()) item.at("file").fail("must not be empty");
+        clip.file = resolvePath(file, baseDir);
+        clip.timelineFrame = item.integer("timeline_frame", 0, kMaxFrames);
+        clip.durationFrames = item.integer("duration_frames", 1, kMaxFrames);
+        clip.gainDb = item.number("gain_db", -60.0, 24.0, 0.0);
+        clip.duckMusic = item.boolean("duck_music", true);
+        cut.audioClips.push_back(std::move(clip));
+    });
     if (node.has("end_card")) {
         const Node card = node.at("end_card");
         card.requireObject();
@@ -477,6 +490,17 @@ std::string validateProject(const Project& project) {
             if (effect.timelineFrame < 0) return where + ".timeline_frame must not be negative";
             if (!(effect.gainDb >= -60.0 && effect.gainDb <= 12.0)) return where + ".gain_db must be between -60 and 12";
         }
+        if (cut.audioClips.size() > kMaxAudioClips) return cutWhere + " may hold at most " + std::to_string(kMaxAudioClips) + " audio clips";
+        for (std::size_t i = 0; i < cut.audioClips.size(); ++i) {
+            const AudioClip& clip = cut.audioClips[i];
+            const std::string where = cutWhere + ".audio_clips[" + std::to_string(i) + "]";
+            if (clip.id.empty()) return where + ".id must not be empty";
+            if (!itemIds.insert(clip.id).second) return where + ".id \"" + clip.id + "\" is used twice in this cut";
+            if (clip.file.empty()) return where + ".file must not be empty";
+            if (clip.timelineFrame < 0) return where + ".timeline_frame must not be negative";
+            if (clip.durationFrames < 1) return where + ".duration_frames must be at least 1";
+            if (!(clip.gainDb >= -60.0 && clip.gainDb <= 24.0)) return where + ".gain_db must be between -60 and 24";
+        }
         if (cut.endCard.enabled && cut.endCard.durationFrames < 1) return cutWhere + ".end_card.duration_frames must be at least 1";
     }
     return {};
@@ -601,6 +625,15 @@ std::string projectToJson(const Project& project, const fs::path& baseDir) {
                                                 {"timeline_frame", effect.timelineFrame},
                                                 {"gain_db", effect.gainDb},
                                                 {"locked", effect.locked}});
+        }
+        cutJson["audio_clips"] = OrderedJson::array();
+        for (const AudioClip& clip : cut.audioClips) {
+            cutJson["audio_clips"].push_back({{"id", clip.id},
+                                              {"file", relativeTo(clip.file, baseDir)},
+                                              {"timeline_frame", clip.timelineFrame},
+                                              {"duration_frames", clip.durationFrames},
+                                              {"gain_db", clip.gainDb},
+                                              {"duck_music", clip.duckMusic}});
         }
         cutJson["end_card"] = {{"enabled", cut.endCard.enabled},
                                {"duration_frames", cut.endCard.durationFrames},

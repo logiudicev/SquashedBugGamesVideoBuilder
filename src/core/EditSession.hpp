@@ -96,6 +96,10 @@ public:
     std::string addTextOverlay(const std::string& text, std::int64_t timelineFrame, std::int64_t durationFrames);
     /// Puts a picture file on screen for a while. Returns its id.
     std::string addPictureOverlay(const std::filesystem::path& file, std::int64_t timelineFrame, std::int64_t durationFrames);
+    /// Places a sound file on the timeline. Returns its id, or nothing if the list is full.
+    std::string addAudioClip(const std::filesystem::path& file, std::int64_t timelineFrame, std::int64_t durationFrames);
+    bool updateAudioClip(const AudioClip& clip, bool coalesce = false);  ///< Matched by id.
+    bool removeAudioClip(const std::string& clipId);
     bool updateOverlay(const Overlay& overlay, bool coalesce = false);  ///< Matched by id.
     bool removeOverlay(const std::string& overlayId);
 

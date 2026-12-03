@@ -331,6 +331,12 @@ Adjusting by hand:
   tick marks a sound effect (blue whoosh, red impact, green riser).
 - **Add picture...** puts any picture file on screen at the playhead (an award, a
   rating badge, a second logo); position, size and timing work as for text.
+- **Add sound...** puts any sound file on the timeline at the playhead: a voice-over,
+  a stinger, a one-off effect. It appears as a green bar under the shots. Drag it to
+  move it (it sticks to cuts and the playhead; hold Shift to place it freely), drag its
+  end to shorten it, press Delete to remove it. Click it for its level and for **Lower
+  the music while it plays**, which is on by default so a voice is heard over the
+  track. Re-rolling the automatic edit leaves your sounds where they are.
 - **Add text** puts a callout at the playhead; click it to edit the words, style,
   position and timing. With nothing selected the Inspector shows the project: name,
   music, end card.

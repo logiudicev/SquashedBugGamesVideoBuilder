@@ -1,5 +1,6 @@
 // End-to-end: a project in, finished pictures and a finished movie out.
 
+#include "media/AudioReader.hpp"
 #include "media/MediaInfo.hpp"
 #include "media/TestPattern.hpp"
 #include "render/ProjectRenderer.hpp"
@@ -7,8 +8,11 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <vector>
 
 using namespace tbr;
 namespace fs = std::filesystem;
@@ -159,4 +163,67 @@ TEST_CASE("a cut renders to a movie of exactly the right length", "[render]") {
     CHECK_FALSE(fs::exists(bad));
     options.cutId = "nope";
     CHECK_THAT(renderCut(f.project, f.brand, bad, options, report), Catch::Matchers::ContainsSubstring("no cut named"));
+}
+
+TEST_CASE("a sound placed on the timeline is heard only where it was placed", "[render][sound]") {
+    Fixture f;
+    // One second of a 440 Hz tone as a 16-bit mono WAV.
+    const fs::path tone = f.dir / "tone.wav";
+    {
+        const std::uint32_t rate = 48000, bytes = rate * 2;
+        std::ofstream out(tone, std::ios::binary);
+        const auto u32 = [&](std::uint32_t v) { out.write(reinterpret_cast<const char*>(&v), 4); };
+        const auto u16 = [&](std::uint16_t v) { out.write(reinterpret_cast<const char*>(&v), 2); };
+        out << "RIFF";
+        u32(36 + bytes);
+        out << "WAVEfmt ";
+        u32(16), u16(1), u16(1), u32(rate), u32(rate * 2), u16(2), u16(16);
+        out << "data";
+        u32(bytes);
+        for (std::uint32_t i = 0; i < rate; ++i) {
+            const auto sample = static_cast<std::int16_t>(std::lround(12000.0 * std::sin(6.283185307179586 * 440.0 * i / rate)));
+            out.write(reinterpret_cast<const char*>(&sample), 2);
+        }
+    }
+    AudioClip sound;
+    sound.id = "s1";
+    sound.file = tone;
+    sound.timelineFrame = 30;   // 0.5 s in
+    sound.durationFrames = 30;  // half of the file
+    f.project.cuts.front().audioClips.push_back(sound);
+
+    RenderReport report;
+    RenderOptions options = f.options("1x1-1080p");
+    options.preset.width = 360;
+    options.preset.height = 360;
+    const fs::path file = f.dir / "sound.mp4";
+    const std::string error = renderCut(f.project, f.brand, file, options, report);
+    INFO(error);
+    REQUIRE(error.empty());
+
+    const media::ProbeResult probed = media::probe(file);
+    REQUIRE(probed.ok());
+    std::string openError;
+    const auto reader = media::AudioReader::open(*probed.info, openError);
+    REQUIRE(reader);
+    std::vector<float> samples(2 * 96000);
+    REQUIRE(reader->read(samples.data(), 96000) == 96000);
+    const auto level = [&](int from, int to) {
+        double sum = 0.0;
+        for (int i = from; i < to; ++i) sum += static_cast<double>(samples[2 * i]) * samples[2 * i];
+        return std::sqrt(sum / (to - from));
+    };
+    const double before = level(4800, 19200), during = level(28800, 43200), after = level(57600, 91200);
+    INFO("before " << before << ", during " << during << ", after " << after);
+    CHECK(during > 0.02);
+    CHECK(before < during * 0.02);
+    CHECK(after < during * 0.02);
+
+    // A missing file is reported rather than silently left out.
+    f.project.cuts.front().audioClips.front().file = f.dir / "gone.wav";
+    RenderReport second;
+    const std::string missing = renderCut(f.project, f.brand, f.dir / "gone.mp4", options, second);
+    bool told = !missing.empty();
+    for (const std::string& warning : second.warnings) told = told || warning.find("gone.wav") != std::string::npos;
+    CHECK(told);
 }

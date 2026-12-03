@@ -191,6 +191,7 @@ public:
             // Not continuing from the previous call: reposition everything.
             if (music_ && !music_->seek(kAudioRate.indexAt(project_.musicIn) + begin)) return music_->error();
             for (auto& [id, player] : players_) player.audioClip = nullptr;
+            for (auto& [id, extra] : extraSounds_) extra.next = -1;
             duckLevel_ = 0.0f;
         }
         nextAudioFrame_ = frame + 1;
@@ -246,6 +247,41 @@ public:
                 const auto in = static_cast<std::size_t>(at - start), o = static_cast<std::size_t>(at - begin);
                 effectsMix_[o * 2] += sound.samples[in * 2] * gain;
                 effectsMix_[o * 2 + 1] += sound.samples[in * 2 + 1] * gain;
+            }
+        }
+        // The user's own sounds on the timeline: read as streams, each from its start.
+        for (const AudioClip& sound : cut_->audioClips) {
+            const std::int64_t clipBegin = audioIndexOfFrame(sound.timelineFrame), clipEnd = audioIndexOfFrame(sound.endFrame());
+            const std::int64_t from = std::max(begin, clipBegin), to = std::min(end, clipEnd);
+            if (from >= to) continue;
+            ExtraSound& extra = extraSounds_[sound.id];
+            if (!extra.tried) {
+                extra.tried = true;
+                std::string error;
+                const media::ProbeResult probed = media::probe(sound.file);
+                if (!probed.ok()) {
+                    error = probed.error;
+                } else {
+                    extra.reader = media::AudioReader::open(*probed.info, error);
+                }
+                if (!extra.reader) report_.warnings.push_back("Sound " + pathToUtf8(sound.file.filename()) + " not used: " + error);
+            }
+            if (!extra.reader) continue;
+            if (extra.next != from) {
+                if (!extra.reader->seek(from - clipBegin)) continue;
+            }
+            const auto wanted = static_cast<std::size_t>(to - from);
+            const std::size_t got = extra.reader->read(scratch_.data(), wanted);
+            extra.next = from + static_cast<std::int64_t>(got);
+            const float gain = decibelsToGain(sound.gainDb);
+            constexpr std::int64_t kFade = 240;  // 5 ms at each end, against clicks
+            std::vector<float>& into = sound.duckMusic ? effectsMix_ : out;
+            for (std::size_t i = 0; i < got; ++i) {
+                const std::int64_t at = from + static_cast<std::int64_t>(i);
+                const float edge = std::clamp(static_cast<float>(std::min(at - clipBegin, clipEnd - 1 - at)) / kFade, 0.0f, 1.0f);
+                const auto o = static_cast<std::size_t>(at - begin);
+                into[o * 2] += scratch_[i * 2] * gain * edge;
+                into[o * 2 + 1] += scratch_[i * 2 + 1] * gain * edge;
             }
         }
         // Ducking: the music drops by up to 6 dB while an effect sounds, fast
@@ -1067,6 +1103,12 @@ private:
     std::int64_t nextAudioFrame_ = -1;
     std::vector<float> musicMix_, effectsMix_;
     std::map<std::filesystem::path, GpuImage> pictures_;
+    struct ExtraSound {
+        std::unique_ptr<media::AudioReader> reader;
+        bool tried = false;
+        std::int64_t next = -1;  ///< The timeline sample the reader is positioned at.
+    };
+    std::map<std::string, ExtraSound> extraSounds_;
     std::map<std::size_t, audio::SfxSound> effectSounds_;
     bool recordedListed_ = false;
     std::map<SfxKind, std::vector<std::filesystem::path>> recordedFiles_;

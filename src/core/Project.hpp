@@ -176,6 +176,20 @@ inline constexpr std::size_t kMaxProjectSounds = 64;
 /// The kind with that name (see sfxKindName), if there is one.
 [[nodiscard]] std::optional<SfxKind> sfxKindFromName(std::string_view name);
 
+/// Any sound file placed on the timeline: a voice-over, a stinger, a one-off
+/// effect. It plays at normal speed from its start.
+struct AudioClip {
+    std::string id;
+    std::filesystem::path file;      ///< Absolute after loading.
+    std::int64_t timelineFrame = 0;
+    std::int64_t durationFrames = 0; ///< How much of the file is played.
+    double gainDb = 0.0;
+    bool duckMusic = true;           ///< Lower the music while it plays (for speech).
+    [[nodiscard]] std::int64_t endFrame() const { return timelineFrame + durationFrames; }
+    bool operator==(const AudioClip&) const = default;
+};
+inline constexpr std::size_t kMaxAudioClips = 64;
+
 struct EndCard {
     bool enabled = true;
     std::int64_t durationFrames = 210;       ///< 3.5 s at 60 fps.
@@ -190,6 +204,7 @@ struct Cut {
     std::vector<Clip> clips;        ///< Sorted by timelineFrame; never overlapping.
     std::vector<Overlay> overlays;
     std::vector<SoundEffect> soundEffects;
+    std::vector<AudioClip> audioClips;  ///< The user's own sounds on the timeline; may overlap.
     EndCard endCard;
 
     /// Frames of clips, i.e. where the end card starts.

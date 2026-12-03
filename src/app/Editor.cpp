@@ -78,12 +78,20 @@ Editor::Editor(const StudioOptions& options, SDL_Window* window) : options_(opti
 
     const auto presets = outputPresets();
     exportPresets_.assign(presets.size(), false);
+    // The preview starts on 1080p landscape if the formats list has it, and
+    // otherwise on the first format: the list is the user's and may be short.
+    presetIndex_ = 0;
+    for (std::size_t i = 0; i < presets.size(); ++i) {
+        if (presets[i].id == "16x9-1080p") presetIndex_ = static_cast<int>(i);
+    }
     for (std::size_t i = 0; i < presets.size(); ++i) {
         // A sensible first choice: the 4K landscape master, plus the vertical
         // and square formats at the size their platforms actually show.
         const std::string_view id = presets[i].id;
         exportPresets_[i] = id == "16x9-2160p" || id == "9x16-1080p" || id == "1x1-1080p";
     }
+    // With a formats list of the user's own, none of those may exist.
+    if (!exportPresets_.empty() && std::find(exportPresets_.begin(), exportPresets_.end(), true) == exportPresets_.end()) exportPresets_[0] = true;
     // Choices remembered from last time. Automated screenshots start from
     // the defaults so that they always look the same.
     if (options_.screenshot.empty()) {
@@ -613,6 +621,30 @@ void Editor::timelinePanel() {
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Put any picture file on screen at the playhead:\na badge, a rating, an award, a sticker.");
     ImGui::SameLine();
+    if (ImGui::Button("Add sound...")) {
+        pickFiles(PickKind::Audio, true, [this](const std::vector<fs::path>& files) {
+            std::int64_t start = std::max<std::int64_t>(frame_, 0);
+            for (const fs::path& file : files) {
+                const std::int64_t length = soundFileFrames(file);
+                if (length < 1) {
+                    status("Cannot read sound from " + fileLabel(file), true);
+                    continue;
+                }
+                const std::string id = session_.addAudioClip(file, start, length);
+                if (id.empty()) {
+                    status("No more sounds can be added to this edit", true);
+                    break;
+                }
+                selectedSound_ = id;
+                selectedClip_.clear();
+                selectedOverlay_.clear();
+                selectedEndCard_ = false;
+                start += length;  // several files follow one another
+            }
+        });
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Put any sound file on the timeline at the playhead:\na voice-over, a stinger, a one-off effect.");
+    ImGui::SameLine();
     ImGui::BeginDisabled(selectedClip_.empty());
     const auto clipIndex = [&]() -> int {
         for (std::size_t i = 0; i < cut.clips.size(); ++i) {
@@ -683,7 +715,18 @@ void Editor::timelinePanel() {
     const float laneHeight = em * 1.4f;
     const float rulerHeight = em * 1.2f, overlayHeight = laneHeight * static_cast<float>(std::max<std::size_t>(laneEnds.size(), 1)),
                 clipHeight = em * 3.0f, gap = em * 0.25f;
-    const float height = rulerHeight + overlayHeight + clipHeight + gap * 2;
+    // The user's own sounds get lanes under the shots, stacked where they overlap.
+    std::vector<int> soundLanes(cut.audioClips.size(), 0);
+    std::vector<std::int64_t> soundLaneEnds;
+    for (std::size_t i = 0; i < cut.audioClips.size(); ++i) {
+        std::size_t lane = 0;
+        while (lane < soundLaneEnds.size() && soundLaneEnds[lane] > cut.audioClips[i].timelineFrame) ++lane;
+        if (lane == soundLaneEnds.size()) soundLaneEnds.push_back(0);
+        soundLaneEnds[lane] = cut.audioClips[i].endFrame();
+        soundLanes[i] = static_cast<int>(lane);
+    }
+    const float soundHeight = laneHeight * static_cast<float>(soundLaneEnds.size());
+    const float height = rulerHeight + overlayHeight + clipHeight + gap * 2 + (soundLaneEnds.empty() ? 0.0f : soundHeight + gap);
     const auto xOf = [&](std::int64_t frame) {
         return origin.x + width * static_cast<float>(timelineView_.fractionOf(static_cast<double>(frame), total));
     };
@@ -724,7 +767,7 @@ void Editor::timelinePanel() {
     }
 
     const float overlayTop = origin.y + rulerHeight + gap, clipTop = overlayTop + overlayHeight + gap;
-    std::string clickedClip, clickedOverlay;
+    std::string clickedClip, clickedOverlay, clickedSound;
     bool clickedEndCard = false;
     TimelineDrag pressedMode = TimelineDrag::Seek;
     std::int64_t pressedStart = 0, pressedLength = 0;
@@ -804,6 +847,28 @@ void Editor::timelinePanel() {
                              : effect.kind == SfxKind::Riser ? IM_COL32(150, 220, 120, 255) : IM_COL32(120, 190, 255, 255);
         draw->AddRectFilled(ImVec2(x - 1.5f, origin.y + rulerHeight - 5.0f), ImVec2(x + 1.5f, origin.y + rulerHeight + 2.0f), color);
     }
+    for (std::size_t i = 0; i < cut.audioClips.size(); ++i) {
+        const AudioClip& sound = cut.audioClips[i];
+        const float laneTop = clipTop + clipHeight + gap + laneHeight * static_cast<float>(soundLanes[i]);
+        const ImVec2 a(xOf(sound.timelineFrame), laneTop), b(std::max(xOf(sound.endFrame()), a.x + 4), laneTop + laneHeight - 2.0f);
+        const bool selected = sound.id == selectedSound_;
+        draw->AddRectFilled(a, b, selected ? accent : IM_COL32(70, 130, 95, 255), 3.0f);
+        draw->PushClipRect(a, b, true);
+        const std::string label = fileLabel(sound.file);
+        draw->AddText(ImVec2(std::max(a.x, origin.x) + 4, a.y + (laneHeight - 2.0f - em) * 0.5f), IM_COL32(255, 255, 255, 230), label.c_str());
+        draw->PopClipRect();
+        if (mouse.x >= a.x && mouse.x < b.x && mouse.y >= a.y && mouse.y < b.y) {
+            const float grip = std::min(em * 0.45f, (b.x - a.x) / 3.0f);
+            const TimelineDrag mode = mouse.x >= b.x - grip ? TimelineDrag::SoundEnd : TimelineDrag::SoundMove;
+            if (hovered && !active) ImGui::SetMouseCursor(mode == TimelineDrag::SoundMove ? ImGuiMouseCursor_Hand : ImGuiMouseCursor_ResizeEW);
+            if (clicked) {
+                clickedSound = sound.id;
+                pressedMode = mode;
+                pressedStart = sound.timelineFrame;
+                pressedLength = sound.durationFrames;
+            }
+        }
+    }
     if (cut.endCard.enabled) {
         const ImVec2 a(xOf(cut.bodyFrames()) + 1, clipTop), b(xOf(total) - 1, clipTop + clipHeight);
         draw->AddRectFilled(a, b, IM_COL32(40, 40, 46, 255), 3.0f);
@@ -816,11 +881,13 @@ void Editor::timelinePanel() {
     if (clicked) {
         selectedClip_ = clickedClip;
         selectedOverlay_ = clickedOverlay;
+        selectedSound_ = clickedSound;
         selectedEndCard_ = clickedEndCard && clickedClip.empty() && clickedOverlay.empty();
     }
     if (clicked) {
         timelineDrag_ = pressedMode;
-        timelineDragId_ = pressedMode == TimelineDrag::ClipEnd ? clickedClip : clickedOverlay;
+        timelineDragId_ = pressedMode == TimelineDrag::ClipEnd ? clickedClip
+                          : pressedMode == TimelineDrag::SoundMove || pressedMode == TimelineDrag::SoundEnd ? clickedSound : clickedOverlay;
         timelineDragStart_ = pressedStart;
         timelineDragLength_ = pressedLength;
         timelineDragMouseX_ = mouse.x;
@@ -831,10 +898,37 @@ void Editor::timelinePanel() {
         // Dragging a text or the end of a shot. The distance is measured in
         // the scale the strip had when the drag began, so that a shot growing
         // (and the strip rescaling under the pointer) cannot feed on itself.
-        ImGui::SetMouseCursor(timelineDrag_ == TimelineDrag::OverlayMove ? ImGuiMouseCursor_Hand : ImGuiMouseCursor_ResizeEW);
+        ImGui::SetMouseCursor(timelineDrag_ == TimelineDrag::OverlayMove || timelineDrag_ == TimelineDrag::SoundMove ? ImGuiMouseCursor_Hand : ImGuiMouseCursor_ResizeEW);
         auto delta = static_cast<std::int64_t>(std::llround(static_cast<double>(mouse.x - timelineDragMouseX_) * timelineDragFramesPerPixel_));
         const std::int64_t minimum = 2;
-        if (timelineDrag_ == TimelineDrag::ClipEnd) {
+        if (timelineDrag_ == TimelineDrag::SoundMove || timelineDrag_ == TimelineDrag::SoundEnd) {
+            for (const AudioClip& sound : cut.audioClips) {
+                if (sound.id != timelineDragId_) continue;
+                AudioClip changed = sound;
+                if (timelineDrag_ == TimelineDrag::SoundMove) {
+                    // Unless Shift is held, the start sticks to a nearby cut or to the playhead.
+                    std::int64_t start = std::max<std::int64_t>(0, timelineDragStart_ + delta);
+                    if (!ImGui::GetIO().KeyShift) {
+                        const auto reach = static_cast<std::int64_t>(std::llround(em * 0.5 * timelineDragFramesPerPixel_));
+                        std::int64_t best = start, bestDistance = reach + 1;
+                        const auto consider = [&](std::int64_t candidate) {
+                            const std::int64_t distance = candidate > start ? candidate - start : start - candidate;
+                            if (distance < bestDistance) best = candidate, bestDistance = distance;
+                        };
+                        for (const Clip& clip : cut.clips) consider(clip.timelineFrame);
+                        consider(cut.bodyFrames());
+                        consider(frame_);
+                        start = best;
+                    }
+                    changed.timelineFrame = std::min(start, std::max<std::int64_t>(total - 1, 0));
+                } else {
+                    // No longer than the file itself.
+                    changed.durationFrames = std::clamp(timelineDragLength_ + delta, minimum, std::max(minimum, soundFileFrames(sound.file)));
+                }
+                if (changed != sound) session_.updateAudioClip(changed, true);
+                break;
+            }
+        } else if (timelineDrag_ == TimelineDrag::ClipEnd) {
             for (const Clip& clip : cut.clips) {
                 if (clip.id != timelineDragId_) continue;
                 const std::int64_t length = std::max(minimum, timelineDragLength_ + delta);
@@ -1471,6 +1565,49 @@ void Editor::brandPanel() {
     ImGui::End();
 }
 
+std::int64_t Editor::soundFileFrames(const fs::path& file) {
+    const std::string key = pathToUtf8(file);
+    auto it = probes_.find(key);
+    if (it == probes_.end()) it = probes_.emplace(key, media::probe(file)).first;
+    if (!it->second.ok() || !it->second.info->audio) return 0;
+    return std::max<std::int64_t>(1, session_.project().frameRate.indexAt(it->second.info->audio->duration));
+}
+
+void Editor::soundInspector(const AudioClip& original) {
+    const double fps = session_.project().frameRate.perSecond();
+    AudioClip sound = original;
+    bool changed = false;
+    ImGui::SeparatorText("Sound");
+    std::error_code ec;
+    const bool there = fs::is_regular_file(sound.file, ec);
+    ImGui::TextColored(there ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : kErrorColor, "%s%s", fileLabel(sound.file).c_str(), there ? "" : " (missing)");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", pathToUtf8(sound.file).c_str());
+    const std::int64_t whole = std::max<std::int64_t>(soundFileFrames(sound.file), 1);
+    float start = static_cast<float>(static_cast<double>(sound.timelineFrame) / fps);
+    if (ImGui::SliderFloat("Starts at", &start, 0.0f, static_cast<float>(static_cast<double>(std::max<std::int64_t>(totalFrames_ - 1, 1)) / fps), "%.2f s")) {
+        sound.timelineFrame = std::max<std::int64_t>(0, std::llround(static_cast<double>(start) * fps));
+        changed = true;
+    }
+    float length = static_cast<float>(static_cast<double>(sound.durationFrames) / fps);
+    if (ImGui::SliderFloat("Plays for", &length, static_cast<float>(2.0 / fps), static_cast<float>(static_cast<double>(whole) / fps), "%.2f s")) {
+        sound.durationFrames = std::clamp<std::int64_t>(std::llround(static_cast<double>(length) * fps), 2, std::max<std::int64_t>(whole, 2));
+        changed = true;
+    }
+    float gain = static_cast<float>(sound.gainDb);
+    if (ImGui::SliderFloat("Level", &gain, -40.0f, 12.0f, "%+.1f dB")) {
+        sound.gainDb = gain;
+        changed = true;
+    }
+    changed |= ImGui::Checkbox("Lower the music while it plays", &sound.duckMusic);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("For a voice-over, so the words are heard. Turn off for a sound that should sit on top of the music.");
+    if (changed) session_.updateAudioClip(sound, true);
+    if (ImGui::Button("Remove this sound")) {
+        session_.removeAudioClip(sound.id);
+        selectedSound_.clear();
+    }
+    ImGui::TextDisabled("Drag it on the timeline to move it; drag its end to shorten it.");
+}
+
 void Editor::inspectorPanel() {
     ImGui::Begin("Inspector");
     ImGui::PushItemWidth(-ImGui::GetFontSize() * 6.5f);
@@ -1490,6 +1627,10 @@ void Editor::inspectorPanel() {
     } else if (overlay) {
         const Overlay copy = *overlay;
         overlayInspector(copy);
+    } else if (const auto sound = std::find_if(cut.audioClips.begin(), cut.audioClips.end(), [&](const AudioClip& c) { return c.id == selectedSound_; });
+               sound != cut.audioClips.end()) {
+        const AudioClip copy = *sound;
+        soundInspector(copy);
     } else {
         projectInspector();
     }
@@ -1918,6 +2059,9 @@ void Editor::shortcuts() {
     } else if (ImGui::IsKeyPressed(ImGuiKey_Delete) && !selectedOverlay_.empty()) {
         session_.removeOverlay(selectedOverlay_);
         selectedOverlay_.clear();
+    } else if (ImGui::IsKeyPressed(ImGuiKey_Delete) && !selectedSound_.empty()) {
+        session_.removeAudioClip(selectedSound_);
+        selectedSound_.clear();
     }
 }
 
