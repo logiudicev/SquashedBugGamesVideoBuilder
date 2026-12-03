@@ -86,10 +86,11 @@ Editor::Editor(const StudioOptions& options, SDL_Window* window) : options_(opti
         if (presets[i].id == "16x9-1080p") presetIndex_ = static_cast<int>(i);
     }
     for (std::size_t i = 0; i < presets.size(); ++i) {
-        // A sensible first choice: the 4K landscape master, plus the vertical
-        // and square formats at the size their platforms actually show.
+        // A sensible first choice: landscape, vertical and square at 1080p,
+        // the size their platforms show. 4K is there to tick when it is wanted;
+        // it takes several times the time and the disk space.
         const std::string_view id = presets[i].id;
-        exportPresets_[i] = id == "16x9-2160p" || id == "9x16-1080p" || id == "1x1-1080p";
+        exportPresets_[i] = id == "16x9-1080p" || id == "9x16-1080p" || id == "1x1-1080p";
     }
     // With a formats list of the user's own, none of those may exist.
     if (!exportPresets_.empty() && std::find(exportPresets_.begin(), exportPresets_.end(), true) == exportPresets_.end()) exportPresets_[0] = true;
@@ -303,6 +304,8 @@ void Editor::openProject(const fs::path& file, bool checkAutosave) {
     frame_ = 0;
     exportFolder_.clear();
     status("Opened " + fileLabel(file));
+    // A project with footage and nothing on the timeline yet: build the edit.
+    if (!session_.project().sources.empty() && session_.cut().clips.empty()) autoEditWanted_ = true;
     // Footage that was moved along with the project, or into a folder beside it, is found without asking.
     findMissingFiles({file.parent_path()}, true);
 }
@@ -350,9 +353,13 @@ void Editor::addFootage(const std::string& path, bool appendClip) {
     }
     const std::string id = session_.addSource(file);
     if (id.empty()) return;
-    if (appendClip) {
-        // Until the automatic editor chooses the moments, start with the
-        // first four seconds; trim in the inspector.
+    if (appendClip && cutIsAutomatic()) {
+        // The editor's job: find the action in the footage and cut it to the
+        // music. It starts by itself as soon as this batch of files is in.
+        autoEditWanted_ = true;
+    } else if (appendClip) {
+        // An edit made by hand is left alone: the capture's first four
+        // seconds go on the end, to trim in the inspector.
         const Rate rate = session_.project().frameRate;
         const std::int64_t available = std::max<std::int64_t>(1, rate.indexAt(probed.info->video->duration));
         const std::int64_t length = std::min<std::int64_t>(available, rate.indexAt(Time::fromSeconds(4)));
@@ -369,6 +376,13 @@ void Editor::setMusicFile(const fs::path& file) {
     MusicCredit credit = session_.project().musicCredit;
     credit.title = songTitleFromFile(file);
     session_.setMusicCredit(credit);
+    // New music means new cut points: redo an automatic edit to fit it.
+    if (!session_.project().sources.empty() && cutIsAutomatic()) autoEditWanted_ = true;
+}
+
+bool Editor::cutIsAutomatic() const {
+    const auto& clips = session_.cut().clips;
+    return std::all_of(clips.begin(), clips.end(), [](const Clip& clip) { return !clip.locked && clip.id.starts_with("auto"); });
 }
 
 void Editor::fileDropped(const std::string& path) {
@@ -527,8 +541,14 @@ void Editor::previewPanel() {
             draw->AddImage(imgui_bgfx::textureId(texture), min, max, ImVec2(shown0.x, flipped ? 1.0f - shown0.y : shown0.y),
                            ImVec2(shown1.x, flipped ? 1.0f - shown1.y : shown1.y));
         } else {
-            const char* hint = !error.empty() ? error.c_str()
-                                              : "Drop gameplay captures here,\nor use Footage > Add footage";
+            std::string building;
+            if (autoEdit_.running) {
+                const std::lock_guard lock(autoEdit_.mutex);
+                building = "Building the edit: " + autoEdit_.stage + " (" + std::to_string(static_cast<int>(autoEdit_.progress.load() * 100.0)) + "%)";
+            }
+            const char* hint = !error.empty()      ? error.c_str()
+                               : !building.empty() ? building.c_str()
+                                                   : "Drop gameplay captures and a song here.\nThe edit is built automatically.";
             const ImVec2 textSize = ImGui::CalcTextSize(hint, nullptr, false, size.x * 0.8f);
             ImGui::SetCursorScreenPos(ImVec2(min.x + (size.x - textSize.x) * 0.5f, min.y + (size.y - textSize.y) * 0.5f));
             ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + size.x * 0.8f);
@@ -2315,6 +2335,13 @@ void Editor::popups(bool& quit) {
 void Editor::frame(const char* rendererName, bool& quit) {
     handleDialogResults();
     finishAutoEdit();
+    if (autoEditWanted_ && !autoEdit_.running) {
+        autoEditWanted_ = false;
+        if (!session_.project().sources.empty()) {
+            startAutoEdit(false);
+            status("Finding the action in your footage and cutting it to the music...");
+        }
+    }
     exports_.update();
     // Checked a few times a second; written only when something changed.
     if (SDL_GetTicks() - lastPreferencesTicks_ > 300) {

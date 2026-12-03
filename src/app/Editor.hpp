@@ -196,6 +196,8 @@ private:
     std::vector<double> tempoTaps_;   // times of recent taps, in seconds
     bool autoStudioCard_ = true;
     std::vector<std::string> autoNotes_;
+    bool autoEditWanted_ = false;  // footage or music arrived: build the edit without being asked
+    [[nodiscard]] bool cutIsAutomatic() const;  // nothing on the timeline was placed or kept by hand
     double autoFoundBpm_ = 0.0;
 
     // Dialogs and messages
