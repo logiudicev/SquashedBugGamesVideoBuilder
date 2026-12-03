@@ -178,6 +178,7 @@ std::string EditSession::freshId(const char* prefix) const {
             for (const Clip& clip : cut.clips) used = used || clip.id == id;
             for (const Overlay& overlay : cut.overlays) used = used || overlay.id == id;
             for (const AudioClip& clip : cut.audioClips) used = used || clip.id == id;
+            for (const SoundEffect& effect : cut.soundEffects) used = used || effect.id == id;
         }
         if (!used) return id;
     }
@@ -395,6 +396,43 @@ bool EditSession::removeAudioClip(const std::string& clipId) {
     if (std::none_of(clips.begin(), clips.end(), [&](const AudioClip& c) { return c.id == clipId; })) return false;
     begin("Remove a sound", false);
     std::erase_if(editCut().audioClips, [&](const AudioClip& c) { return c.id == clipId; });
+    return commit();
+}
+
+std::string EditSession::addSoundEffect(SfxKind kind, std::int64_t timelineFrame) {
+    if (timelineFrame < 0) return {};
+    begin("Add a sound effect", false);
+    SoundEffect effect;
+    effect.id = freshId("sfx");
+    effect.kind = kind;
+    effect.timelineFrame = timelineFrame;
+    effect.locked = true;
+    const std::string id = effect.id;
+    editCut().soundEffects.push_back(std::move(effect));
+    return commit() ? id : std::string{};
+}
+
+bool EditSession::updateSoundEffect(const SoundEffect& effect, bool coalesce) {
+    for (SoundEffect& existing : editCut().soundEffects) {
+        if (existing.id != effect.id) continue;
+        if (existing == effect) return true;
+        SoundEffect changed = effect;
+        // Moving or changing an effect makes it the user's: keep it on a re-roll.
+        if (changed.locked == existing.locked) changed.locked = true;
+        begin("Change a sound effect", coalesce);
+        for (SoundEffect& target : editCut().soundEffects) {
+            if (target.id == changed.id) target = changed;
+        }
+        return commit();
+    }
+    return false;
+}
+
+bool EditSession::removeSoundEffect(const std::string& effectId) {
+    const auto& effects = editCut().soundEffects;
+    if (std::none_of(effects.begin(), effects.end(), [&](const SoundEffect& e) { return e.id == effectId; })) return false;
+    begin("Remove a sound effect", false);
+    std::erase_if(editCut().soundEffects, [&](const SoundEffect& e) { return e.id == effectId; });
     return commit();
 }
 

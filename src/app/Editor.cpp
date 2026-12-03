@@ -645,6 +645,25 @@ void Editor::timelinePanel() {
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Put any sound file on the timeline at the playhead:\na voice-over, a stinger, a one-off effect.");
     ImGui::SameLine();
+    if (ImGui::Button("Add effect")) ImGui::OpenPopup("add-effect");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Put a whoosh, an impact or a riser at the playhead.");
+    if (ImGui::BeginPopup("add-effect")) {
+        const std::pair<SfxKind, const char*> kinds[] = {{SfxKind::Whoosh, "Whoosh, centered on the playhead"},
+                                                         {SfxKind::Impact, "Impact, starting at the playhead"},
+                                                         {SfxKind::Riser, "Riser, building up to the playhead"}};
+        for (const auto& [kind, label] : kinds) {
+            if (!ImGui::MenuItem(label)) continue;
+            const std::string id = session_.addSoundEffect(kind, std::max<std::int64_t>(frame_, 0));
+            if (id.empty()) continue;
+            selectedEffect_ = id;
+            selectedClip_.clear();
+            selectedOverlay_.clear();
+            selectedSound_.clear();
+            selectedEndCard_ = false;
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::SameLine();
     ImGui::BeginDisabled(selectedClip_.empty());
     const auto clipIndex = [&]() -> int {
         for (std::size_t i = 0; i < cut.clips.size(); ++i) {
@@ -767,7 +786,7 @@ void Editor::timelinePanel() {
     }
 
     const float overlayTop = origin.y + rulerHeight + gap, clipTop = overlayTop + overlayHeight + gap;
-    std::string clickedClip, clickedOverlay, clickedSound;
+    std::string clickedClip, clickedOverlay, clickedSound, clickedEffect;
     bool clickedEndCard = false;
     TimelineDrag pressedMode = TimelineDrag::Seek;
     std::int64_t pressedStart = 0, pressedLength = 0;
@@ -845,7 +864,23 @@ void Editor::timelinePanel() {
         const float x = xOf(effect.timelineFrame);
         const ImU32 color = effect.kind == SfxKind::Impact ? IM_COL32(255, 110, 90, 255)
                              : effect.kind == SfxKind::Riser ? IM_COL32(150, 220, 120, 255) : IM_COL32(120, 190, 255, 255);
-        draw->AddRectFilled(ImVec2(x - 1.5f, origin.y + rulerHeight - 5.0f), ImVec2(x + 1.5f, origin.y + rulerHeight + 2.0f), color);
+        const bool selected = effect.id == selectedEffect_;
+        const float half = selected ? 2.5f : 1.5f, top = origin.y + rulerHeight - (selected ? 9.0f : 5.0f), bottom = origin.y + rulerHeight + 2.0f;
+        if (selected) draw->AddRectFilled(ImVec2(x - half - 1.5f, top - 1.5f), ImVec2(x + half + 1.5f, bottom + 1.5f), IM_COL32(255, 255, 255, 255));
+        draw->AddRectFilled(ImVec2(x - half, top), ImVec2(x + half, bottom), color);
+        // A generous target: the tick itself is only three pixels wide.
+        const float reach = em * 0.3f;
+        if (mouse.x >= x - reach && mouse.x <= x + reach && mouse.y >= origin.y + rulerHeight - 10.0f && mouse.y <= bottom + 3.0f) {
+            if (hovered && !active) {
+                ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                ImGui::SetTooltip("%s%s\nDrag to move it, click for its settings.", sfxKindLabel(effect.kind), effect.locked ? " (kept when re-rolling)" : "");
+            }
+            if (clicked) {
+                clickedEffect = effect.id;
+                pressedMode = TimelineDrag::EffectMove;
+                pressedStart = effect.timelineFrame;
+            }
+        }
     }
     for (std::size_t i = 0; i < cut.audioClips.size(); ++i) {
         const AudioClip& sound = cut.audioClips[i];
@@ -882,12 +917,15 @@ void Editor::timelinePanel() {
         selectedClip_ = clickedClip;
         selectedOverlay_ = clickedOverlay;
         selectedSound_ = clickedSound;
-        selectedEndCard_ = clickedEndCard && clickedClip.empty() && clickedOverlay.empty();
+        selectedEffect_ = clickedEffect;
+        if (!clickedEffect.empty()) selectedClip_.clear(), selectedOverlay_.clear(), selectedSound_.clear();
+        selectedEndCard_ = clickedEndCard && clickedClip.empty() && clickedOverlay.empty() && clickedEffect.empty();
     }
     if (clicked) {
         timelineDrag_ = pressedMode;
         timelineDragId_ = pressedMode == TimelineDrag::ClipEnd ? clickedClip
-                          : pressedMode == TimelineDrag::SoundMove || pressedMode == TimelineDrag::SoundEnd ? clickedSound : clickedOverlay;
+                          : pressedMode == TimelineDrag::SoundMove || pressedMode == TimelineDrag::SoundEnd ? clickedSound
+                          : pressedMode == TimelineDrag::EffectMove ? clickedEffect : clickedOverlay;
         timelineDragStart_ = pressedStart;
         timelineDragLength_ = pressedLength;
         timelineDragMouseX_ = mouse.x;
@@ -898,10 +936,32 @@ void Editor::timelinePanel() {
         // Dragging a text or the end of a shot. The distance is measured in
         // the scale the strip had when the drag began, so that a shot growing
         // (and the strip rescaling under the pointer) cannot feed on itself.
-        ImGui::SetMouseCursor(timelineDrag_ == TimelineDrag::OverlayMove || timelineDrag_ == TimelineDrag::SoundMove ? ImGuiMouseCursor_Hand : ImGuiMouseCursor_ResizeEW);
+        ImGui::SetMouseCursor(timelineDrag_ == TimelineDrag::OverlayMove || timelineDrag_ == TimelineDrag::SoundMove || timelineDrag_ == TimelineDrag::EffectMove ? ImGuiMouseCursor_Hand : ImGuiMouseCursor_ResizeEW);
         auto delta = static_cast<std::int64_t>(std::llround(static_cast<double>(mouse.x - timelineDragMouseX_) * timelineDragFramesPerPixel_));
         const std::int64_t minimum = 2;
-        if (timelineDrag_ == TimelineDrag::SoundMove || timelineDrag_ == TimelineDrag::SoundEnd) {
+        if (timelineDrag_ == TimelineDrag::EffectMove) {
+            for (const SoundEffect& effect : cut.soundEffects) {
+                if (effect.id != timelineDragId_) continue;
+                SoundEffect changed = effect;
+                // Unless Shift is held, it sticks to a nearby cut or to the playhead.
+                std::int64_t at = std::clamp<std::int64_t>(timelineDragStart_ + delta, 0, std::max<std::int64_t>(total - 1, 0));
+                if (!ImGui::GetIO().KeyShift) {
+                    const auto reach = static_cast<std::int64_t>(std::llround(em * 0.5 * timelineDragFramesPerPixel_));
+                    std::int64_t best = at, bestDistance = reach + 1;
+                    const auto consider = [&](std::int64_t candidate) {
+                        const std::int64_t distance = candidate > at ? candidate - at : at - candidate;
+                        if (distance < bestDistance) best = candidate, bestDistance = distance;
+                    };
+                    for (const Clip& clip : cut.clips) consider(clip.timelineFrame);
+                    consider(cut.bodyFrames());
+                    consider(frame_);
+                    at = best;
+                }
+                changed.timelineFrame = at;
+                if (changed != effect) session_.updateSoundEffect(changed, true);
+                break;
+            }
+        } else if (timelineDrag_ == TimelineDrag::SoundMove || timelineDrag_ == TimelineDrag::SoundEnd) {
             for (const AudioClip& sound : cut.audioClips) {
                 if (sound.id != timelineDragId_) continue;
                 AudioClip changed = sound;
@@ -1573,6 +1633,41 @@ std::int64_t Editor::soundFileFrames(const fs::path& file) {
     return std::max<std::int64_t>(1, session_.project().frameRate.indexAt(it->second.info->audio->duration));
 }
 
+void Editor::effectInspector(const SoundEffect& original) {
+    const double fps = session_.project().frameRate.perSecond();
+    SoundEffect effect = original;
+    bool changed = false;
+    ImGui::SeparatorText("Sound effect");
+    int kind = static_cast<int>(effect.kind);
+    const SfxKind kinds[] = {SfxKind::Whoosh, SfxKind::Impact, SfxKind::Riser};
+    if (ImGui::BeginCombo("Kind", sfxKindLabel(effect.kind))) {
+        for (const SfxKind choice : kinds) {
+            if (ImGui::Selectable(sfxKindLabel(choice), static_cast<int>(choice) == kind)) effect.kind = choice, changed = true;
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::TextDisabled("%s", effect.kind == SfxKind::Whoosh ? "A whoosh is centered on its moment."
+                              : effect.kind == SfxKind::Impact ? "An impact starts on its moment." : "A riser builds up to its moment.");
+    float at = static_cast<float>(static_cast<double>(effect.timelineFrame) / fps);
+    if (ImGui::SliderFloat("Moment", &at, 0.0f, static_cast<float>(static_cast<double>(std::max<std::int64_t>(totalFrames_ - 1, 1)) / fps), "%.2f s")) {
+        effect.timelineFrame = std::max<std::int64_t>(0, std::llround(static_cast<double>(at) * fps));
+        changed = true;
+    }
+    float gain = static_cast<float>(effect.gainDb);
+    if (ImGui::SliderFloat("Level", &gain, -40.0f, 12.0f, "%+.1f dB")) {
+        effect.gainDb = gain;
+        changed = true;
+    }
+    changed |= ImGui::Checkbox("Keep when the edit is re-rolled", &effect.locked);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Turned on by itself when you move or change the effect.\nTurn it off to hand the effect back to the automatic editor.");
+    if (changed) session_.updateSoundEffect(effect, true);
+    if (ImGui::Button("Remove this effect")) {
+        session_.removeSoundEffect(effect.id);
+        selectedEffect_.clear();
+    }
+    ImGui::TextDisabled("To use recordings of your own for the effects, see Sound effects\nin the project settings (click an empty part of the timeline).");
+}
+
 void Editor::soundInspector(const AudioClip& original) {
     const double fps = session_.project().frameRate.perSecond();
     AudioClip sound = original;
@@ -1627,6 +1722,10 @@ void Editor::inspectorPanel() {
     } else if (overlay) {
         const Overlay copy = *overlay;
         overlayInspector(copy);
+    } else if (const auto effect = std::find_if(cut.soundEffects.begin(), cut.soundEffects.end(), [&](const SoundEffect& s) { return s.id == selectedEffect_; });
+               effect != cut.soundEffects.end()) {
+        const SoundEffect copy = *effect;
+        effectInspector(copy);
     } else if (const auto sound = std::find_if(cut.audioClips.begin(), cut.audioClips.end(), [&](const AudioClip& c) { return c.id == selectedSound_; });
                sound != cut.audioClips.end()) {
         const AudioClip copy = *sound;
@@ -2059,6 +2158,9 @@ void Editor::shortcuts() {
     } else if (ImGui::IsKeyPressed(ImGuiKey_Delete) && !selectedOverlay_.empty()) {
         session_.removeOverlay(selectedOverlay_);
         selectedOverlay_.clear();
+    } else if (ImGui::IsKeyPressed(ImGuiKey_Delete) && !selectedEffect_.empty()) {
+        session_.removeSoundEffect(selectedEffect_);
+        selectedEffect_.clear();
     } else if (ImGui::IsKeyPressed(ImGuiKey_Delete) && !selectedSound_.empty()) {
         session_.removeAudioClip(selectedSound_);
         selectedSound_.clear();

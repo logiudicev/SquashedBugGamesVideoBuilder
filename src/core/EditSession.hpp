@@ -100,6 +100,13 @@ public:
     std::string addAudioClip(const std::filesystem::path& file, std::int64_t timelineFrame, std::int64_t durationFrames);
     bool updateAudioClip(const AudioClip& clip, bool coalesce = false);  ///< Matched by id.
     bool removeAudioClip(const std::string& clipId);
+    /// Places a whoosh, impact or riser by hand. It is locked, so re-rolling
+    /// the automatic edit keeps it. Returns its id.
+    std::string addSoundEffect(SfxKind kind, std::int64_t timelineFrame);
+    /// Matched by id. An effect changed by hand becomes locked unless the
+    /// change itself unlocks it.
+    bool updateSoundEffect(const SoundEffect& effect, bool coalesce = false);
+    bool removeSoundEffect(const std::string& effectId);
     bool updateOverlay(const Overlay& overlay, bool coalesce = false);  ///< Matched by id.
     bool removeOverlay(const std::string& overlayId);
 

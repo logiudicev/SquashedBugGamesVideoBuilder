@@ -248,3 +248,49 @@ TEST_CASE("any sound can be put on the timeline and travels with the project", "
     CHECK_FALSE(session.removeAudioClip(id));
     fs::remove_all(folder);
 }
+
+TEST_CASE("sound effects are placed, moved and removed by hand", "[project][sound]") {
+    EditSession session;
+    session.newProject();
+    CHECK(session.addSoundEffect(SfxKind::Riser, -1).empty());
+    const std::string id = session.addSoundEffect(SfxKind::Riser, 120);
+    REQUIRE_FALSE(id.empty());
+    REQUIRE(session.cut().soundEffects.size() == 1);
+    // Placed by hand, so a re-roll keeps it.
+    CHECK(session.cut().soundEffects.front().locked);
+    CHECK(session.cut().soundEffects.front().kind == SfxKind::Riser);
+
+    // An automatic effect that is moved becomes the user's.
+    Cut cut = session.cut();
+    cut.soundEffects.push_back({"auto1", SfxKind::Whoosh, 40, 0.0, false});
+    REQUIRE(session.applyAutoEdit(cut, Time{}, 3));
+    SoundEffect moved = session.cut().soundEffects.back();
+    REQUIRE_FALSE(moved.locked);
+    moved.timelineFrame = 55;
+    REQUIRE(session.updateSoundEffect(moved, true));
+    CHECK(session.cut().soundEffects.back().timelineFrame == 55);
+    CHECK(session.cut().soundEffects.back().locked);
+    // ...and can be handed back.
+    moved = session.cut().soundEffects.back();
+    moved.locked = false;
+    REQUIRE(session.updateSoundEffect(moved));
+    CHECK_FALSE(session.cut().soundEffects.back().locked);
+
+    // Out-of-range levels are refused and leave no trace.
+    moved.gainDb = 40.0;
+    CHECK_FALSE(session.updateSoundEffect(moved));
+    CHECK(session.cut().soundEffects.back().gainDb == 0.0);
+    moved.id = "nobody";
+    CHECK_FALSE(session.updateSoundEffect(moved));
+
+    // A new effect never takes an id already in use.
+    const std::string second = session.addSoundEffect(SfxKind::Impact, 10);
+    CHECK(second != id);
+    CHECK(second != "auto1");
+
+    REQUIRE(session.removeSoundEffect(id));
+    CHECK(session.cut().soundEffects.size() == 2);
+    CHECK_FALSE(session.removeSoundEffect(id));
+    session.undo();
+    CHECK(session.cut().soundEffects.size() == 3);
+}

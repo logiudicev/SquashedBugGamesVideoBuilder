@@ -337,6 +337,10 @@ Adjusting by hand:
   end to shorten it, press Delete to remove it. Click it for its level and for **Lower
   the music while it plays**, which is on by default so a voice is heard over the
   track. Re-rolling the automatic edit leaves your sounds where they are.
+- **Sound effects by hand:** the colored ticks under the ruler are the whooshes, impacts
+  and risers. Drag a tick to move it, click it for its kind and level, press Delete to
+  remove it, and use **Add effect** to put a new one at the playhead. An effect you
+  place or change is kept when the automatic edit is re-rolled.
 - **Add text** puts a callout at the playhead; click it to edit the words, style,
   position and timing. With nothing selected the Inspector shows the project: name,
   music, end card.
