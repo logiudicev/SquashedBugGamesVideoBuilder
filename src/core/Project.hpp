@@ -234,6 +234,19 @@ struct Cut {
     bool operator==(const Cut&) const = default;
 };
 
+/// How the automatic edit is made for this project. Kept in the project, so
+/// a tempo set for one song never follows the user into the next project.
+struct EditChoices {
+    int kind = 1;            ///< 0 teaser, 1 trailer, 2 loop.
+    double seconds = 0.0;    ///< Length of the edit; 0 = the usual for its kind.
+    int ignoreHud = 0;       ///< 0 nothing, 1 bars at top and bottom, 2 the four corners.
+    double bpm = 0.0;        ///< 0 = found from the music.
+    int barShift = 0;        ///< Bars start this many beats later (0 to 3).
+    bool studioCard = true;  ///< Open with the studio card.
+    bool hideHud = true;     ///< Find the game's fixed interface and trim or blur it.
+    bool operator==(const EditChoices&) const = default;
+};
+
 /// The "now playing" credit shown in a corner near the start, music-video style.
 struct MusicCredit {
     bool show = true;        ///< Only shown when there is a title or an artist.
@@ -260,6 +273,7 @@ struct Project {
     MixMutes muted;
     Time musicIn{};                  ///< Where in the track the edit starts.
     MusicCredit musicCredit;
+    EditChoices edit;
     std::vector<ProjectSource> sources;
     std::vector<ProjectSound> sounds;  ///< The user's own effect sounds; may be empty.
     std::vector<Cut> cuts;

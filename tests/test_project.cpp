@@ -80,7 +80,8 @@ std::string errorOf(const std::string& json) { return parseProject(json, fs::tem
 TEST_CASE("a project survives saving and loading unchanged", "[project]") {
     const fs::path dir = fs::temp_directory_path() / ("tbr_project_test_" + std::to_string(std::rand()));
     fs::create_directories(dir);
-    const Project project = sample(dir);
+    Project project = sample(dir);
+    project.edit = {0, 22.5, 2, 174.0, 3, false, false};
     REQUIRE(validateProject(project).empty());
     const fs::path file = dir / "trailer.tbrproj";
     REQUIRE_FALSE(saveProject(project, file));
@@ -182,4 +183,24 @@ TEST_CASE("mistakes are reported with the exact location", "[project]") {
     REQUIRE(saved);
     CHECK_THAT(*saved, ContainsSubstring("was not saved"));
     CHECK_FALSE(fs::exists(fs::temp_directory_path() / "tbr_should_not_exist.tbrproj"));
+}
+
+TEST_CASE("the automatic edit's settings: defaults when absent, mistakes named", "[project]") {
+    const char* start = R"({"schema_version":1,"cuts":[{"id":"main"}])";
+    const ProjectLoadResult plain = parseProject(std::string(start) + "}", "/");
+    REQUIRE(plain.ok());
+    CHECK(plain.project->edit == EditChoices{});
+    // A project that chose nothing does not mention them.
+    CHECK_THAT(projectToJson(*plain.project, "/"), !ContainsSubstring("auto_edit"));
+
+    const ProjectLoadResult some = parseProject(std::string(start) + R"(,"auto_edit":{"bpm":128.5,"kind":2}})", "/");
+    INFO(some.error);
+    REQUIRE(some.ok());
+    CHECK(some.project->edit.bpm == 128.5);
+    CHECK(some.project->edit.kind == 2);
+    CHECK(some.project->edit.studioCard);
+
+    CHECK_THAT(parseProject(std::string(start) + R"(,"auto_edit":{"kind":7}})", "/").error, ContainsSubstring("kind"));
+    CHECK_THAT(parseProject(std::string(start) + R"(,"auto_edit":{"bar_shift":4}})", "/").error, ContainsSubstring("bar_shift"));
+    CHECK_THAT(parseProject(std::string(start) + R"(,"auto_edit":{"bpm":-1}})", "/").error, ContainsSubstring("bpm"));
 }

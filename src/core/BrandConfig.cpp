@@ -186,6 +186,20 @@ BrandConfig fromJson(const Json& root, const fs::path& baseDir, std::vector<std:
             config.endCardHoldSeconds = hold->get<double>();
         }
         readString(endCard, "end_card", "legal_line", config.legalLine);
+        readPath(endCard, "end_card", "background", baseDir, config.endCardBackground);
+    }
+    if (const Json* studioCard = section(root, "studio_card")) readPath(studioCard, "studio_card", "background", baseDir, config.studioCardBackground);
+    if (const Json* sounds = section(root, "sounds")) {
+        for (const auto& [key, list] : {std::pair{"whoosh", &config.whooshSounds}, std::pair{"impact", &config.impactSounds},
+                                        std::pair{"riser", &config.riserSounds}}) {
+            const Json* files = find(*sounds, key);
+            if (!files) continue;
+            if (!files->is_array()) throw FieldError(std::string("\"sounds.") + key + "\" must be a list of files");
+            for (const Json& file : *files) {
+                if (!file.is_string()) throw FieldError(std::string("\"sounds.") + key + "\" must be a list of files");
+                if (const fs::path path = resolvePath(file.get<std::string>(), baseDir); !path.empty()) list->push_back(path);
+            }
+        }
     }
     if (const Json* exported = section(root, "export")) readString(exported, "export", "file_prefix", config.filePrefix);
 
@@ -194,6 +208,11 @@ BrandConfig fromJson(const Json& root, const fs::path& baseDir, std::vector<std:
     warnIfMissing(config.displayFont, "Display font", warnings);
     warnIfMissing(config.bodyFont, "Body font", warnings);
     if (!config.defaultLut.empty()) warnIfMissing(config.defaultLut, "Default LUT", warnings);
+    if (!config.endCardBackground.empty()) warnIfMissing(config.endCardBackground, "End card background", warnings);
+    if (!config.studioCardBackground.empty()) warnIfMissing(config.studioCardBackground, "Studio card background", warnings);
+    for (const auto* list : {&config.whooshSounds, &config.impactSounds, &config.riserSounds}) {
+        for (const fs::path& file : *list) warnIfMissing(file, "Stock sound", warnings);
+    }
     for (const PlatformBadge& badge : config.platformBadges) {
         if (!badge.image.empty()) {
             warnIfMissing(badge.image, ("Platform badge \"" + badge.id + "\"").c_str(), warnings);
@@ -302,7 +321,20 @@ std::optional<std::string> saveBrandConfig(const BrandConfig& config, const fs::
     root["fonts"] = {{"display", relativeTo(config.displayFont, baseDir)},
                      {"body", relativeTo(config.bodyFont, baseDir)}};
     root["default_lut"] = relativeTo(config.defaultLut, baseDir);
-    root["end_card"] = {{"hold_seconds", config.endCardHoldSeconds}, {"legal_line", config.legalLine}};
+    root["end_card"] = {{"hold_seconds", config.endCardHoldSeconds},
+                        {"legal_line", config.legalLine},
+                        {"background", relativeTo(config.endCardBackground, baseDir)}};
+    root["studio_card"] = {{"background", relativeTo(config.studioCardBackground, baseDir)}};
+    {
+        Json sounds = Json::object();
+        for (const auto& [key, list] : {std::pair{"whoosh", &config.whooshSounds}, std::pair{"impact", &config.impactSounds},
+                                        std::pair{"riser", &config.riserSounds}}) {
+            Json files = Json::array();
+            for (const fs::path& sound : *list) files.push_back(relativeTo(sound, baseDir));
+            sounds[key] = std::move(files);
+        }
+        root["sounds"] = std::move(sounds);
+    }
     root["export"] = {{"file_prefix", config.filePrefix}};
 
     // Write beside the target and rename, so a crash never leaves half a file.

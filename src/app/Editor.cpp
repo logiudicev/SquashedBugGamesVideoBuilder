@@ -300,16 +300,40 @@ void Editor::openProject(const fs::path& file, bool checkAutosave) {
         status(*error, true);
         return;
     }
-    selectedClip_.clear();
-    selectedOverlay_.clear();
-    selectedEndCard_ = false;
-    frame_ = 0;
-    exportFolder_.clear();
+    forgetProjectState();
     status("Opened " + fileLabel(file));
     // A project with footage and nothing on the timeline yet: build the edit.
     if (!session_.project().sources.empty() && session_.cut().clips.empty()) autoEditWanted_ = true;
     // Footage that was moved along with the project, or into a folder beside it, is found without asking.
     findMissingFiles({file.parent_path()}, true);
+}
+
+void Editor::forgetProjectState() {
+    // An edit still being made belongs to the project that is going away.
+    autoEdit_.cancel = true;
+    if (autoEdit_.worker.joinable()) autoEdit_.worker.join();
+    autoEdit_.running = false;
+    autoEdit_.done = false;
+    autoEditWanted_ = false;
+    cardsRemake_ = false;
+    autoNotes_.clear();
+    hudNote_.clear();
+    hudLookedIn_.clear();
+    autoFoundBpm_ = 0.0;
+    tempoTaps_.clear();
+    selectedClip_.clear();
+    selectedOverlay_.clear();
+    selectedEndCard_ = false;
+    previewError_.clear();
+    exportFolder_.clear();
+    frame_ = 0;
+}
+
+void Editor::startNewProject() {
+    pause();
+    forgetProjectState();
+    session_.newProject();
+    status("New project. Drop footage and music on the window.");
 }
 
 void Editor::findMissingFiles(const std::vector<fs::path>& folders, bool quietWhenNothingMissing) {
@@ -402,14 +426,24 @@ void Editor::fileDropped(const std::string& path) {
 // --- preview and playback ------------------------------------------------------
 
 void Editor::ensureRenderer() {
-    if (renderer_ && rendererRevision_ == session_.revision() && rendererPreset_ == presetIndex_) return;
+    if (renderer_ && !rendererStale_ && rendererRevision_ == session_.revision() && rendererPreset_ == presetIndex_) return;
     if (!brand_.ok()) {
         previewError_ = "The brand profile could not be loaded: " + brand_.error;
         renderer_.reset();
         return;
     }
-    const bool wasPlaying = playing_;
+    // A change that opens no new file (text, timing, levels, colors) is shown
+    // by the renderer that is already running: typing must not stall or stop playback.
+    if (renderer_ && rendererPreset_ == presetIndex_ && !session_.cut().clips.empty() && renderer_->update(session_.project(), *brand_.config)) {
+        rendererRevision_ = session_.revision();
+        rendererStale_ = false;
+        previewError_.clear();
+        totalFrames_ = renderer_->totalFrames();
+        if (frame_ >= totalFrames_) seek(totalFrames_ - 1);
+        return;
+    }
     pause();
+    rendererStale_ = false;
     rendererRevision_ = session_.revision();
     rendererPreset_ = presetIndex_;
     renderer_.reset();
@@ -427,15 +461,18 @@ void Editor::ensureRenderer() {
     options.preset.height = std::max(2, static_cast<int>(std::lround(options.preset.height * scale / 2.0)) * 2);
     // Footage is handled at the size it is shown, not the size it was recorded.
     options.sourceHeightLimit = std::max(540, options.preset.height);
+    const Uint64 rebuildStart = SDL_GetTicksNS();
     auto renderer = std::make_unique<CutRenderer>(session_.project(), *brand_.config, options);
     if (std::string error = renderer->prepare(); !error.empty()) {
         previewError_ = error;
         return;
     }
+    if (std::getenv("TBR_FRAME_TIMES")) {
+        std::fprintf(stderr, "preview rebuilt in %.1f ms\n", static_cast<double>(SDL_GetTicksNS() - rebuildStart) / 1e6);
+    }
     totalFrames_ = renderer->totalFrames();
     frame_ = std::clamp<std::int64_t>(frame_, 0, std::max<std::int64_t>(totalFrames_ - 1, 0));
     renderer_ = std::move(renderer);
-    (void)wasPlaying;
 }
 
 void Editor::play() {
@@ -1558,7 +1595,14 @@ bool Editor::fileRow(const char* label, const BrandFileSlot& slot, PickKind kind
 }
 
 void Editor::brandPanel() {
-    ImGui::Begin("Brand");
+    if (!fullEditor_) {
+        // On the simple screen the settings are a window that can be closed.
+        const ImGuiViewport* viewport = ImGui::GetMainViewport();
+        ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 30, viewport->WorkSize.y * 0.85f), ImGuiCond_Appearing);
+        ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x - ImGui::GetFontSize(), viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
+                                ImGuiCond_Appearing, ImVec2(1.0f, 0.5f));
+    }
+    ImGui::Begin("Brand", fullEditor_ ? nullptr : &showBrand_);
     ImGui::PushItemWidth(-ImGui::GetFontSize() * 7.5f);
     if (!brand_.ok()) {
         ImGui::PushStyleColor(ImGuiCol_Text, kErrorColor);
@@ -1608,6 +1652,53 @@ void Editor::brandPanel() {
     changed |= fileRow("Title font", [](BrandConfig& c) { return &c.displayFont; }, PickKind::Font);
     changed |= fileRow("Text font", [](BrandConfig& c) { return &c.bodyFont; }, PickKind::Font);
     changed |= fileRow("Color grade", [](BrandConfig& c) { return &c.defaultLut; }, PickKind::ColorGrade);
+
+    ImGui::SeparatorText("Backgrounds");
+    ImGui::TextDisabled("Your own pictures behind the cards. None: the built-in look.");
+    ImGui::PushID("backgrounds");
+    changed |= fileRow("End card", [](BrandConfig& c) { return &c.endCardBackground; }, PickKind::Picture);
+    changed |= fileRow("Studio card", [](BrandConfig& c) { return &c.studioCardBackground; }, PickKind::Picture);
+    ImGui::PopID();
+
+    ImGui::SeparatorText("Stock sounds");
+    ImGui::TextDisabled("Your own whooshes, impacts and risers, used in every project\nin place of the built-in ones. Any audio files.");
+    for (const SfxKind kind : {SfxKind::Whoosh, SfxKind::Impact, SfxKind::Riser}) {
+        const auto listOf = [kind](BrandConfig& c) -> std::vector<fs::path>& {
+            return kind == SfxKind::Whoosh ? c.whooshSounds : kind == SfxKind::Impact ? c.impactSounds : c.riserSounds;
+        };
+        std::vector<fs::path>& files = listOf(b);
+        ImGui::PushID(static_cast<int>(kind) + 100);
+        std::optional<std::size_t> remove;
+        for (std::size_t i = 0; i < files.size(); ++i) {
+            ImGui::PushID(static_cast<int>(i));
+            if (ImGui::SmallButton("x")) remove = i;
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Stop using this sound (the file itself is not touched)");
+            ImGui::SameLine();
+            std::error_code ec;
+            const bool there = fs::is_regular_file(files[i], ec);
+            ImGui::TextColored(there ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : kErrorColor, "%s: %s%s", sfxKindLabel(kind), fileLabel(files[i]).c_str(),
+                               there ? "" : " (missing)");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", pathToUtf8(files[i]).c_str());
+            ImGui::PopID();
+        }
+        if (remove) {
+            files.erase(files.begin() + static_cast<std::ptrdiff_t>(*remove));
+            changed = true;
+        }
+        const std::string add = std::format("Add {}...", kind == SfxKind::Whoosh ? "whooshes" : kind == SfxKind::Impact ? "impacts" : "risers");
+        if (ImGui::Button(add.c_str())) {
+            // The profile may be reloaded before the answer comes, so the list is looked up again then.
+            pickFiles(PickKind::Audio, true, [this, listOf](const std::vector<fs::path>& picked) {
+                if (!brand_.ok()) return;
+                std::vector<fs::path>& target = listOf(*brand_.config);
+                for (const fs::path& file : picked) {
+                    if (std::find(target.begin(), target.end(), file) == target.end()) target.push_back(file);
+                }
+                brandChanged_ = true;
+            });
+        }
+        ImGui::PopID();
+    }
 
     // A list of lines with remove buttons and one to add; `keepOne` stops the last from being removed.
     const auto lineList = [&](const char* id, std::vector<std::string>& lines, const char* addLabel, const char* fresh, bool keepOne,
@@ -1694,11 +1785,19 @@ void Editor::brandPanel() {
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", pathToUtf8(options_.brandFile).c_str());
     brandChanged_ |= changed;
+    ImGui::PopItemWidth();
+    ImGui::End();
+}
 
+void Editor::saveBrandWhenChanged() {
+    if (!studioLogoSeen_ && brand_.ok()) studioLogoSeen_ = brand_.config->studioLogo;
     // Apply and save once the hand is off the control, not on every keystroke.
     if (brandChanged_ && !ImGui::IsAnyItemActive() && brand_.ok()) {
         brandChanged_ = false;
         BrandConfig& edited = *brand_.config;
+        // The opening card exists only with a studio logo: a new one means a new edit.
+        if (studioLogoSeen_ && *studioLogoSeen_ != edited.studioLogo) cardsRemake_ = true;
+        studioLogoSeen_ = edited.studioLogo;
         // Rules the file must obey: every badge has an id, the ids differ.
         for (std::size_t i = 0; i < edited.platformBadges.size(); ++i) {
             if (edited.platformBadges[i].id.empty()) edited.platformBadges[i].id = std::format("badge{}", i + 1);
@@ -1712,8 +1811,139 @@ void Editor::brandPanel() {
             // Reading it back refreshes the warnings (a missing logo, say).
             if (BrandLoadResult reloaded = loadBrandConfig(options_.brandFile); reloaded.ok()) brand_ = std::move(reloaded);
         }
-        renderer_.reset();
+        rendererStale_ = true;
     }
+}
+
+void Editor::cardsWindow() {
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 30, viewport->WorkSize.y * 0.85f), ImGuiCond_Appearing);
+    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x - ImGui::GetFontSize(), viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
+                            ImGuiCond_Appearing, ImVec2(1.0f, 0.5f));  // at the right: the preview stays in view
+    if (!ImGui::Begin("Cards and text", &showCards_)) {
+        ImGui::End();
+        return;
+    }
+    ImGui::PushItemWidth(-ImGui::GetFontSize() * 7.5f);
+    const Project& project = session_.project();
+    const double fps = project.frameRate.perSecond();
+    // Jumps the preview to where a card is, so a change is seen as it is made.
+    const auto showButton = [&](const char* id, std::int64_t frame) {
+        ImGui::SameLine();
+        ImGui::PushID(id);
+        if (ImGui::SmallButton("Show in preview")) seek(frame);
+        ImGui::PopID();
+    };
+    bool changed = false;   // the brand profile
+    bool remake = false;    // what the automatic edit is built from
+
+    ImGui::SeparatorText("Opening card (your studio)");
+    showButton("opening", 0);
+    if (ImGui::Checkbox("Open with the studio card", &autoStudioCard_)) remake = true;
+    if (BrandConfig* b = brand_.ok() ? &*brand_.config : nullptr) {
+        changed |= ImGui::InputText("Studio name", &b->studioName);
+        changed |= fileRow("Studio logo", [](BrandConfig& c) { return &c.studioLogo; }, PickKind::Picture);
+        changed |= fileRow("Opening background", [](BrandConfig& c) { return &c.studioCardBackground; }, PickKind::Picture);
+        std::error_code ec;
+        if (autoStudioCard_ && !fs::is_regular_file(b->studioLogo, ec)) {
+            ImGui::TextColored(kErrorColor, "Choose a studio logo: the opening card is left out without one.");
+        }
+    }
+
+    if (!project.music.empty()) {
+        ImGui::SeparatorText("Music credit (shown at the start)");
+        MusicCredit credit = project.musicCredit;
+        bool creditChanged = ImGui::Checkbox("Show the music credit", &credit.show);
+        creditChanged |= ImGui::InputText("Song", &credit.title);
+        creditChanged |= ImGui::InputText("Artist", &credit.artist);
+        creditChanged |= ImGui::InputText("Album", &credit.album);
+        if (creditChanged) session_.setMusicCredit(credit, true);
+    }
+
+    if (BrandConfig* b = brand_.ok() ? &*brand_.config : nullptr) {
+        ImGui::SeparatorText("Text cards during the trailer");
+        ImGui::TextDisabled("Shown between shots, in this order.");
+        std::optional<std::size_t> remove;
+        for (std::size_t i = 0; i < b->featureCallouts.size(); ++i) {
+            ImGui::PushID(static_cast<int>(i));
+            if (ImGui::SmallButton("x")) remove = i;
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::InputText("##callout", &b->featureCallouts[i])) changed = remake = true;
+            ImGui::PopID();
+        }
+        if (remove) {
+            b->featureCallouts.erase(b->featureCallouts.begin() + static_cast<std::ptrdiff_t>(*remove));
+            changed = remake = true;
+        }
+        if (ImGui::Button("Add a text card")) {
+            b->featureCallouts.emplace_back("YOUR FEATURE HERE");
+            changed = remake = true;
+        }
+    }
+
+    ImGui::SeparatorText("End card");
+    showButton("end", session_.cut().bodyFrames() + session_.cut().endCard.durationFrames / 2);
+    EndCard card = session_.cut().endCard;
+    bool cardChanged = ImGui::Checkbox("Show the end card", &card.enabled);
+    float seconds = static_cast<float>(static_cast<double>(card.durationFrames) / fps);
+    if (ImGui::SliderFloat("Holds for", &seconds, 1.0f, 8.0f, "%.1f s")) {
+        card.durationFrames = std::max<std::int64_t>(1, std::llround(static_cast<double>(seconds) * fps));
+        cardChanged = true;
+    }
+    if (BrandConfig* b = brand_.ok() ? &*brand_.config : nullptr) {
+        changed |= ImGui::InputText("Game title", &b->gameTitle);
+        changed |= ImGui::InputText("Tagline", &b->tagline);
+        ImGui::TextUnformatted("Call to action (the selected one is shown)");
+        const std::size_t current = card.callToAction >= 0 && card.callToAction < static_cast<int>(b->callsToAction.size())
+                                        ? static_cast<std::size_t>(card.callToAction)
+                                        : std::min(b->defaultCallToAction, b->callsToAction.size() - 1);
+        std::optional<std::size_t> remove;
+        for (std::size_t i = 0; i < b->callsToAction.size(); ++i) {
+            ImGui::PushID(static_cast<int>(i + 1000));
+            if (ImGui::RadioButton("##use", current == i)) {
+                card.callToAction = static_cast<int>(i);
+                cardChanged = true;
+            }
+            ImGui::SameLine();
+            ImGui::BeginDisabled(b->callsToAction.size() <= 1);
+            if (ImGui::SmallButton("x")) remove = i;
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            changed |= ImGui::InputText("##cta", &b->callsToAction[i]);
+            ImGui::PopID();
+        }
+        if (remove) {
+            b->callsToAction.erase(b->callsToAction.begin() + static_cast<std::ptrdiff_t>(*remove));
+            if (b->defaultCallToAction > *remove || b->defaultCallToAction >= b->callsToAction.size()) {
+                b->defaultCallToAction = b->defaultCallToAction == 0 ? 0 : b->defaultCallToAction - 1;
+            }
+            // The project's choice follows the line it pointed at.
+            if (card.callToAction == static_cast<int>(*remove)) card.callToAction = -1;
+            else if (card.callToAction > static_cast<int>(*remove)) --card.callToAction;
+            changed = cardChanged = true;
+        }
+        if (ImGui::Button("Add a call to action")) {
+            b->callsToAction.emplace_back("WISHLIST NOW");
+            card.callToAction = static_cast<int>(b->callsToAction.size() - 1);
+            changed = cardChanged = true;
+        }
+        changed |= fileRow("Game logo or key art", [](BrandConfig& c) { return &c.gameLogo; }, PickKind::Picture);
+        changed |= fileRow("End card background", [](BrandConfig& c) { return &c.endCardBackground; }, PickKind::Picture);
+        changed |= ImGui::InputText("Legal line", &b->legalLine);
+    }
+    if (cardChanged) session_.setEndCard(card, true);
+
+    if (!brand_.ok()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, kErrorColor);
+        ImGui::TextWrapped("The brand profile could not be loaded: %s", brand_.error.c_str());
+        ImGui::PopStyleColor();
+    }
+    ImGui::Separator();
+    ImGui::TextDisabled("Fonts, colors, badges and your own sounds: Look and sound.");
+    brandChanged_ |= changed;
+    cardsRemake_ |= remake;
     ImGui::PopItemWidth();
     ImGui::End();
 }
@@ -1956,6 +2186,9 @@ void Editor::makePanel() {
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Different shots, same rhythm. Edit > Undo brings the previous one back.");
         }
     }
+    ImGui::BeginDisabled(running);
+    hideHudCheckbox();
+    ImGui::EndDisabled();
     for (const std::string& note : autoNotes_) {
         ImGui::PushStyleColor(ImGuiCol_Text, kWarnColor);
         ImGui::TextWrapped("%s", note.c_str());
@@ -1966,6 +2199,10 @@ void Editor::makePanel() {
     exportBody();
 
     ImGui::Separator();
+    if (ImGui::Button("Cards and text...", ImVec2(-FLT_MIN, 0))) showCards_ = true;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The opening card, the music credit, the text cards\nbetween shots and the end card.");
+    if (ImGui::Button("Look and sound...", ImVec2(-FLT_MIN, 0))) showBrand_ = true;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("For every project: logos, colors, fonts, card backgrounds,\nyour own impacts, risers and whooshes, calls to action.");
     if (ImGui::Button("Fine-tune in the full editor", ImVec2(-FLT_MIN, 0))) {
         fullEditor_ = true;
         layoutBuilt_ = false;
@@ -1974,6 +2211,29 @@ void Editor::makePanel() {
     ImGui::End();
 }
 
+
+void Editor::hideHudCheckbox() {
+    if (ImGui::Checkbox("Hide the game's HUD", &autoHideHud_)) {
+        if (autoHideHud_) {
+            // Look again, and show the result: the edit is made anew.
+            hudLookedIn_.clear();
+            if (!session_.project().sources.empty()) {
+                if (cutIsAutomatic()) {
+                    autoEditWanted_ = true;
+                } else {
+                    status("The HUD is looked for the next time the edit is generated.");
+                }
+            }
+        } else {
+            session_.clearHudFix();
+            hudNote_.clear();
+        }
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Health bars, scores and debug text that stay put while the game moves\nare found in the footage, then trimmed off or blurred. Unchecking shows them again.");
+    }
+    if (autoHideHud_ && !hudNote_.empty()) ImGui::TextDisabled("%s", hudNote_.c_str());
+}
 
 void Editor::startAutoEdit(bool newSeed) {
     if (autoEdit_.running) return;
@@ -2011,8 +2271,41 @@ void Editor::startAutoEdit(bool newSeed) {
     autoEdit_.done = false;
     autoEdit_.progress = 0.0;
     autoEdit_.running = true;
-    autoEdit_.revisionAtStart = session_.revision();
-    autoEdit_.worker = std::thread([this, options = std::move(options)] {
+    autoEdit_.sourcesAtStart = session_.project().sources;
+    autoEdit_.musicAtStart = session_.project().music;
+    autoEdit_.clipsAtStart = session_.cut().clips;
+    // The game's own interface is found and hidden as part of the edit,
+    // once for each set of captures. Captures the user trimmed are left alone.
+    std::vector<fs::path> lookForHud;
+    autoEdit_.hud = {};
+    autoEdit_.hudLooked.clear();
+    if (autoHideHud_) {
+        std::vector<fs::path> files;
+        bool untouched = false;
+        for (const ProjectSource& source : session_.project().sources) {
+            files.push_back(source.file);
+            untouched = untouched || (!source.trim.any() && source.covers.empty());
+        }
+        if (untouched && files != hudLookedIn_) lookForHud = autoEdit_.hudLooked = std::move(files);
+    }
+    autoEdit_.worker = std::thread([this, options = std::move(options), lookForHud = std::move(lookForHud)]() mutable {
+        if (!lookForHud.empty()) {
+            {
+                const std::lock_guard lock(autoEdit_.mutex);
+                autoEdit_.stage = "Looking for the game's HUD";
+            }
+            const analysis::HudDetectResult detected =
+                analysis::detectHud(lookForHud, [this](double) { return !autoEdit_.cancel.load(); });
+            // A capture that cannot be read is reported by the edit itself.
+            if (detected.error.empty() && detected.suggestion.any()) {
+                autoEdit_.hud = detected.suggestion;
+                for (ProjectSource& source : options.project.sources) {
+                    if (source.trim.any() || !source.covers.empty()) continue;
+                    source.trim = detected.suggestion.trim;
+                    source.covers = detected.suggestion.covers;
+                }
+            }
+        }
         autoEdit_.result = editor::runAutoEdit(options);
         autoEdit_.done = true;
     });
@@ -2027,7 +2320,8 @@ void Editor::finishAutoEdit() {
         if (result.error != "canceled") status(result.error, true);
         return;
     }
-    if (session_.revision() != autoEdit_.revisionAtStart) {
+    if (session_.project().sources != autoEdit_.sourcesAtStart || session_.project().music != autoEdit_.musicAtStart ||
+        session_.cut().clips != autoEdit_.clipsAtStart) {
         // More footage or other music arrived meanwhile: make the edit again
         // with everything, without being asked. Hand-made timelines are not touched.
         if (cutIsAutomatic()) {
@@ -2037,11 +2331,14 @@ void Editor::finishAutoEdit() {
         }
         return;
     }
+    if (!autoEdit_.hudLooked.empty()) hudLookedIn_ = autoEdit_.hudLooked;
+    const int hudHidden = autoEdit_.hud.any() ? session_.applyHudFix(autoEdit_.hud.trim, autoEdit_.hud.covers) : 0;
     if (!session_.applyAutoEdit(result.cut, result.musicIn, autoEdit_.seed)) {
         status("The automatic edit could not be applied.", true);
         return;
     }
     autoNotes_ = result.notes;
+    if (hudHidden > 0) hudNote_ = "HUD hidden: " + autoEdit_.hud.describe() + ".";
     autoFoundBpm_ = result.bpm;
     selectedClip_.clear();
     selectedOverlay_.clear();
@@ -2061,6 +2358,7 @@ void Editor::autoEditPanel() {
     ImGui::SliderFloat("Length", &autoLength_, 0.0f, 120.0f, autoLength_ <= 0.0f ? "usual for this kind" : "%.0f s");
     ImGui::Combo("Ignore HUD", &autoMask_, "Nothing\0Bars at top and bottom\0The four corners\0");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Parts of the screen to disregard when judging how much is happening,\nso health bars and timers do not count as action.");
+    hideHudCheckbox();
     ImGui::Checkbox("Open with the studio card", &autoStudioCard_);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Trailers start with the studio's logo for about two seconds, cutting to gameplay on the beat.");
     ImGui::SliderFloat("Tempo", &autoBpm_, 0.0f, 220.0f, autoBpm_ <= 0.0f ? "detect from the music" : "%.1f BPM");
@@ -2207,11 +2505,7 @@ void Editor::menuBar(const char* rendererName, bool& quit) {
     if (!ImGui::BeginMainMenuBar()) return;
     if (ImGui::BeginMenu("File")) {
         if (ImGui::MenuItem("New project")) {
-            pause();
-            session_.newProject();
-            selectedClip_.clear();
-            selectedOverlay_.clear();
-            frame_ = 0;
+            startNewProject();
         }
         if (ImGui::MenuItem("Open...", "Ctrl+O")) showDialog(DialogKind::OpenProject);
         if (ImGui::MenuItem("Save", "Ctrl+S")) saveOrAsk();
@@ -2252,6 +2546,7 @@ void Editor::menuBar(const char* rendererName, bool& quit) {
             fullEditor_ = !fullEditor_;
             layoutBuilt_ = false;
         }
+        ImGui::MenuItem("Cards and text...", nullptr, &showCards_);
         if (ImGui::MenuItem("Reset layout")) layoutBuilt_ = false;
         ImGui::MenuItem("System check", nullptr, &showChecks_);
         ImGui::MenuItem("Keyboard and mouse shortcuts", "F1", &showShortcuts_);
@@ -2393,9 +2688,7 @@ void Editor::popups(bool& quit) {
             if (auto error = session_.openRecovered(file, backup)) {
                 status(*error, true);
             } else {
-                selectedClip_.clear();
-                selectedOverlay_.clear();
-                frame_ = 0;
+                forgetProjectState();
                 status("Recovered unsaved changes to " + fileLabel(file) + ". Save to keep them.");
             }
             ImGui::CloseCurrentPopup();
@@ -2411,8 +2704,24 @@ void Editor::popups(bool& quit) {
     }
 }
 
+EditChoices Editor::shownChoices() const {
+    return {autoProfile_, static_cast<double>(autoLength_), autoMask_, static_cast<double>(autoBpm_), autoBarShift_, autoStudioCard_, autoHideHud_};
+}
+
 void Editor::frame(const char* rendererName, bool& quit) {
     handleDialogResults();
+    // The edit's settings live in the project: a new or another project, or
+    // an undo, shows its own. What the controls change is written back below.
+    if (const EditChoices& kept = session_.project().edit; kept != choicesShown_) {
+        autoProfile_ = kept.kind;
+        autoLength_ = static_cast<float>(kept.seconds);
+        autoMask_ = kept.ignoreHud;
+        autoBpm_ = static_cast<float>(kept.bpm);
+        autoBarShift_ = kept.barShift;
+        autoStudioCard_ = kept.studioCard;
+        autoHideHud_ = kept.hideHud;
+        choicesShown_ = shownChoices();
+    }
     finishAutoEdit();
     if (autoEditWanted_ && !autoEdit_.running) {
         autoEditWanted_ = false;
@@ -2470,6 +2779,21 @@ void Editor::frame(const char* rendererName, bool& quit) {
         exportPanel();
     } else {
         makePanel();
+        if (showBrand_) brandPanel();
+    }
+    if (showCards_) cardsWindow();
+    saveBrandWhenChanged();
+    if (const EditChoices now = shownChoices(); now != choicesShown_) {
+        choicesShown_ = now;
+        session_.setEditChoices(now, true);
+        // A float slider cannot hold every number the file can.
+        if (session_.project().edit != now) choicesShown_ = session_.project().edit;
+    }
+    // The words on the text cards are part of the edit: once the typing
+    // stops, the automatic edit is made again with them.
+    if (cardsRemake_ && !ImGui::IsAnyItemActive()) {
+        cardsRemake_ = false;
+        if (!session_.project().sources.empty() && cutIsAutomatic()) autoEditWanted_ = true;
     }
     checksWindow();
     shortcutsWindow();

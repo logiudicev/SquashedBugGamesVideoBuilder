@@ -53,6 +53,16 @@ struct BrandConfig {
     std::filesystem::path bodyFont;     ///< Callouts and small print.
     std::filesystem::path defaultLut;   ///< Optional .cube grade; may be empty.
 
+    /// Optional pictures behind the end card and the studio's opening card.
+    /// Empty: the end card sits on the blurred key art or last shot, and the
+    /// studio card on black.
+    std::filesystem::path endCardBackground;
+    std::filesystem::path studioCardBackground;
+
+    /// The studio's own stock sounds, used in every project in place of the
+    /// built-in effects. A project's own sounds come before these.
+    std::vector<std::filesystem::path> whooshSounds, impactSounds, riserSounds;
+
     double endCardHoldSeconds = 3.5;
     std::string legalLine;
 

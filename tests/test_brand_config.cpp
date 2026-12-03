@@ -78,6 +78,11 @@ TEST_CASE("a saved profile reloads identically, with relative paths", "[brand]")
     config.defaultCallToAction = 2;
     config.platformBadges.push_back({"steam", "Steam", {}});
     config.endCardHoldSeconds = 4.0;
+    // The studio's own backgrounds and stock sounds.
+    config.endCardBackground = dir / "logos" / "game.png";
+    config.studioCardBackground = dir / "logos" / "game.png";
+    config.impactSounds = {dir / "logos" / "game.png", dir / "hit two.wav"};
+    config.riserSounds = {dir / "rise.wav"};
 
     const fs::path file = dir / "brand.json";
     REQUIRE_FALSE(saveBrandConfig(config, file));
@@ -93,6 +98,11 @@ TEST_CASE("a saved profile reloads identically, with relative paths", "[brand]")
     const BrandLoadResult reloaded = loadBrandConfig(file);
     REQUIRE(reloaded.ok());
     CHECK(reloaded.config->gameLogo == config.gameLogo);
+    CHECK(reloaded.config->endCardBackground == config.endCardBackground);
+    CHECK(reloaded.config->studioCardBackground == config.studioCardBackground);
+    CHECK(reloaded.config->impactSounds == config.impactSounds);
+    CHECK(reloaded.config->riserSounds == config.riserSounds);
+    CHECK(reloaded.config->whooshSounds.empty());
     CHECK(reloaded.config->tagline == config.tagline);
     CHECK(reloaded.config->secondary == config.secondary);
     CHECK(reloaded.config->defaultCallToAction == 2);

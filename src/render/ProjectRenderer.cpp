@@ -76,6 +76,8 @@ public:
         for (auto& [file, picture] : pictures_) compositor_.destroy(picture);
         compositor_.destroy(studioLogo_);
         compositor_.destroy(gameLogo_);
+        compositor_.destroy(endCardBackground_);
+        compositor_.destroy(studioCardBackground_);
         compositor_.shutdown();
     }
 
@@ -143,10 +145,85 @@ public:
         }
         studioLogo_ = loadLogo(brand_.studioLogo, "Studio logo", studioLogoTransparent_);
         gameLogo_ = loadLogo(brand_.gameLogo, "Game logo", gameLogoTransparent_);
+        bool unused = false;
+        endCardBackground_ = loadLogo(brand_.endCardBackground, "End card background", unused);
+        studioCardBackground_ = loadLogo(brand_.studioCardBackground, "Studio card background", unused);
         return {};
     }
 
     std::int64_t totalFrames() const { return cut_->totalFrames(); }
+
+    /// What prepare() opened, by the things that would make it open something else.
+    struct Opened {
+        struct Source {
+            std::filesystem::path file;
+            ColorOverride matrix{};
+            RangeOverride range{};
+            bool operator==(const Source&) const = default;
+        };
+        std::map<std::string, Source> sources;
+        std::filesystem::path music, lut, studioLogo, gameLogo, endCardBackground, studioCardBackground;
+    };
+
+    [[nodiscard]] Opened opened() const {
+        Opened result;
+        for (const auto& [id, player] : players_) {
+            if (player.source) result.sources[id] = {player.source->file, player.source->colorMatrix, player.source->colorRange};
+        }
+        result.music = project_.music;
+        result.lut = brand_.defaultLut;
+        result.studioLogo = brand_.studioLogo;
+        result.gameLogo = brand_.gameLogo;
+        result.endCardBackground = brand_.endCardBackground;
+        result.studioCardBackground = brand_.studioCardBackground;
+        return result;
+    }
+
+    /// Whether a renderer that opened `was` can show `project` with `brand`
+    /// without opening any capture, music or color grade again.
+    [[nodiscard]] bool fits(const Opened& was, const Project& project, const BrandConfig& brand) const {
+        const Cut* cut = options_.cutId.empty() ? (project.cuts.empty() ? nullptr : &project.cuts.front()) : project.findCut(options_.cutId);
+        if (!cut || cut->totalFrames() <= 0 || !validateProject(project).empty()) return false;
+        if (project.music != was.music || brand.defaultLut != was.lut || project.frameRate != project_.frameRate) return false;
+        for (const Clip& clip : cut->clips) {
+            const ProjectSource* source = project.findSource(clip.source);
+            const auto found = was.sources.find(clip.source);
+            if (!source || found == was.sources.end()) return false;
+            if (found->second != Opened::Source{source->file, source->colorMatrix, source->colorRange}) return false;
+        }
+        return true;
+    }
+
+    /// The project and the brand this renderer looks at were just replaced by
+    /// ones that fit(): point at the new ones and forget what was worked out
+    /// from the old. The open captures, the music and the text stay.
+    void rebind(const Opened& was) {
+        cut_ = options_.cutId.empty() ? &project_.cuts.front() : project_.findCut(options_.cutId);
+        for (auto& [id, player] : players_) {
+            player.source = project_.findSource(id);
+            player.activeClip = player.audioClip = nullptr;
+            // Trims and covers are applied when a picture is uploaded.
+            player.uploaded = false;
+        }
+        if (backdrop_ && !backdrop_->source) backdrop_ = nullptr;
+        nextAudioFrame_ = -1;
+        extraSounds_.clear();
+        effectSounds_.clear();
+        recordedListed_ = false;
+        recordedFiles_.clear();
+        report_.warnings.clear();
+        const auto reload = [&](GpuImage& image, const std::filesystem::path& before, const std::filesystem::path& now, const char* what,
+                                bool& transparent) {
+            if (before == now) return;
+            compositor_.destroy(image);
+            image = loadLogo(now, what, transparent);
+        };
+        bool unused = false;
+        reload(studioLogo_, was.studioLogo, brand_.studioLogo, "Studio logo", studioLogoTransparent_);
+        reload(gameLogo_, was.gameLogo, brand_.gameLogo, "Game logo", gameLogoTransparent_);
+        reload(endCardBackground_, was.endCardBackground, brand_.endCardBackground, "End card background", unused);
+        reload(studioCardBackground_, was.studioCardBackground, brand_.studioCardBackground, "Studio card background", unused);
+    }
 
     /// Draws timeline frame `frame` and reads it back.
     std::string drawFrame(std::int64_t frame, media::Image& out) {
@@ -342,7 +419,13 @@ private:
                     if (name.rfind(audio::sfxFilePrefix(each), 0) == 0 && it->is_regular_file(ec)) shared[each].push_back(it->path());
                 }
             }
-            // The shared folder fills in only the kinds the project has no sound for.
+            // The studio's stock sounds (brand profile) stand in for the kinds
+            // the project has none of.
+            for (const auto& [each, files] : {std::pair{SfxKind::Whoosh, &brand_.whooshSounds}, std::pair{SfxKind::Impact, &brand_.impactSounds},
+                                              std::pair{SfxKind::Riser, &brand_.riserSounds}}) {
+                if (recordedFiles_[each].empty()) recordedFiles_[each] = *files;
+            }
+            // The shared folder fills in only the kinds still without a sound.
             for (auto& [each, files] : shared) {
                 std::sort(files.begin(), files.end());
                 if (recordedFiles_[each].empty()) recordedFiles_[each] = std::move(files);
@@ -905,6 +988,12 @@ private:
     void drawStudioCard(const Overlay& overlay, std::int64_t frame) {
         const float w = static_cast<float>(width_), h = static_cast<float>(height_);
         compositor_.drawFill({0, 0, w, h}, {0, 0, 0, 1});
+        if (studioCardBackground_.valid()) {
+            const Box whole = usableSource(studioCardBackground_.width, studioCardBackground_.height, 1.0);
+            const Box crop = cropToShape(whole, width_, height_, 1.0, 0.5, 0.5);
+            compositor_.drawImage(studioCardBackground_, {static_cast<float>(crop.x), static_cast<float>(crop.y), static_cast<float>(crop.width), static_cast<float>(crop.height)},
+                                  {0, 0, w, h}, ImageFilter::Smooth);
+        }
         if (!studioLogo_.valid()) {
             // No picture: the studio's name, large and widely spaced.
             Style style = styleFor("callout", 1.0);
@@ -922,7 +1011,7 @@ private:
             const Box usable = usableSource(studioLogo_.width, studioLogo_.height, 1.0);
             const Box cover = cropToShape(usable, width_, height_, 1.0, 0.5, 0.5);
             const bool sameShape = std::fabs(iw / ih - w / h) < 0.02f;
-            if (!sameShape) {
+            if (!sameShape && !studioCardBackground_.valid()) {
                 compositor_.drawBlurredBackground(studioLogo_, {static_cast<float>(cover.x), static_cast<float>(cover.y), static_cast<float>(cover.width), static_cast<float>(cover.height)}, 0.45f);
             }
             const float fit = std::min(w / iw, h / ih) * zoom;
@@ -946,7 +1035,13 @@ private:
         // Backdrop: the last picture of the edit, blurred and darkened, so the
         // card belongs to the footage instead of cutting to a blank slide.
         const bool keyArt = gameLogo_.valid() && !gameLogoTransparent_;
-        if (keyArt) {
+        if (endCardBackground_.valid()) {
+            // The studio's own background picture, filling the frame, sharp.
+            const Box whole = usableSource(endCardBackground_.width, endCardBackground_.height, 1.0);
+            const Box crop = cropToShape(whole, width_, height_, 1.0, 0.5, 0.5);
+            compositor_.drawImage(endCardBackground_, {static_cast<float>(crop.x), static_cast<float>(crop.y), static_cast<float>(crop.width), static_cast<float>(crop.height)},
+                                  {0, 0, w, h}, ImageFilter::Smooth);
+        } else if (keyArt) {
             // The game's key art is a full picture: a blurred copy of it fills
             // the frame, so the card is one piece whatever its shape.
             const Box whole = usableSource(gameLogo_.width, gameLogo_.height, 1.0);
@@ -1109,7 +1204,7 @@ private:
     std::map<std::string, SourcePlayer> players_;
     std::map<TextKey, TextEntry> texts_;
     std::unique_ptr<media::AudioReader> music_;
-    GpuImage studioLogo_, gameLogo_;
+    GpuImage studioLogo_, gameLogo_, endCardBackground_, studioCardBackground_;
     bool studioLogoTransparent_ = false, gameLogoTransparent_ = false;
     std::vector<float> scratch_;
     int width_ = 0, height_ = 0;
@@ -1148,6 +1243,14 @@ CutRenderer::CutRenderer(const Project& project, const BrandConfig& brand, const
     : impl_(std::make_unique<Impl>(project, brand, options)) {}
 CutRenderer::~CutRenderer() = default;
 std::string CutRenderer::prepare() { return impl_->renderer.prepare(); }
+bool CutRenderer::update(const Project& project, const BrandConfig& brand) {
+    const Renderer::Opened was = impl_->renderer.opened();
+    if (!impl_->renderer.fits(was, project, brand)) return false;
+    impl_->project = project;
+    impl_->brand = brand;
+    impl_->renderer.rebind(was);
+    return true;
+}
 std::int64_t CutRenderer::totalFrames() const { return impl_->renderer.totalFrames(); }
 std::string CutRenderer::drawFrame(std::int64_t frame, media::Image& out) { return impl_->renderer.drawFrame(frame, out); }
 std::string CutRenderer::drawFrameLive(std::int64_t frame, bgfx::TextureHandle& texture, bool& flipped) {

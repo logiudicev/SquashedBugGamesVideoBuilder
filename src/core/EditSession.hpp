@@ -127,6 +127,14 @@ public:
     /// Which parts of the sound track are silenced.
     bool setMuted(const MixMutes& muted);
     bool setMusicCredit(const MusicCredit& credit, bool coalesce = false);
+    /// Hides a HUD that was found automatically: every capture without a
+    /// trim or blur patch of its own gets these. One undo step. Returns how
+    /// many captures changed.
+    int applyHudFix(const EdgeTrim& trim, const std::vector<CoverRect>& covers);
+    /// Removes every trim and blur patch, as one undo step.
+    bool clearHudFix();
+    /// How the automatic edit is made (kind, length, tempo...). Refuses values out of range.
+    bool setEditChoices(const EditChoices& choices, bool coalesce = false);
     bool setName(const std::string& name);
 
 private:
