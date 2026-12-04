@@ -253,6 +253,7 @@ std::vector<Check> runSystemChecks(const DoctorOptions& options) {
 
 std::vector<Check> runGpuChecks(const std::string& backend) {
     std::vector<Check> out;
+    chooseDisplayBackend();
     if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) {
         add(out, "GPU", "display", CheckStatus::Failed, std::string("SDL could not open a display: ") + SDL_GetError());
         return out;

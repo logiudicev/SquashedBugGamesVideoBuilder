@@ -18,6 +18,8 @@ struct Preferences {
     bool exportThumbnail = true;
     /// False: the simple screen (preview, the automatic edit, export). True: timeline, inspector and all.
     bool fullEditor = false;
+    /// True: always the built-in file window, never the desktop's own.
+    bool builtInFileWindow = false;
     bool operator==(const Preferences&) const = default;
 };
 

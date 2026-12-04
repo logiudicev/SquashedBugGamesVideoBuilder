@@ -5,6 +5,7 @@
 #include "core/TimelineView.hpp"
 #include "app/Doctor.hpp"
 #include "app/ExportQueue.hpp"
+#include "app/FileBrowser.hpp"
 #include "app/StudioApp.hpp"
 #include "audio/AudioOutput.hpp"
 #include "core/BrandConfig.hpp"
@@ -14,6 +15,7 @@
 #include "media/MediaInfo.hpp"
 #include "render/ProjectRenderer.hpp"
 
+#include <SDL3/SDL_dialog.h>
 #include <functional>
 #include <cmath>
 #include <algorithm>
@@ -65,20 +67,35 @@ public:
 
 private:
     enum class DialogKind { OpenProject, SaveProject, AddFootage, ChooseMusic, ExportFolder, RelinkFolder };
-    struct DialogResult {
-        DialogKind kind;
-        std::vector<std::string> paths;
-    };
-    static void dialogCallback(void* userdata, const char* const* files, int filter);
     void showDialog(DialogKind kind);
-    void handleDialogResults();
 
     /// Asks for one file or several of a kind and hands them to `then` (on
     /// the main thread, a moment later). Nothing happens if the user cancels.
     enum class PickKind { Audio, Picture, Font, ColorGrade };
     using PickHandler = std::function<void(const std::vector<std::filesystem::path>&)>;
     void pickFiles(PickKind kind, bool many, PickHandler then);
-    static void pickCallback(void* userdata, const char* const* files, int filter);
+
+    /// One question to the user about files. The desktop's own file window
+    /// answers it when there is one; when that fails (or the user prefers),
+    /// the built-in window does. Either way `then` gets the answer.
+    struct FileAsk {
+        FileBrowser::Mode mode = FileBrowser::Mode::OpenFile;
+        std::string title;
+        const SDL_DialogFileFilter* filters = nullptr;
+        int filterCount = 0;
+        std::string defaultName;  // for saving
+        PickHandler then;
+    };
+    struct FileAnswer {
+        int id = 0;
+        std::vector<std::string> paths;
+        bool failed = false;  // the desktop's file window could not be shown at all
+        std::string why;
+    };
+    void askForFiles(FileAsk ask);
+    void askInApp(const FileAsk& ask);
+    static void filesCallback(void* userdata, const char* const* files, int filter);
+    void handleDialogResults();
 
     void menuBar(const char* rendererName, bool& quit);
     void previewPanel();
@@ -222,10 +239,11 @@ private:
 
     // Dialogs and messages
     std::mutex dialogMutex_;
-    std::vector<DialogResult> dialogResults_;
-    int nextPickId_ = 1;
-    std::map<int, PickHandler> pickHandlers_;
-    std::vector<std::pair<int, std::vector<std::string>>> pickResults_;  // guarded by dialogMutex_
+    int nextAskId_ = 1;
+    std::map<int, FileAsk> asks_;
+    std::vector<FileAnswer> fileAnswers_;  // guarded by dialogMutex_
+    FileBrowser fileBrowser_;
+    bool builtInFiles_ = false;  // preference: never use the desktop's file window
     std::vector<std::filesystem::path> bundledFonts_;  // every font under assets/fonts, found on first use
     bool bundledFontsListed_ = false;
     bool brandChanged_ = false;   // edited in the Brand panel, not yet applied and saved

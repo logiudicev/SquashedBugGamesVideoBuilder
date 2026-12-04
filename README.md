@@ -104,6 +104,12 @@ latest release: `TBR-Trailer-Studio-linux.tar.gz`, `TBR-Trailer-Studio-windows.z
   ./TBR-Trailer-Studio/tbr_studio
   ```
 
+  The window opens through X11 where the desktop offers it (GNOME, KDE and the rest all
+  do, also under Wayland) and through Wayland otherwise; set `SDL_VIDEODRIVER=wayland`
+  or `x11` to choose yourself. Open, Save and the other file windows are the desktop's
+  own. On a desktop that has none to offer, the studio shows its built-in file window
+  instead; **File > Use the built-in file window** makes that the rule.
+
   If something looks wrong, `./TBR-Trailer-Studio/tbr_studio --doctor --gpu` prints what
   the program found on the machine.
 - **macOS:** the copy is not signed, so the first time run `xattr -dr com.apple.quarantine TBR-Trailer-Studio`
@@ -516,7 +522,7 @@ Build options, passed as `-D<name>=<value>` when configuring:
 | --- | --- | --- |
 | `TBR_BUILD_TESTS` | `ON` | Build the unit tests |
 | `TBR_WARNINGS_AS_ERRORS` | `OFF` | Fail the build on any warning in the studio's own code |
-| `VCPKG_MANIFEST_NO_DEFAULT_FEATURES` | `OFF` | Set `ON` to build without x264 (see below) |
+| `VCPKG_MANIFEST_NO_DEFAULT_FEATURES` | `OFF` | Set `ON` to build without x264 (see below) and, on Linux, without D-Bus (then add `-DVCPKG_MANIFEST_FEATURES=x264` to keep x264) |
 | `VCPKG_MANIFEST_FEATURES` | | Set to `vaapi` on Linux to add VAAPI hardware encoding (also needs `libva-dev`) |
 
 ## 7. Add your logos and brand settings
