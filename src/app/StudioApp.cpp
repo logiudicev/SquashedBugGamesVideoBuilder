@@ -135,10 +135,12 @@ void applyTheme(const BrandConfig* brand, float scale) {
 }  // namespace
 
 int runStudio(const StudioOptions& options) {
+    chooseDisplayBackend();
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         log::error("SDL could not open a display: {}", SDL_GetError());
         return 1;
     }
+    log::info("Display: {}", SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "unknown");
     SDL_Window* window = SDL_CreateWindow("TBR Trailer Studio", 1600, 900,
                                           SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (!window) {

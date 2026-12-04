@@ -105,6 +105,15 @@ float halfToFloat(std::uint16_t h) {
 
 GpuDevice::~GpuDevice() { shutdown(); }
 
+void chooseDisplayBackend() {
+#if defined(__linux__)
+    const char* chosen = std::getenv("SDL_VIDEODRIVER");
+    if (!chosen || !*chosen) chosen = std::getenv("SDL_VIDEO_DRIVER");
+    if (chosen && *chosen) return;
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "x11,wayland");
+#endif
+}
+
 const char* GpuDevice::backendNames() { return "auto, vulkan, metal, d3d11, d3d12, opengl"; }
 
 std::string GpuDevice::init(SDL_Window* window, const std::string& backend, bool vsync,
@@ -171,6 +180,7 @@ HeadlessGpu::~HeadlessGpu() {
 }
 
 std::string HeadlessGpu::start(const std::string& backend) {
+    chooseDisplayBackend();
     if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) {
         return std::string("no graphics session is available (") + SDL_GetError() +
                "); rendering needs a desktop session or a virtual display";

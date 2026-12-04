@@ -72,4 +72,12 @@ struct OffscreenProbe {
 /// RGBA16F target, reads the pixels back and compares.
 [[nodiscard]] OffscreenProbe probeOffscreen4k();
 
+/// Call before SDL's video part starts. On Linux, asks for X11 first and
+/// Wayland second: under Wayland a window has no title bar to move it by
+/// unless the desktop or an extra library draws one, and dropping files on
+/// it depends on the desktop too, while X11 (which every Wayland desktop
+/// also provides) has both everywhere. SDL_VIDEODRIVER, when set by the
+/// user, wins. Does nothing on other systems.
+void chooseDisplayBackend();
+
 }  // namespace tbr

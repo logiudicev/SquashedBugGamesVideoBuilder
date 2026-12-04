@@ -1,5 +1,7 @@
 #include "app/Editor.hpp"
 
+#include "core/FolderListing.hpp"
+
 #include "analysis/BeatTracker.hpp"
 #include "analysis/HudDetect.hpp"
 
@@ -108,6 +110,7 @@ Editor::Editor(const StudioOptions& options, SDL_Window* window) : options_(opti
         exportDraft_ = remembered.exportDraft;
         exportThumbnail_ = remembered.exportThumbnail;
         fullEditor_ = remembered.fullEditor;
+        builtInFiles_ = remembered.builtInFileWindow;
         if (remembered.exportPresets) {
             for (std::size_t i = 0; i < presets.size(); ++i) {
                 exportPresets_[i] = std::find(remembered.exportPresets->begin(), remembered.exportPresets->end(), presets[i].id) != remembered.exportPresets->end();
@@ -126,6 +129,7 @@ Preferences Editor::currentPreferences() const {
     preferences.exportDraft = exportDraft_;
     preferences.exportThumbnail = exportThumbnail_;
     preferences.fullEditor = fullEditor_;
+    preferences.builtInFileWindow = builtInFiles_;
     std::vector<std::string> ids;
     const auto presets = outputPresets();
     for (std::size_t i = 0; i < presets.size() && i < exportPresets_.size(); ++i) {
@@ -193,97 +197,152 @@ const media::MediaInfo* Editor::sourceInfo(const std::string& sourceId) {
 
 // --- files -------------------------------------------------------------------
 
-void Editor::dialogCallback(void* userdata, const char* const* files, int) {
-    // May be called from another thread: only queue the result here.
-    auto* request = static_cast<std::pair<Editor*, DialogKind>*>(userdata);
-    DialogResult result{request->second, {}};
-    for (const char* const* file = files; file && *file; ++file) result.paths.emplace_back(*file);
+void Editor::filesCallback(void* userdata, const char* const* files, int) {
+    // May be called from another thread: only queue the answer here.
+    auto* request = static_cast<std::pair<Editor*, int>*>(userdata);
+    FileAnswer answer;
+    answer.id = request->second;
+    if (!files) {
+        // Not a cancel: the desktop could not show its file window at all.
+        answer.failed = true;
+        answer.why = SDL_GetError();
+    }
+    for (const char* const* file = files; file && *file; ++file) answer.paths.emplace_back(*file);
     {
         const std::lock_guard lock(request->first->dialogMutex_);
-        request->first->dialogResults_.push_back(std::move(result));
+        request->first->fileAnswers_.push_back(std::move(answer));
     }
     delete request;
 }
 
-void Editor::pickCallback(void* userdata, const char* const* files, int) {
-    // May be called from another thread: only queue the result here.
-    auto* request = static_cast<std::pair<Editor*, int>*>(userdata);
-    std::vector<std::string> paths;
-    for (const char* const* file = files; file && *file; ++file) paths.emplace_back(*file);
-    {
-        const std::lock_guard lock(request->first->dialogMutex_);
-        request->first->pickResults_.emplace_back(request->second, std::move(paths));
+void Editor::askInApp(const FileAsk& ask) {
+    FileBrowser::Request request;
+    request.mode = ask.mode;
+    request.title = ask.title;
+    request.defaultName = ask.defaultName;
+    if (ask.filters && ask.filterCount > 0) {
+        request.kindLabel = ask.filters[0].name;
+        request.extensions = extensionsOf(ask.filters[0].pattern);
     }
-    delete request;
+    if (!session_.file().empty()) {
+        request.places.push_back({"This project", session_.file().parent_path()});
+        if (!fileBrowser_.hasLastFolder()) request.startFolder = session_.file().parent_path();
+    }
+    fileBrowser_.open(std::move(request), ask.then);
+}
+
+void Editor::askForFiles(FileAsk ask) {
+    if (builtInFiles_) {
+        askInApp(ask);
+        return;
+    }
+    const int id = nextAskId_++;
+    auto* request = new std::pair<Editor*, int>(this, id);
+    std::string start = session_.file().empty() ? std::string{} : pathToUtf8(session_.file().parent_path());
+    if (ask.mode == FileBrowser::Mode::SaveFile && !ask.defaultName.empty()) {
+        start = start.empty() ? ask.defaultName : pathToUtf8(pathFromUtf8(start) / pathFromUtf8(ask.defaultName));
+    }
+    const char* where = start.empty() ? nullptr : start.c_str();
+    const FileAsk& kept = asks_[id] = std::move(ask);
+    switch (kept.mode) {
+        case FileBrowser::Mode::OpenFile:
+        case FileBrowser::Mode::OpenFiles:
+            SDL_ShowOpenFileDialog(filesCallback, request, window_, kept.filters, kept.filterCount, where, kept.mode == FileBrowser::Mode::OpenFiles);
+            break;
+        case FileBrowser::Mode::SaveFile: SDL_ShowSaveFileDialog(filesCallback, request, window_, kept.filters, kept.filterCount, where); break;
+        case FileBrowser::Mode::Folder: SDL_ShowOpenFolderDialog(filesCallback, request, window_, where, false); break;
+    }
 }
 
 void Editor::pickFiles(PickKind kind, bool many, PickHandler then) {
-    const int id = nextPickId_++;
-    pickHandlers_[id] = std::move(then);
-    auto* request = new std::pair<Editor*, int>(this, id);
-    const std::string folder = session_.file().empty() ? std::string{} : pathToUtf8(session_.file().parent_path());
-    const char* start = folder.empty() ? nullptr : folder.c_str();
-    const SDL_DialogFileFilter* filter = kind == PickKind::Audio ? kAudioFilter : kind == PickKind::Picture ? kPictureFilter
-                                         : kind == PickKind::Font ? kFontFilter : kGradeFilter;
-    SDL_ShowOpenFileDialog(pickCallback, request, window_, filter, 2, start, many);
+    FileAsk ask;
+    ask.mode = many ? FileBrowser::Mode::OpenFiles : FileBrowser::Mode::OpenFile;
+    ask.filterCount = 2;
+    switch (kind) {
+        case PickKind::Audio: ask.filters = kAudioFilter; ask.title = many ? "Choose sounds" : "Choose a sound"; break;
+        case PickKind::Picture: ask.filters = kPictureFilter; ask.title = "Choose a picture"; break;
+        case PickKind::Font: ask.filters = kFontFilter; ask.title = "Choose a font"; break;
+        case PickKind::ColorGrade: ask.filters = kGradeFilter; ask.title = "Choose a color grade"; break;
+    }
+    ask.then = std::move(then);
+    askForFiles(std::move(ask));
 }
 
 void Editor::showDialog(DialogKind kind) {
-    auto* request = new std::pair<Editor*, DialogKind>(this, kind);
-    const std::string folder = session_.file().empty() ? std::string{} : pathToUtf8(session_.file().parent_path());
-    const char* start = folder.empty() ? nullptr : folder.c_str();
+    FileAsk ask;
     switch (kind) {
-        case DialogKind::OpenProject: SDL_ShowOpenFileDialog(dialogCallback, request, window_, kProjectFilter, 1, start, false); break;
-        case DialogKind::SaveProject: SDL_ShowSaveFileDialog(dialogCallback, request, window_, kProjectFilter, 1, start); break;
-        case DialogKind::AddFootage: SDL_ShowOpenFileDialog(dialogCallback, request, window_, kVideoFilter, 2, start, true); break;
-        case DialogKind::ChooseMusic: SDL_ShowOpenFileDialog(dialogCallback, request, window_, kAudioFilter, 2, start, false); break;
-        case DialogKind::ExportFolder:
-        case DialogKind::RelinkFolder: SDL_ShowOpenFolderDialog(dialogCallback, request, window_, start, false); break;
-    }
-}
-
-void Editor::handleDialogResults() {
-    std::vector<DialogResult> results;
-    {
-        const std::lock_guard lock(dialogMutex_);
-        results.swap(dialogResults_);
-    }
-    std::vector<std::pair<int, std::vector<std::string>>> picked;
-    {
-        const std::lock_guard lock(dialogMutex_);
-        picked.swap(pickResults_);
-    }
-    for (const auto& [id, paths] : picked) {
-        const auto handler = pickHandlers_.find(id);
-        if (handler == pickHandlers_.end()) continue;
-        if (!paths.empty()) {
-            std::vector<fs::path> files;
-            for (const std::string& path : paths) files.push_back(pathFromUtf8(path));
-            handler->second(files);
-        }
-        pickHandlers_.erase(handler);
-    }
-    for (const DialogResult& result : results) {
-        if (result.paths.empty()) continue;  // canceled
-        switch (result.kind) {
-            case DialogKind::OpenProject: openProject(pathFromUtf8(result.paths.front()), true); break;
-            case DialogKind::SaveProject: {
-                fs::path file = pathFromUtf8(result.paths.front());
+        case DialogKind::OpenProject:
+            ask.title = "Open a project";
+            ask.filters = kProjectFilter;
+            ask.filterCount = 1;
+            ask.then = [this](const std::vector<fs::path>& files) { openProject(files.front(), true); };
+            break;
+        case DialogKind::SaveProject:
+            ask.mode = FileBrowser::Mode::SaveFile;
+            ask.title = "Save the project";
+            ask.filters = kProjectFilter;
+            ask.filterCount = 1;
+            ask.defaultName = session_.file().empty() ? "trailer.tbrproj" : pathToUtf8(session_.file().filename());
+            ask.then = [this](const std::vector<fs::path>& files) {
+                fs::path file = files.front();
                 if (file.extension() != ".tbrproj") file += ".tbrproj";
                 if (auto error = session_.saveAs(file)) {
                     status(*error, true);
                 } else {
                     status("Saved " + fileLabel(file));
                 }
-                break;
-            }
-            case DialogKind::AddFootage:
-                for (const std::string& path : result.paths) addFootage(path, true);
-                break;
-            case DialogKind::ChooseMusic: setMusicFile(pathFromUtf8(result.paths.front())); break;
-            case DialogKind::ExportFolder: exportFolder_ = pathFromUtf8(result.paths.front()); break;
-            case DialogKind::RelinkFolder: findMissingFiles({pathFromUtf8(result.paths.front())}, false); break;
+            };
+            break;
+        case DialogKind::AddFootage:
+            ask.mode = FileBrowser::Mode::OpenFiles;
+            ask.title = "Add footage";
+            ask.filters = kVideoFilter;
+            ask.filterCount = 2;
+            ask.then = [this](const std::vector<fs::path>& files) {
+                for (const fs::path& file : files) addFootage(pathToUtf8(file), true);
+            };
+            break;
+        case DialogKind::ChooseMusic:
+            ask.title = "Choose the music";
+            ask.filters = kAudioFilter;
+            ask.filterCount = 2;
+            ask.then = [this](const std::vector<fs::path>& files) { setMusicFile(files.front()); };
+            break;
+        case DialogKind::ExportFolder:
+            ask.mode = FileBrowser::Mode::Folder;
+            ask.title = "Where exports go";
+            ask.then = [this](const std::vector<fs::path>& files) { exportFolder_ = files.front(); };
+            break;
+        case DialogKind::RelinkFolder:
+            ask.mode = FileBrowser::Mode::Folder;
+            ask.title = "The folder with the missing files";
+            ask.then = [this](const std::vector<fs::path>& files) { findMissingFiles({files.front()}, false); };
+            break;
+    }
+    askForFiles(std::move(ask));
+}
+
+void Editor::handleDialogResults() {
+    std::vector<FileAnswer> answers;
+    {
+        const std::lock_guard lock(dialogMutex_);
+        answers.swap(fileAnswers_);
+    }
+    for (const FileAnswer& answer : answers) {
+        const auto asked = asks_.find(answer.id);
+        if (asked == asks_.end()) continue;
+        const FileAsk ask = std::move(asked->second);
+        asks_.erase(asked);
+        if (answer.failed) {
+            // No file window on this desktop: ours does the same job.
+            log::warn("The desktop's file window did not open ({}); using the built-in one.", answer.why.empty() ? "no reason given" : answer.why);
+            askInApp(ask);
+            continue;
         }
+        if (answer.paths.empty()) continue;  // canceled
+        std::vector<fs::path> files;
+        for (const std::string& path : answer.paths) files.push_back(pathFromUtf8(path));
+        ask.then(files);
     }
 }
 
@@ -2518,6 +2577,8 @@ void Editor::menuBar(const char* rendererName, bool& quit) {
         if (ImGui::MenuItem("Save", "Ctrl+S")) saveOrAsk();
         if (ImGui::MenuItem("Save as...")) showDialog(DialogKind::SaveProject);
         ImGui::Separator();
+        ImGui::MenuItem("Use the built-in file window", nullptr, &builtInFiles_);
+        ImGui::Separator();
         if (ImGui::MenuItem("Quit", "Ctrl+Q")) wantQuit_ = true;
         ImGui::EndMenu();
     }
@@ -2579,7 +2640,7 @@ void Editor::shortcuts() {
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S)) saveOrAsk();
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_O)) showDialog(DialogKind::OpenProject);
     if (ImGui::IsKeyPressed(ImGuiKey_F1, false)) showShortcuts_ = !showShortcuts_;
-    if (io.WantTextInput) return;  // typing in a text box: leave the rest alone
+    if (io.WantTextInput || fileBrowser_.isOpen()) return;  // typing in a text box, or choosing a file: leave the rest alone
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z) || ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Y)) {
         session_.redo();
     } else if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Z)) {
@@ -2647,6 +2708,7 @@ void Editor::shortcuts() {
 }
 
 void Editor::popups(bool& quit) {
+    fileBrowser_.draw();
     if (wantQuit_) {
         wantQuit_ = false;
         if (session_.modified() || exports_.busy()) {

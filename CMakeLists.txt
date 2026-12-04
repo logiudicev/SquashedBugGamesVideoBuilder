@@ -49,7 +49,7 @@ if(NOT DEFINED VCPKG_INSTALLED_DIR)
 endif()
 
 project(TBRTrailerStudio
-  VERSION 0.3.0
+  VERSION 0.3.1
   DESCRIPTION "Automated promo and trailer studio for Titans: Blood Rage"
   LANGUAGES C CXX)
 
@@ -119,6 +119,8 @@ add_library(tbr_core STATIC
   src/core/BrandConfig.cpp
   src/core/BrandConfig.hpp
   src/core/CubeLut.cpp
+  src/core/FolderListing.cpp
+  src/core/FolderListing.hpp
   src/core/CubeLut.hpp
   src/core/EditSession.cpp
   src/core/EditSession.hpp
@@ -279,6 +281,8 @@ add_executable(tbr_studio
   src/app/Editor.cpp
   src/app/Editor.hpp
   src/app/ExportQueue.cpp
+  src/app/FileBrowser.cpp
+  src/app/FileBrowser.hpp
   src/app/MakeAll.cpp
   src/app/MakeAll.hpp
   src/app/ExportQueue.hpp
@@ -342,6 +346,7 @@ if(TBR_BUILD_TESTS)
     tests/test_output_preset.cpp
     tests/test_project.cpp
     tests/test_preferences.cpp
+    tests/test_folder_listing.cpp
     tests/test_formats_and_sounds.cpp
     tests/test_relink.cpp
     tests/test_timeline_view.cpp

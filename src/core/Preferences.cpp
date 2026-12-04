@@ -26,6 +26,7 @@ Preferences loadPreferences(const std::filesystem::path& file) {
     if (const auto it = root.find("export_draft"); it != root.end() && it->is_boolean()) preferences.exportDraft = it->get<bool>();
     if (const auto it = root.find("export_thumbnail"); it != root.end() && it->is_boolean()) preferences.exportThumbnail = it->get<bool>();
     if (const auto it = root.find("full_editor"); it != root.end() && it->is_boolean()) preferences.fullEditor = it->get<bool>();
+    if (const auto it = root.find("built_in_file_window"); it != root.end() && it->is_boolean()) preferences.builtInFileWindow = it->get<bool>();
     return preferences;
 }
 
@@ -33,7 +34,8 @@ std::optional<std::string> savePreferences(const Preferences& preferences, const
     nlohmann::json root = {{"interface_zoom", preferences.interfaceZoom},
                            {"export_draft", preferences.exportDraft},
                            {"export_thumbnail", preferences.exportThumbnail},
-                           {"full_editor", preferences.fullEditor}};
+                           {"full_editor", preferences.fullEditor},
+                           {"built_in_file_window", preferences.builtInFileWindow}};
     if (preferences.exportPresets) root["export_presets"] = *preferences.exportPresets;
     std::error_code ec;
     if (file.has_parent_path()) std::filesystem::create_directories(file.parent_path(), ec);

@@ -19,6 +19,7 @@ TEST_CASE("preferences survive being saved and read back", "[preferences]") {
     preferences.exportDraft = true;
     preferences.exportThumbnail = false;
     preferences.fullEditor = true;
+    preferences.builtInFileWindow = true;
     REQUIRE_FALSE(savePreferences(preferences, file));
     CHECK(loadPreferences(file) == preferences);
 
