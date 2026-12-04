@@ -185,6 +185,9 @@ jobs:
           cp build/release/bin/tbr_studio package/TBR-Trailer-Studio/ 2>/dev/null || cp build/release/bin/tbr_studio.exe package/TBR-Trailer-Studio/
           cp build/release/bin/*.dll package/TBR-Trailer-Studio/ 2>/dev/null || true
           cp -r assets config README.md docs package/TBR-Trailer-Studio/
+          # The download does not need the debugging tables: they triple its size.
+          if [ "$RUNNER_OS" = "Linux" ]; then strip package/TBR-Trailer-Studio/tbr_studio; fi
+          if [ "$RUNNER_OS" = "macOS" ]; then strip -x package/TBR-Trailer-Studio/tbr_studio; fi
           cd package
           if [ "$RUNNER_OS" = "Windows" ]; then
             7z a -tzip ../TBR-Trailer-Studio-windows.zip TBR-Trailer-Studio > /dev/null
