@@ -39,6 +39,8 @@ const SDL_DialogFileFilter kAudioFilter[] = {{"Audio", "wav;flac;mp3;ogg;opus;m4
 const SDL_DialogFileFilter kPictureFilter[] = {{"Pictures", "png;jpg;jpeg;bmp;tga;webp"}, {"All files", "*"}};
 const SDL_DialogFileFilter kFontFilter[] = {{"Fonts", "ttf;otf;ttc"}, {"All files", "*"}};
 const SDL_DialogFileFilter kGradeFilter[] = {{"Color grades (.cube)", "cube"}, {"All files", "*"}};
+const SDL_DialogFileFilter kSpeechModelFilter[] = {{"Speech models (ggml .bin)", "bin"}, {"All files", "*"}};
+const SDL_DialogFileFilter kSubtitleFilter[] = {{"Subtitles (.srt, .vtt)", "srt;vtt"}, {"All files", "*"}};
 
 std::string timecode(std::int64_t frame, Rate rate) {
     const double fps = rate.perSecond();
@@ -62,6 +64,7 @@ const char* overlayKindName(OverlayKind kind) {
         case OverlayKind::MoveName: return "Move name";
         case OverlayKind::ChapterCard: return "Chapter card";
         case OverlayKind::ProgressBar: return "Progress bar";
+        case OverlayKind::Captions: return "Captions";
     }
     return "Overlay";
 }
@@ -140,6 +143,7 @@ Editor::Editor(const StudioOptions& options, SDL_Window* window) : options_(opti
         exportThumbnail_ = remembered.exportThumbnail;
         fullEditor_ = remembered.fullEditor;
         builtInFiles_ = remembered.builtInFileWindow;
+        speechModel_ = remembered.speechModel;
         if (remembered.exportPresets) {
             for (std::size_t i = 0; i < presets.size(); ++i) {
                 exportPresets_[i] = std::find(remembered.exportPresets->begin(), remembered.exportPresets->end(), presets[i].id) != remembered.exportPresets->end();
@@ -159,6 +163,7 @@ Preferences Editor::currentPreferences() const {
     preferences.exportThumbnail = exportThumbnail_;
     preferences.fullEditor = fullEditor_;
     preferences.builtInFileWindow = builtInFiles_;
+    preferences.speechModel = speechModel_;
     std::vector<std::string> ids;
     const auto presets = outputPresets();
     for (std::size_t i = 0; i < presets.size() && i < exportPresets_.size(); ++i) {
@@ -177,6 +182,8 @@ void Editor::rememberPreferences() {
 }
 
 Editor::~Editor() {
+    hearing_.reset();
+    download_.reset();
     autoEdit_.cancel = true;
     if (autoEdit_.worker.joinable()) autoEdit_.worker.join();
     exports_.cancelAll();
@@ -293,6 +300,8 @@ void Editor::pickFiles(PickKind kind, bool many, PickHandler then) {
         case PickKind::Picture: ask.filters = kPictureFilter; ask.title = "Choose a picture"; break;
         case PickKind::Font: ask.filters = kFontFilter; ask.title = "Choose a font"; break;
         case PickKind::ColorGrade: ask.filters = kGradeFilter; ask.title = "Choose a color grade"; break;
+        case PickKind::SpeechModel: ask.filters = kSpeechModelFilter; ask.title = "Choose a speech model"; break;
+        case PickKind::Subtitles: ask.filters = kSubtitleFilter; ask.title = "Choose subtitles"; break;
     }
     ask.then = std::move(then);
     askForFiles(std::move(ask));

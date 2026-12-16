@@ -3,6 +3,7 @@
 
 #include "app/Editor.hpp"
 
+#include "core/Captions.hpp"
 #include "core/PathText.hpp"
 #include "core/VideoDescription.hpp"
 #include "editor/DevLogEditor.hpp"
@@ -12,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <sstream>
 
 namespace tbr {
 namespace {
@@ -92,6 +94,7 @@ void Editor::finishChapterSuggestion() {
 
 void Editor::devlogSetup() {
     finishChapterSuggestion();
+    finishCaptionJobs();
     const Project& project = session_.project();
     DevLog log = project.devlog;
     const float labelRoom = ImGui::GetFontSize() * 7.5f;
@@ -242,6 +245,7 @@ void Editor::devlogSetup() {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("A thin bar along the bottom, marked where each chapter starts.");
     if (ImGui::Checkbox("Episode lower third", &log.episodeLowerThird)) changeDevLog(log, false);
     ImGui::PopItemWidth();
+    captionsSection(log);
 
     ImGui::SeparatorText("End card");
     ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.6f);
@@ -264,6 +268,255 @@ void Editor::devlogSetup() {
         if (ImGui::SmallButton("Copy")) ImGui::SetClipboardText(description.c_str());
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("The links and YouTube chapters, for the video's description.\nExports also write it next to each movie as a .txt file.");
     }
+}
+
+void Editor::startHearing() {
+    const fs::path model = speechModelToUse(speechModel_);
+    const fs::path recording = devlogRecordingFile(session_.project());
+    if (model.empty() || recording.empty() || hearing_) return;
+    hearing_ = std::make_unique<Hearing>();
+    Hearing* job = hearing_.get();
+    job->file = recording;
+    job->worker = std::thread([job, model] {
+        job->result = editor::transcribe(job->file, model, [job](double done) {
+            job->progress = done;
+            return !job->cancel.load();
+        });
+        job->done = true;
+    });
+    status("Hearing the words on this computer; nothing is uploaded...");
+}
+
+void Editor::finishCaptionJobs() {
+    if (download_ && download_->done) {
+        download_->worker.join();
+        const std::string error = download_->error;
+        download_.reset();
+        if (error == "canceled") status("Download stopped.");
+        else if (!error.empty()) status("Could not download the speech model: " + error, true);
+        else {
+            status("The speech model is ready.");
+            startHearing();  // what the download was for
+        }
+    }
+    if (hearing_ && hearing_->done) {
+        hearing_->worker.join();
+        editor::Transcript heard = std::move(hearing_->result);
+        const fs::path file = hearing_->file;
+        hearing_.reset();
+        if (heard.error == "canceled") {
+            status("Stopped hearing the words.");
+            return;
+        }
+        if (!heard.error.empty()) {
+            status("Could not hear the words: " + heard.error, true);
+            return;
+        }
+        if (heard.words.empty()) {
+            status("No words were heard in the recording.", true);
+            return;
+        }
+        DevLog log = session_.project().devlog;
+        log.words = std::move(heard.words);
+        log.wordsFrom = file;
+        log.captions = true;
+        const std::size_t count = log.words.size();
+        changeDevLog(log, false);
+        status(std::format("{} words heard. Captions are on.", count));
+    }
+}
+
+void Editor::captionsSection(DevLog& log) {
+    const Project& project = session_.project();
+    ImGui::SeparatorText("Captions");
+    const std::vector<CaptionWord>* words = devlogCaptionWords(project);
+    if (ImGui::Checkbox("Word-by-word captions", &log.captions)) {
+        changeDevLog(log, false);
+        if (log.captions && !words && !hearing_ && !download_ && editor::processorCanHear() && !speechModelToUse(speechModel_).empty()) startHearing();
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("What you say, a few words at a time, the word being said picked out in your color.\nMost people watch with the sound off.");
+    const float wide = ImGui::GetContentRegionAvail().x;
+    const float mb = 1024.0f * 1024.0f;
+
+    if (download_) {
+        const auto total = static_cast<float>(std::max<std::uintmax_t>(1, download_->state.total));
+        const auto got = static_cast<float>(download_->state.received.load());
+        const std::string label = std::format("{:.0f} of {:.0f} MB", got / mb, total / mb);
+        ImGui::ProgressBar(got / total, ImVec2(wide * 0.7f, 0), label.c_str());
+        ImGui::SameLine();
+        ImGui::BeginDisabled(download_->state.cancel.load());
+        if (ImGui::SmallButton("Stop##download")) download_->state.cancel = true;
+        ImGui::EndDisabled();
+        ImGui::TextDisabled("Downloading the speech model, once.");
+        return;
+    }
+    if (hearing_) {
+        const auto done = static_cast<float>(hearing_->progress.load());
+        const bool stopping = hearing_->cancel.load();
+        const std::string label = stopping ? std::string("Stopping...") : std::format("Hearing the words... {:.0f}%", done * 100.0f);
+        ImGui::ProgressBar(done, ImVec2(wide * 0.7f, 0), label.c_str());
+        ImGui::SameLine();
+        ImGui::BeginDisabled(stopping);
+        if (ImGui::SmallButton("Stop##hearing")) hearing_->cancel = true;
+        ImGui::EndDisabled();
+        ImGui::TextDisabled("On this computer; nothing is uploaded.");
+        return;
+    }
+
+    const fs::path model = speechModelToUse(speechModel_);
+    const bool canHear = editor::processorCanHear();
+    if (words) {
+        ImGui::TextDisabled("%d words.", static_cast<int>(words->size()));
+        ImGui::SameLine();
+        if (ImGui::SmallButton(editingWords_ ? "Done fixing" : "Fix words")) editingWords_ = !editingWords_;
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Correct a name or a misheard word.");
+        if (!model.empty() && canHear) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Hear again")) startHearing();
+        }
+    } else if (!log.words.empty()) {
+        ImGui::TextWrapped("The words were heard in another recording; hear this one's.");
+    } else {
+        ImGui::TextWrapped("Your words are heard on this computer by a speech model; nothing is uploaded.");
+    }
+    if (!canHear) {
+        ImGui::TextWrapped("This computer's processor is too old for the speech model (it needs AVX2). Import subtitles made elsewhere instead.");
+    } else if (model.empty()) {
+        const editor::SpeechModelInfo info = editor::defaultSpeechModel();
+        if (ImGui::Button(std::format("Download the speech model ({:.0f} MB)", static_cast<double>(info.bytes) / 1e6).c_str())) {
+            download_ = std::make_unique<Download>();
+            Download* job = download_.get();
+            job->state.total = info.bytes;
+            job->worker = std::thread([job] {
+                job->error = downloadSpeechModel(job->state);
+                job->done = true;
+            });
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Once, from huggingface.co (whisper.cpp's English model). Kept for every project.");
+    } else if (!words) {
+        if (ImGui::Button("Hear the words")) startHearing();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("About a minute for every few minutes of talking.");
+    }
+    if (canHear && ImGui::SmallButton("Choose a model file...")) {
+        pickFiles(PickKind::SpeechModel, false, [this](const std::vector<fs::path>& files) {
+            if (files.empty()) return;
+            if (!editor::looksLikeSpeechModel(files.front())) {
+                status(pathToUtf8(files.front().filename()) + " is not a whisper.cpp speech model (ggml-*.bin).", true);
+                return;
+            }
+            speechModel_ = files.front();
+            rememberPreferences();
+            status("Using the speech model " + pathToUtf8(speechModel_.filename()) + ".");
+        });
+    }
+    if (canHear && ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", speechModel_.empty() ? "Any whisper.cpp model: larger ones hear better and take longer.\nOther languages need a model without .en."
+                                                     : ("Using " + pathToUtf8(speechModel_)).c_str());
+    }
+    if (canHear) ImGui::SameLine();
+    if (ImGui::SmallButton("Import subtitles...")) {
+        pickFiles(PickKind::Subtitles, false, [this](const std::vector<fs::path>& files) {
+            if (files.empty()) return;
+            std::vector<CaptionWord> read;
+            if (const std::string error = readSubtitleWords(files.front(), read); !error.empty()) {
+                status("Could not read the subtitles: " + error, true);
+                return;
+            }
+            DevLog next = session_.project().devlog;
+            next.words = std::move(read);
+            next.wordsFrom = devlogRecordingFile(session_.project());
+            next.captions = true;
+            const std::size_t count = next.words.size();
+            changeDevLog(next, false);
+            status(std::format("{} words from {}. Captions are on.", count, pathToUtf8(files.front().filename())));
+        });
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Subtitles you already have (.srt or .vtt), timed to the recording.");
+    if (!speechModel_.empty() && canHear) {
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Use the downloaded model")) {
+            speechModel_.clear();
+            rememberPreferences();
+        }
+    }
+
+    if (words && editingWords_) wordEditor(log);
+}
+
+void Editor::wordEditor(DevLog& log) {
+    const std::vector<CaptionPhrase> phrases = captionPhrases(log.words);
+    // The fields hold the phrases' words; made again when the words change elsewhere.
+    std::uint64_t print = log.words.size();
+    for (const CaptionWord& word : log.words) print = print * 1099511628211ull ^ std::hash<std::string>{}(word.text) ^ static_cast<std::uint64_t>(word.in.ticks());
+    if (print != phraseTextsFor_ || phraseTexts_.size() != phrases.size()) {
+        phraseTexts_.clear();
+        for (const CaptionPhrase& phrase : phrases) {
+            std::string text;
+            for (std::size_t i = phrase.first; i <= phrase.last; ++i) text += (i > phrase.first ? " " : "") + log.words[i].text;
+            phraseTexts_.push_back(std::move(text));
+        }
+        phraseTextsFor_ = print;
+    }
+    const fs::path recording = devlogRecordingFile(session_.project());
+    const Cut& cut = session_.cut();
+    const Rate rate = session_.project().frameRate;
+    ImGui::BeginChild("words", ImVec2(0, ImGui::GetTextLineHeightWithSpacing() * 12.0f), ImGuiChildFlags_Borders);
+    ImGuiListClipper clipper;
+    clipper.Begin(static_cast<int>(phrases.size()));
+    while (clipper.Step()) {
+        for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
+            const CaptionPhrase& phrase = phrases[static_cast<std::size_t>(row)];
+            ImGui::PushID(row);
+            // The time in the recording; clicking it plays the phrase where it is in the video.
+            std::optional<std::int64_t> frame;
+            for (const AudioClip& clip : cut.audioClips) {
+                const Time in = log.words[phrase.first].in;
+                if (clip.file != recording || in < clip.sourceIn || in >= clip.sourceIn + rate.timeOf(clip.durationFrames)) continue;
+                frame = clip.timelineFrame + rate.indexAt(in - clip.sourceIn);
+                break;
+            }
+            ImGui::BeginDisabled(!frame);
+            if (ImGui::SmallButton(clock(log.words[phrase.first].in).c_str()) && frame) seek(*frame);
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                ImGui::SetTooltip("%s", frame ? "Go to these words in the video." : "These words were cut with a long pause.");
+            }
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(-1.0f);
+            ImGui::InputText("##phrase", &phraseTexts_[static_cast<std::size_t>(row)]);
+            if (ImGui::IsItemDeactivatedAfterEdit()) {
+                // The phrase's words again: the same count keeps every word's time;
+                // a different count shares the phrase's time out by length.
+                std::vector<std::string> typed;
+                std::istringstream split(phraseTexts_[static_cast<std::size_t>(row)]);
+                for (std::string word; split >> word;) typed.push_back(word);
+                const std::size_t had = phrase.last - phrase.first + 1;
+                std::vector<CaptionWord> replaced;
+                if (typed.size() == had) {
+                    for (std::size_t i = 0; i < had; ++i) replaced.push_back({typed[i], log.words[phrase.first + i].in, log.words[phrase.first + i].out});
+                } else if (!typed.empty()) {
+                    const Time from = log.words[phrase.first].in, to = std::max(from, log.words[phrase.last].out);
+                    double letters = 0.0;
+                    for (const std::string& word : typed) letters += static_cast<double>(word.size()) + 1.0;
+                    double at = 0.0;
+                    for (const std::string& word : typed) {
+                        const double share = (to - from).seconds() * (static_cast<double>(word.size()) + 1.0) / letters;
+                        replaced.push_back({word, from + Time::fromSecondsRounded(at), from + Time::fromSecondsRounded(at + share)});
+                        at += share;
+                    }
+                }
+                DevLog changed = log;
+                changed.words.erase(changed.words.begin() + static_cast<std::ptrdiff_t>(phrase.first),
+                                    changed.words.begin() + static_cast<std::ptrdiff_t>(phrase.last + 1));
+                changed.words.insert(changed.words.begin() + static_cast<std::ptrdiff_t>(phrase.first), replaced.begin(), replaced.end());
+                // Captions are drawn from the words as they are: no need to build the dev log again.
+                if (session_.setDevLog(changed, false)) log = changed;
+                else status("That change to the words could not be made.", true);
+            }
+            ImGui::PopID();
+        }
+    }
+    ImGui::EndChild();
 }
 
 void Editor::devlogPanel() {

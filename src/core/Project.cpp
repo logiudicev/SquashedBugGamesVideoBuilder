@@ -38,7 +38,7 @@ constexpr Name<OverlayKind> kOverlayKinds[] = {
     {OverlayKind::Text, "text"}, {OverlayKind::StudioLogo, "studio_logo"}, {OverlayKind::GameLogo, "game_logo"},
     {OverlayKind::StudioCard, "studio_card"}, {OverlayKind::Picture, "picture"}, {OverlayKind::TitleCard, "title_card"},
     {OverlayKind::CharacterCard, "character_card"}, {OverlayKind::MoveName, "move_name"}, {OverlayKind::ChapterCard, "chapter_card"},
-    {OverlayKind::ProgressBar, "progress_bar"}};
+    {OverlayKind::ProgressBar, "progress_bar"}, {OverlayKind::Captions, "captions"}};
 constexpr Name<ProjectMode> kModes[] = {{ProjectMode::Trailer, "trailer"}, {ProjectMode::Spotlight, "spotlight"}, {ProjectMode::DevLog, "devlog"}};
 constexpr Name<RevealStyle> kReveals[] = {
     {RevealStyle::Slash, "slash"}, {RevealStyle::Strip, "strip"}, {RevealStyle::Freeze, "freeze"}, {RevealStyle::Torn, "torn"}};
@@ -374,6 +374,15 @@ Project readProject(const Node& root, const fs::path& baseDir) {
         log.progressBar = node.boolean("progress_bar", true);
         log.episodeLowerThird = node.boolean("episode_lower_third", true);
         log.captions = node.boolean("captions", false);
+        // Words are [text, in_ticks, out_ticks]: small, as a long talk has thousands.
+        node.each("words", [&](const Node& item) {
+            const json::Json& raw = item.raw();
+            if (!raw.is_array() || raw.size() != 3 || !raw[0].is_string() || !raw[1].is_number_integer() || !raw[2].is_number_integer()) {
+                item.fail("must be [text, in_ticks, out_ticks]");
+            }
+            log.words.push_back({raw[0].get<std::string>(), Time{raw[1].get<std::int64_t>()}, Time{raw[2].get<std::int64_t>()}});
+        });
+        if (const std::string from = node.string("words_from", ""); !from.empty()) log.wordsFrom = resolvePath(from, baseDir);
         log.endCardSeconds = node.number("end_card_seconds", 1.0, 30.0, 8.0);
     }
     if (root.has("spotlight")) {
@@ -631,6 +640,12 @@ std::string validateProject(const Project& project) {
         if (!(log.silenceSeconds >= 0.3 && log.silenceSeconds <= 5.0)) return "devlog.silence_seconds must be between 0.3 and 5";
         if (!(log.musicDuckDb >= 6.0 && log.musicDuckDb <= 40.0)) return "devlog.music_duck_db must be between 6 and 40";
         if (!(log.endCardSeconds >= 1.0 && log.endCardSeconds <= 30.0)) return "devlog.end_card_seconds must be between 1 and 30";
+        if (log.words.size() > kMaxCaptionWords) return "a dev log may have at most " + std::to_string(kMaxCaptionWords) + " caption words";
+        for (std::size_t i = 0; i < log.words.size(); ++i) {
+            const CaptionWord& word = log.words[i];
+            if (word.in < Time{} || word.out < word.in) return "devlog.words[" + std::to_string(i) + "] ends before it starts";
+            if (i > 0 && word.in < log.words[i - 1].in) return "devlog.words[" + std::to_string(i) + "] starts before the word before it";
+        }
     }
     {
         const Spotlight& spot = project.spotlight;
@@ -956,6 +971,8 @@ std::string projectToJson(const Project& project, const fs::path& baseDir) {
         OrderedJson cutaways = OrderedJson::array(), chapters = OrderedJson::array();
         for (const std::string& id : log.cutaways) cutaways.push_back({{"source", id}});
         for (const DevLogChapter& chapter : log.chapters) chapters.push_back({{"title", chapter.title}, {"at_ticks", chapter.at.ticks()}});
+        OrderedJson words = OrderedJson::array();
+        for (const CaptionWord& word : log.words) words.push_back(OrderedJson::array({word.text, word.in.ticks(), word.out.ticks()}));
         root["devlog"] = {{"recording", log.recording},
                           {"cutaways", std::move(cutaways)},
                           {"chapters", std::move(chapters)},
@@ -974,6 +991,8 @@ std::string projectToJson(const Project& project, const fs::path& baseDir) {
                           {"progress_bar", log.progressBar},
                           {"episode_lower_third", log.episodeLowerThird},
                           {"captions", log.captions},
+                          {"words", std::move(words)},
+                          {"words_from", log.wordsFrom.empty() ? std::string{} : relativeTo(log.wordsFrom, baseDir)},
                           {"end_card_seconds", log.endCardSeconds}};
     }
     return root.dump(2) + "\n";

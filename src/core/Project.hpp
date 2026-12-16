@@ -139,6 +139,7 @@ enum class OverlayKind {
     MoveName,    ///< A move's name as a lower third; `text` is the name. Scale above 1 for the big ones.
     ChapterCard, ///< A dev log chapter's title across the frame; `text` is the title.
     ProgressBar, ///< A thin bar along the bottom filling as the overlay runs, marked at the cut's chapters.
+    Captions,    ///< A dev log's words as they are spoken, one phrase at a time, the word being said picked out.
 };
 
 /// Where an overlay is pinned inside the title-safe area.
@@ -385,6 +386,14 @@ struct DevLogChapter {
     bool operator==(const DevLogChapter&) const = default;
 };
 
+/// A word of the recording as it is spoken, for captions; times in the recording.
+struct CaptionWord {
+    std::string text;
+    Time in{}, out{};
+    bool operator==(const CaptionWord&) const = default;
+};
+inline constexpr std::size_t kMaxCaptionWords = 50000;
+
 /// A dev log: a narrated recording made more engaging. The voice stays the
 /// main sound; the builder adds a hook, chapter cards, gameplay cut-aways,
 /// zooms, a music bed under the voice, a progress bar and the end card. Every
@@ -407,6 +416,8 @@ struct DevLog {
     bool progressBar = true;
     bool episodeLowerThird = true;
     bool captions = false;               ///< Word-by-word captions (needs the speech model).
+    std::vector<CaptionWord> words;      ///< The recording's words, from the speech model; editable.
+    std::filesystem::path wordsFrom;     ///< The recording the words were heard in (absolute after loading).
     double endCardSeconds = 8.0;         ///< 1 to 30.
     bool operator==(const DevLog&) const = default;
 };

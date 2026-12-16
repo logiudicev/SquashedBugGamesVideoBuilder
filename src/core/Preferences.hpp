@@ -20,6 +20,8 @@ struct Preferences {
     bool fullEditor = false;
     /// True: always the built-in file window, never the desktop's own.
     bool builtInFileWindow = false;
+    /// The speech model chosen for captions; empty: the downloaded one.
+    std::filesystem::path speechModel;
     bool operator==(const Preferences&) const = default;
 };
 
