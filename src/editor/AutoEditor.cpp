@@ -87,7 +87,51 @@ Time sourceSpan(Rate rate, std::int64_t frames, const SpeedRamp& ramp, std::int6
     return Time{static_cast<Ticks>(std::llround(clipSourceFrames(probe, upTo) * static_cast<double>(rate.period().ticks())))};
 }
 
+/// The footage a clip has consumed by timeline frame `upTo` of it, as a time.
+Time clipSourceTime(Rate rate, const Clip& clip, std::int64_t upTo) {
+    return Time{static_cast<Ticks>(std::llround(clipSourceFrames(clip, upTo) * static_cast<double>(rate.period().ticks())))};
+}
+
 }  // namespace
+
+void aimCrops(Clip& clip, const analysis::FootageAnalysis& footage, Rate rate) {
+    // Aim every non-landscape crop at the action, away from the very edge.
+    // Each shape keeps a different share of the width, so each is aimed
+    // on its own: the crop that holds the most of the action. (Captures
+    // are taken to be 16:9; for other shapes the aim is still sensible.)
+    for (const auto& [shape, aspect] : {std::pair{"9:16", 9.0 / 16.0}, std::pair{"1:1", 1.0}, std::pair{"4:5", 4.0 / 5.0}}) {
+        // Filling a phone-shaped frame from a wide capture means enlarging
+        // a narrow strip of it about two times over, which looks soft and
+        // grainy. So the tall shape shows a wider piece of the picture at
+        // close to its own sharpness, across the full width of the frame,
+        // over a blurred copy that fills the rest. Wider shapes are cropped
+        // to fill the frame; they need little enlarging.
+        const bool tall = aspect < 0.7;
+        const double cropWidth = tall ? 1.0 / kTallZoom : aspect / (16.0 / 9.0);
+        Framing framing;
+        framing.mode = tall ? FramingMode::BlurFit : FramingMode::Fill;
+        framing.zoom = tall ? kTallZoom : 1.0;
+        framing.centerX = std::clamp(footage.heroCropCenterOver(clip.sourceIn, clipSourceTime(rate, clip, clip.durationFrames), cropWidth), cropWidth / 2.0, 1.0 - cropWidth / 2.0);
+        framing.centerY = 0.5;
+        // Follow the hero through the shot where the capture has one to follow.
+        const std::int64_t shotFrames = clip.durationFrames;
+        double sum = 0;
+        for (std::int64_t f = 0;; f += Framing::kFollowStep) {
+            const std::int64_t at = std::min(f, shotFrames);
+            const std::optional<double> hero = footage.heroAt(clip.sourceIn + clipSourceTime(rate, clip, at));
+            if (!hero) {
+                framing.follow.clear();
+                break;
+            }
+            framing.follow.push_back(std::clamp(*hero, cropWidth / 2.0, 1.0 - cropWidth / 2.0));
+            sum += framing.follow.back();
+            if (f >= shotFrames) break;
+        }
+        // The fixed position, used if following is turned off, is the middle of the path.
+        if (!framing.follow.empty()) framing.centerX = sum / static_cast<double>(framing.follow.size());
+        clip.framing[shape] = framing;
+    }
+}
 
 const char* profileName(PacingProfile profile) {
     switch (profile) {
@@ -389,43 +433,7 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
         clip.ramp = ramp;
         // The clip's own sound cannot follow a change of speed; the music carries it.
         if (ramp.enabled) clip.gameAudioMuted = true;
-        // Aim every non-landscape crop at the action, away from the very edge.
-        // Each shape keeps a different share of the width, so each is aimed
-        // on its own: the crop that holds the most of the action. (Captures
-        // are taken to be 16:9; for other shapes the aim is still sensible.)
-        for (const auto& [shape, aspect] : {std::pair{"9:16", 9.0 / 16.0}, std::pair{"1:1", 1.0}, std::pair{"4:5", 4.0 / 5.0}}) {
-            // Filling a phone-shaped frame from a wide capture means enlarging
-            // a narrow strip of it about two times over, which looks soft and
-            // grainy. So the tall shape shows a wider piece of the picture at
-            // close to its own sharpness, across the full width of the frame,
-            // over a blurred copy that fills the rest. Wider shapes are cropped
-            // to fill the frame; they need little enlarging.
-            const bool tall = aspect < 0.7;
-            const double cropWidth = tall ? 1.0 / kTallZoom : aspect / (16.0 / 9.0);
-            Framing framing;
-            framing.mode = tall ? FramingMode::BlurFit : FramingMode::Fill;
-            framing.zoom = tall ? kTallZoom : 1.0;
-            framing.centerX = std::clamp(sources[bestSource].analysis->heroCropCenterOver(bestIn, length, cropWidth), cropWidth / 2.0, 1.0 - cropWidth / 2.0);
-            framing.centerY = 0.5;
-            // Follow the hero through the shot where the capture has one to follow.
-            const analysis::FootageAnalysis& footage = *sources[bestSource].analysis;
-            const std::int64_t shotFrames = slot.end - slot.start;
-            double sum = 0;
-            for (std::int64_t f = 0;; f += Framing::kFollowStep) {
-                const std::int64_t at = std::min(f, shotFrames);
-                const std::optional<double> hero = footage.heroAt(bestIn + sourceSpan(rate, shotFrames, ramp, at));
-                if (!hero) {
-                    framing.follow.clear();
-                    break;
-                }
-                framing.follow.push_back(std::clamp(*hero, cropWidth / 2.0, 1.0 - cropWidth / 2.0));
-                sum += framing.follow.back();
-                if (f >= shotFrames) break;
-            }
-            // The fixed position, used if following is turned off, is the middle of the path.
-            if (!framing.follow.empty()) framing.centerX = sum / static_cast<double>(framing.follow.size());
-            clip.framing[shape] = framing;
-        }
+        aimCrops(clip, *sources[bestSource].analysis, rate);
     }
 
     // --- assemble: clips end to end; an unfilled slot is absorbed by its neighbor --------

@@ -573,6 +573,27 @@ bool EditSession::setEditChoices(const EditChoices& choices, bool coalesce) {
     return commit();
 }
 
+bool EditSession::setMode(ProjectMode mode) {
+    if (project_.mode == mode) return true;
+    begin(std::string("Switch to ") + projectModeLabel(mode), false);
+    project_.mode = mode;
+    return commit();
+}
+
+bool EditSession::setSpotlight(const Spotlight& spotlight, bool coalesce) {
+    if (project_.spotlight == spotlight) return true;
+    begin("Change the spotlight", coalesce);
+    project_.spotlight = spotlight;
+    return commit();
+}
+
+bool EditSession::setLinks(const std::vector<Link>& links, bool coalesce) {
+    if (project_.links == links) return true;
+    begin("Change the links", coalesce);
+    project_.links = links;
+    return commit();
+}
+
 bool EditSession::setName(const std::string& name) {
     begin("Rename project", true);
     project_.name = name;

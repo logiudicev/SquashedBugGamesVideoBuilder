@@ -60,6 +60,11 @@ struct AutoEditResult {
     std::vector<std::string> notes;  ///< Things worth telling the user (footage reused, and so on).
 };
 
+/// Aims the 9:16, 1:1 and 4:5 crops of a clip at the action in its footage,
+/// following the hero through the shot where the capture has one. The clip's
+/// source, in-point, length, speed and ramp must already be set.
+void aimCrops(Clip& clip, const analysis::FootageAnalysis& footage, Rate rate);
+
 [[nodiscard]] AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEditOptions& options);
 
 [[nodiscard]] const char* profileName(PacingProfile profile);

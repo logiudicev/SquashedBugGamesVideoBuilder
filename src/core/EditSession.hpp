@@ -136,6 +136,13 @@ public:
     /// How the automatic edit is made (kind, length, tempo...). Refuses values out of range.
     bool setEditChoices(const EditChoices& choices, bool coalesce = false);
     bool setName(const std::string& name);
+    /// What kind of video the project makes: a trailer, a spotlight, a dev log.
+    bool setMode(ProjectMode mode);
+    /// The spotlight's character, moves and options. Refuses anything invalid
+    /// (a clip of a video not in the project, a clip that ends before it starts...).
+    bool setSpotlight(const Spotlight& spotlight, bool coalesce = false);
+    /// The web addresses for QR codes and the end card.
+    bool setLinks(const std::vector<Link>& links, bool coalesce = false);
 
 private:
     struct Snapshot {

@@ -13,6 +13,7 @@
 #include "platform/Resources.hpp"
 #include "core/BrandConfig.hpp"
 #include "core/Project.hpp"
+#include "core/SpotlightText.hpp"
 #include "analysis/FootageAnalysis.hpp"
 
 #include <array>
@@ -148,6 +149,28 @@ int main(int argc, char** argv) {
     bool autoNoCard = false;
     autoCommand->add_flag("--no-studio-card", autoNoCard, "Do not open a trailer with the studio's logo card");
     autoCommand->add_option("--hud", autoHud, "Screen areas to ignore: none, bars or corners")->capture_default_str();
+
+    // tbr_studio spotlight <project> ...
+    std::string spotProject, spotCharacter, spotSubtitle, spotPortrait, spotReveal, spotBeatSync, spotColdOpen;
+    std::vector<std::string> spotMoves, spotLinks;
+    double spotCutSpeed = 0.0, spotOpacity = 0.0;
+    bool spotKeepMoves = false;
+    CLI::App* spotCommand = cli.add_subcommand(
+        "spotlight", "Make a project a character spotlight and set its character and moves; then run autoedit to build it");
+    spotCommand->add_option("project", spotProject, "The .tbrproj file")->required();
+    spotCommand->add_option("--character", spotCharacter, "The character's name, as shown");
+    spotCommand->add_option("--subtitle", spotSubtitle, "A line under the name: a style, a role");
+    spotCommand->add_option("--portrait", spotPortrait, "The character's picture: a PNG cut-out, or any picture");
+    spotCommand->add_option("--opacity", spotOpacity, "How solid the portrait is, 0.2 to 1 (default 0.85)");
+    spotCommand->add_option("--reveal", spotReveal, "How the character is introduced: slash, strip, freeze or torn");
+    spotCommand->add_option("--cut-speed", spotCutSpeed, "Cuts per bar: 0.5, 1, 2 or 4 (default 1)");
+    spotCommand->add_option("--beat-sync", spotBeatSync, "on: cut on the music's beats; off: cut where clips begin and end");
+    spotCommand->add_option("--cold-open", spotColdOpen, "on: open on the strongest moment, before the title");
+    spotCommand->add_option("--move", spotMoves,
+                            "A move, in order: \"NAME[@SPEED]=VIDEO:IN-OUT[, VIDEO:IN-OUT...]\", times like 12.5 or 1:02.5. "
+                            "Replaces the moves already set (repeat for each move)");
+    spotCommand->add_flag("--add-moves", spotKeepMoves, "Add the --move moves after those already set, instead of replacing them");
+    spotCommand->add_option("--link", spotLinks, "A link for the end card: \"LABEL=URL\" or a URL (repeat for each; replaces those set)");
 
     // tbr_studio render <project> <output> ...
     std::string renderProject, renderOutput, renderPreset = "16x9-1080p", renderCutId, renderEncoder;
@@ -392,6 +415,110 @@ int main(int argc, char** argv) {
                     static_cast<double>(result.cut.bodyFrames()) / session.project().frameRate.perSecond());
         if (result.bpm > 0.0) std::printf(", music at %.1f BPM", result.bpm);
         std::printf("\nSaved %s\n", autoOutput.empty() ? autoProject.c_str() : autoOutput.c_str());
+        if (const std::string chapters = tbr::editor::youtubeChapters(result.chapters, session.project().frameRate); !chapters.empty()) {
+            std::printf("YouTube chapters:\n%s", chapters.c_str());
+        }
+        return 0;
+    }
+
+    if (*spotCommand) {
+        tbr::EditSession session;
+        if (const auto error = session.open(tbr::pathFromUtf8(spotProject))) {
+            std::fprintf(stderr, "%s\n", error->c_str());
+            return 1;
+        }
+        tbr::Spotlight spot = session.project().spotlight;
+        const auto onOff = [](const std::string& text, bool& to, const char* flag) {
+            if (text.empty()) return true;
+            if (text == "on" || text == "yes" || text == "true") to = true;
+            else if (text == "off" || text == "no" || text == "false") to = false;
+            else {
+                std::fprintf(stderr, "%s must be on or off\n", flag);
+                return false;
+            }
+            return true;
+        };
+        if (!onOff(spotBeatSync, spot.beatSync, "--beat-sync") || !onOff(spotColdOpen, spot.coldOpen, "--cold-open")) return 2;
+        if (!spotCharacter.empty()) spot.character = spotCharacter;
+        if (!spotSubtitle.empty()) spot.subtitle = spotSubtitle;
+        if (!spotPortrait.empty()) {
+            std::error_code portraitError;
+            const std::filesystem::path portrait = std::filesystem::absolute(tbr::pathFromUtf8(spotPortrait), portraitError);
+            if (portraitError || !std::filesystem::is_regular_file(portrait, portraitError)) {
+                std::fprintf(stderr, "--portrait: cannot find %s\n", spotPortrait.c_str());
+                return 2;
+            }
+            spot.portrait = portrait;
+        }
+        if (spotOpacity != 0.0) {
+            if (!(spotOpacity >= 0.2 && spotOpacity <= 1.0)) {
+                std::fprintf(stderr, "--opacity must be between 0.2 and 1\n");
+                return 2;
+            }
+            spot.portraitOpacity = spotOpacity;
+        }
+        if (!spotReveal.empty()) {
+            const auto reveal = tbr::parseRevealStyle(spotReveal);
+            if (!reveal) {
+                std::fprintf(stderr, "--reveal must be slash, strip, freeze or torn\n");
+                return 2;
+            }
+            spot.reveal = *reveal;
+        }
+        if (spotCutSpeed != 0.0) {
+            if (!tbr::validCutSpeed(spotCutSpeed)) {
+                std::fprintf(stderr, "--cut-speed must be 0.5, 1, 2 or 4\n");
+                return 2;
+            }
+            spot.cutSpeed = spotCutSpeed;
+        }
+        if (!spotMoves.empty()) {
+            if (!spotKeepMoves) spot.moves.clear();
+            for (const std::string& text : spotMoves) {
+                std::string id;
+                for (int n = 1;; ++n) {
+                    id = "m" + std::to_string(n);
+                    if (std::none_of(spot.moves.begin(), spot.moves.end(), [&](const tbr::Move& m) { return m.id == id; })) break;
+                }
+                const tbr::MoveParse parsed = tbr::parseMoveText(text, session.project(), id);
+                if (!parsed.move) {
+                    std::fprintf(stderr, "--move: %s\n", parsed.error.c_str());
+                    return 2;
+                }
+                if (spot.moves.size() >= tbr::kMaxMoves) {
+                    std::fprintf(stderr, "a spotlight can have at most %d moves\n", static_cast<int>(tbr::kMaxMoves));
+                    return 2;
+                }
+                spot.moves.push_back(*parsed.move);
+            }
+        }
+        if (!spotLinks.empty()) {
+            std::vector<tbr::Link> links;
+            for (const std::string& text : spotLinks) {
+                const auto link = tbr::parseLinkText(text);
+                if (!link) {
+                    std::fprintf(stderr, "--link: \"%s\" is not a web address\n", text.c_str());
+                    return 2;
+                }
+                links.push_back(*link);
+            }
+            if (links.size() > tbr::kMaxLinks || !session.setLinks(links)) {
+                std::fprintf(stderr, "--link: at most %d links\n", static_cast<int>(tbr::kMaxLinks));
+                return 2;
+            }
+        }
+        if (!session.setSpotlight(spot) || !session.setMode(tbr::ProjectMode::Spotlight)) {
+            std::fprintf(stderr, "%s\n", tbr::validateProject(session.project()).c_str());
+            return 1;
+        }
+        if (const auto error = session.save()) {
+            std::fprintf(stderr, "%s\n", error->c_str());
+            return 1;
+        }
+        std::size_t clips = 0;
+        for (const tbr::Move& move : spot.moves) clips += move.instances.size();
+        std::printf("Spotlight of %s: %d moves, %d clips. Saved %s\n", spot.character.empty() ? "(no name yet)" : spot.character.c_str(),
+                    static_cast<int>(spot.moves.size()), static_cast<int>(clips), spotProject.c_str());
         return 0;
     }
 

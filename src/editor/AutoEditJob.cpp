@@ -32,8 +32,20 @@ AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
     std::vector<std::unique_ptr<analysis::FootageAnalysis>> analyses;
     std::vector<AutoEditSource> sources;
     const auto count = static_cast<double>(project.sources.size());
+    const bool spotlight = project.mode == ProjectMode::Spotlight;
+    // A spotlight shows only the clips marked for its moves: only their videos need watching.
+    const auto needed = [&](const std::string& id) {
+        if (!spotlight) return true;
+        for (const Move& move : project.spotlight.moves) {
+            for (const MoveInstance& instance : move.instances) {
+                if (instance.source == id) return true;
+            }
+        }
+        return false;
+    };
     for (std::size_t i = 0; i < project.sources.size(); ++i) {
         const ProjectSource& source = project.sources[i];
+        if (!needed(source.id)) continue;
         const std::string stage = "Watching " + pathToUtf8(source.file.filename());
         if (!report(0.85 * static_cast<double>(i) / count, stage)) {
             result.error = "canceled";
@@ -68,6 +80,7 @@ AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
     if (!project.music.empty() && project.musicCredit.visible()) edit.calloutsNotBeforeSeconds = 6.0;
     if (options.keepLocked && options.cutIndex < project.cuts.size()) edit.keepLockedFrom = &project.cuts[options.cutIndex];
 
+    Time musicLength{};
     if (!project.music.empty()) {
         if (!report(0.86, "Listening to the music")) {
             result.error = "canceled";
@@ -78,6 +91,7 @@ AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
             result.error = probed.error;
             return result;
         }
+        musicLength = probed.info->duration;
         std::string error;
         std::unique_ptr<media::AudioReader> reader = media::AudioReader::open(*probed.info, error);
         if (!reader) {
@@ -110,6 +124,25 @@ AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
     }
     if (!report(0.95, "Cutting")) {
         result.error = "canceled";
+        return result;
+    }
+    if (spotlight) {
+        SpotlightOptions look;
+        look.seed = edit.seed;
+        look.frameRate = edit.frameRate;
+        look.beats = edit.beats;
+        look.musicLength = musicLength;
+        look.studioCard = edit.studioCard;
+        SpotlightResult made = spotlightEdit(project.spotlight, sources, look);
+        if (!made.error.empty()) {
+            result.error = made.error;
+            return result;
+        }
+        result.cut = std::move(made.cut);
+        result.musicIn = made.musicIn;
+        result.chapters = std::move(made.chapters);
+        result.notes.insert(result.notes.end(), made.notes.begin(), made.notes.end());
+        (void)report(1.0, "Done");
         return result;
     }
     AutoEditResult edited = autoEdit(sources, edit);

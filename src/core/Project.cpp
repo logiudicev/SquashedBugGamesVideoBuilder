@@ -36,7 +36,11 @@ constexpr Name<RangeOverride> kRangeOverrides[] = {
     {RangeOverride::Auto, "auto"}, {RangeOverride::Limited, "limited"}, {RangeOverride::Full, "full"}};
 constexpr Name<OverlayKind> kOverlayKinds[] = {
     {OverlayKind::Text, "text"}, {OverlayKind::StudioLogo, "studio_logo"}, {OverlayKind::GameLogo, "game_logo"},
-    {OverlayKind::StudioCard, "studio_card"}, {OverlayKind::Picture, "picture"}};
+    {OverlayKind::StudioCard, "studio_card"}, {OverlayKind::Picture, "picture"}, {OverlayKind::TitleCard, "title_card"},
+    {OverlayKind::CharacterCard, "character_card"}, {OverlayKind::MoveName, "move_name"}};
+constexpr Name<ProjectMode> kModes[] = {{ProjectMode::Trailer, "trailer"}, {ProjectMode::Spotlight, "spotlight"}, {ProjectMode::DevLog, "devlog"}};
+constexpr Name<RevealStyle> kReveals[] = {
+    {RevealStyle::Slash, "slash"}, {RevealStyle::Strip, "strip"}, {RevealStyle::Freeze, "freeze"}, {RevealStyle::Torn, "torn"}};
 constexpr Name<Anchor> kAnchors[] = {
     {Anchor::TopLeft, "top_left"},       {Anchor::Top, "top"},       {Anchor::TopRight, "top_right"},
     {Anchor::Left, "left"},              {Anchor::Center, "center"}, {Anchor::Right, "right"},
@@ -164,6 +168,7 @@ Overlay readOverlay(const Node& node, const fs::path& baseDir) {
     overlay.durationFrames = node.integer("duration_frames", 1, kMaxFrames);
     overlay.locked = node.boolean("locked", false);
     if (overlay.kind == OverlayKind::Text && overlay.text.empty()) node.fail("is a text overlay with no text");
+    if (overlay.kind == OverlayKind::MoveName && overlay.text.empty()) node.fail("is a move name with no text");
     if (overlay.kind == OverlayKind::Picture && overlay.file.empty()) node.fail("is a picture overlay with no file");
     return overlay;
 }
@@ -218,6 +223,7 @@ Project readProject(const Node& root, const fs::path& baseDir) {
     }
     Project project;
     project.name = root.string("name", "Untitled");
+    project.mode = readEnum(root, "mode", kModes, ProjectMode::Trailer);
     if (root.has("frame_rate")) {
         const Node rate = root.at("frame_rate");
         if (!rate.raw().is_array() || rate.raw().size() != 2 || !rate.raw()[0].is_number_integer() ||
@@ -307,6 +313,47 @@ Project readProject(const Node& root, const fs::path& baseDir) {
         project.sounds.push_back(std::move(sound));
     });
     root.each("cuts", [&](const Node& item) { project.cuts.push_back(readCut(item, baseDir)); });
+    root.each("links", [&](const Node& item) {
+        item.requireObject();
+        Link link;
+        link.label = item.string("label", "");
+        link.url = item.string("url");
+        if (link.url.empty()) item.at("url").fail("must not be empty");
+        link.qr = item.boolean("qr", true);
+        project.links.push_back(std::move(link));
+    });
+    if (root.has("spotlight")) {
+        const Node node = root.at("spotlight");
+        node.requireObject();
+        Spotlight& spot = project.spotlight;
+        spot.character = node.string("character", "");
+        spot.subtitle = node.string("subtitle", "");
+        if (const std::string file = node.string("portrait", ""); !file.empty()) spot.portrait = resolvePath(file, baseDir);
+        spot.portraitOpacity = node.number("portrait_opacity", 0.2, 1.0, 0.85);
+        spot.reveal = readEnum(node, "reveal", kReveals, RevealStyle::Slash);
+        spot.beatSync = node.boolean("beat_sync", true);
+        spot.cutSpeed = node.number("cut_speed", 0.5, 4.0, 1.0);
+        if (!validCutSpeed(spot.cutSpeed)) node.at("cut_speed").fail("must be 0.5, 1, 2 or 4");
+        spot.coldOpen = node.boolean("cold_open", true);
+        node.each("moves", [&](const Node& item) {
+            item.requireObject();
+            Move move;
+            move.id = readId(item);
+            move.name = item.string("name", "");
+            move.cutSpeed = item.number("cut_speed", 0.0, 4.0, 0.0);
+            if (move.cutSpeed != 0.0 && !validCutSpeed(move.cutSpeed)) item.at("cut_speed").fail("must be 0 (the video's), 0.5, 1, 2 or 4");
+            item.each("instances", [&](const Node& one) {
+                one.requireObject();
+                MoveInstance instance;
+                instance.source = one.string("source");
+                instance.in = Time{one.integer("in_ticks", 0, kMaxTicks)};
+                instance.out = Time{one.integer("out_ticks", 0, kMaxTicks)};
+                if (instance.out <= instance.in) one.fail("ends before it starts");
+                move.instances.push_back(std::move(instance));
+            });
+            spot.moves.push_back(std::move(move));
+        });
+    }
     return project;
 }
 
@@ -417,6 +464,34 @@ const Clip* Cut::clipAt(std::int64_t frame) const {
     return frame < it->endFrame() ? &*it : nullptr;
 }
 
+const char* projectModeLabel(ProjectMode mode) {
+    switch (mode) {
+        case ProjectMode::Trailer: return "Trailer";
+        case ProjectMode::Spotlight: return "Character spotlight";
+        case ProjectMode::DevLog: return "Dev log";
+    }
+    return "?";
+}
+
+const char* revealStyleLabel(RevealStyle style) {
+    switch (style) {
+        case RevealStyle::Slash: return "Slash";
+        case RevealStyle::Strip: return "Portrait strip";
+        case RevealStyle::Freeze: return "Freeze frame";
+        case RevealStyle::Torn: return "Torn";
+    }
+    return "?";
+}
+
+bool validCutSpeed(double speed) { return speed == 0.5 || speed == 1.0 || speed == 2.0 || speed == 4.0; }
+
+int beatsPerShotAt(double speed) {
+    if (speed >= 4.0) return 1;
+    if (speed >= 2.0) return 2;
+    if (speed >= 1.0) return 4;
+    return 8;
+}
+
 const ProjectSource* Project::findSource(const std::string& id) const {
     for (const ProjectSource& source : sources) {
         if (source.id == id) return &source;
@@ -455,6 +530,31 @@ std::string validateProject(const Project& project) {
         for (const CoverRect& cover : source.covers) {
             for (const double value : {cover.x, cover.y, cover.width, cover.height}) {
                 if (!(value >= 0.0 && value <= 1.0)) return where + ".covers values must be between 0 and 1";
+            }
+        }
+    }
+    if (project.links.size() > kMaxLinks) return "there may be at most " + std::to_string(kMaxLinks) + " links";
+    for (std::size_t i = 0; i < project.links.size(); ++i) {
+        if (project.links[i].url.empty()) return "links[" + std::to_string(i) + "].url must not be empty";
+    }
+    {
+        const Spotlight& spot = project.spotlight;
+        if (!(spot.portraitOpacity >= 0.2 && spot.portraitOpacity <= 1.0)) return "spotlight.portrait_opacity must be between 0.2 and 1";
+        if (!validCutSpeed(spot.cutSpeed)) return "spotlight.cut_speed must be 0.5, 1, 2 or 4";
+        if (spot.moves.size() > kMaxMoves) return "a spotlight may hold at most " + std::to_string(kMaxMoves) + " moves";
+        std::set<std::string> moveIds;
+        for (std::size_t m = 0; m < spot.moves.size(); ++m) {
+            const Move& move = spot.moves[m];
+            const std::string where = "spotlight.moves[" + std::to_string(m) + "]";
+            if (move.id.empty()) return where + ".id must not be empty";
+            if (!moveIds.insert(move.id).second) return where + ".id \"" + move.id + "\" is used twice";
+            if (move.cutSpeed != 0.0 && !validCutSpeed(move.cutSpeed)) return where + ".cut_speed must be 0, 0.5, 1, 2 or 4";
+            if (move.instances.size() > kMaxInstances) return where + " may hold at most " + std::to_string(kMaxInstances) + " instances";
+            for (std::size_t i = 0; i < move.instances.size(); ++i) {
+                const MoveInstance& instance = move.instances[i];
+                const std::string at = where + ".instances[" + std::to_string(i) + "]";
+                if (!sourceIds.contains(instance.source)) return at + ".source \"" + instance.source + "\" is not one of the sources";
+                if (instance.in < Time{} || instance.out <= instance.in) return at + " must end after it starts";
             }
         }
     }
@@ -585,6 +685,7 @@ std::string projectToJson(const Project& project, const fs::path& baseDir) {
     OrderedJson root;
     root["schema_version"] = Project::kSchemaVersion;
     root["name"] = project.name;
+    root["mode"] = toText(kModes, project.mode);
     root["frame_rate"] = {project.frameRate.num, project.frameRate.den};
     root["seed"] = project.seed;
     root["mix"] = {{"game_sound_gain_db", project.gameSoundGainDb}, {"effects_gain_db", project.effectsGainDb},
@@ -695,6 +796,31 @@ std::string projectToJson(const Project& project, const fs::path& baseDir) {
                                {"duration_frames", cut.endCard.durationFrames},
                                {"call_to_action", cut.endCard.callToAction}};
         root["cuts"].push_back(std::move(cutJson));
+    }
+    // Written only when there is something, so ordinary trailer files stay as they were.
+    if (!project.links.empty()) {
+        root["links"] = OrderedJson::array();
+        for (const Link& link : project.links) root["links"].push_back({{"label", link.label}, {"url", link.url}, {"qr", link.qr}});
+    }
+    if (project.mode == ProjectMode::Spotlight || project.spotlight != Spotlight{}) {
+        const Spotlight& spot = project.spotlight;
+        OrderedJson moves = OrderedJson::array();
+        for (const Move& move : spot.moves) {
+            OrderedJson instances = OrderedJson::array();
+            for (const MoveInstance& instance : move.instances) {
+                instances.push_back({{"source", instance.source}, {"in_ticks", instance.in.ticks()}, {"out_ticks", instance.out.ticks()}});
+            }
+            moves.push_back({{"id", move.id}, {"name", move.name}, {"cut_speed", move.cutSpeed}, {"instances", std::move(instances)}});
+        }
+        root["spotlight"] = {{"character", spot.character},
+                             {"subtitle", spot.subtitle},
+                             {"portrait", relativeTo(spot.portrait, baseDir)},
+                             {"portrait_opacity", spot.portraitOpacity},
+                             {"reveal", toText(kReveals, spot.reveal)},
+                             {"beat_sync", spot.beatSync},
+                             {"cut_speed", spot.cutSpeed},
+                             {"cold_open", spot.coldOpen},
+                             {"moves", std::move(moves)}};
     }
     return root.dump(2) + "\n";
 }

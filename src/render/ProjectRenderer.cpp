@@ -897,16 +897,28 @@ private:
             drawStudioCard(overlay, frame);
             return;
         }
+        if (overlay.kind == OverlayKind::TitleCard) {
+            drawTitleCard(overlay, frame, opacity);
+            return;
+        }
+        if (overlay.kind == OverlayKind::CharacterCard) {
+            drawCharacterCard(overlay, frame, opacity);
+            return;
+        }
+        if (overlay.kind == OverlayKind::MoveName) {
+            // A lower third: the name rises into place over an accent bar.
+            Overlay name = overlay;
+            name.kind = OverlayKind::Text;
+            name.text = upper(overlay.text);
+            name.style = "callout";
+            if (name.animation == TextAnimation::Auto) name.animation = TextAnimation::Rise;
+            drawOverlay(name, frame);
+            return;
+        }
         if (overlay.kind == OverlayKind::Picture) {
-            // Loaded the first time it is shown; a file that cannot be read is reported once.
-            auto found = pictures_.find(overlay.file);
-            if (found == pictures_.end()) {
-                bool transparent = false;
-                found = pictures_.emplace(overlay.file, loadLogo(overlay.file, "Picture", transparent)).first;
-            }
-            if (!found->second.valid()) return;
+            const GpuImage& picture = loadPicture(overlay.file, "Picture");
+            if (!picture.valid()) return;
             // At size 1 a picture is 40 % of the frame's height, and never wider than the safe area.
-            const GpuImage& picture = found->second;
             double heightUnits = 432.0 * overlay.scale;
             const double widthUnits = heightUnits * picture.width / picture.height;
             const double limit = static_cast<double>(safeArea().width) / unit_;
@@ -981,6 +993,106 @@ private:
             compositor_.drawFill({std::round(center - barWidth / 2.0f), std::round(y + metrics->blockHeight + 6.0f * unit_), barWidth, barHeight},
                                  toRgba(brand_.primary, leaving));
         }
+    }
+
+    /// A picture loaded the first time it is shown; one that cannot be read is reported once.
+    const GpuImage& loadPicture(const std::filesystem::path& file, const char* what) {
+        auto found = pictures_.find(file);
+        if (found == pictures_.end()) {
+            bool transparent = false;
+            found = pictures_.emplace(file, loadLogo(file, what, transparent)).first;
+        }
+        return found->second;
+    }
+
+    /// The game's logo (or its title) slamming in large over darkened footage.
+    void drawTitleCard(const Overlay& overlay, std::int64_t frame, float opacity) {
+        const float fps = static_cast<float>(project_.frameRate.perSecond());
+        const float w = static_cast<float>(width_), h = static_cast<float>(height_);
+        const float local = static_cast<float>(frame - overlay.timelineFrame) + 1.0f;
+        const float leaving = ease(static_cast<float>(overlay.endFrame() - frame) / std::max(1.0f, fps * 0.15f));
+        compositor_.drawFill({0, 0, w, h}, {0, 0, 0, 0.7f * opacity});
+        const float t = local / (fps * 0.16f);
+        const float slam = 1.0f + 0.5f * (1.0f - easeOut(t));
+        const float alpha = std::min(1.0f, t * 3.0f) * leaving;
+        const Box safe = safeArea();
+        if (gameLogo_.valid()) {
+            const float iw = static_cast<float>(gameLogo_.width), ih = static_cast<float>(gameLogo_.height);
+            const float fit = std::min(static_cast<float>(safe.width) * 0.75f / iw, static_cast<float>(safe.height) * 0.5f / ih) * slam *
+                              static_cast<float>(overlay.scale);
+            const float dw = iw * fit, dh = ih * fit;
+            compositor_.drawImage(gameLogo_, {0, 0, iw, ih}, {(w - dw) / 2, (h - dh) / 2, dw, dh}, ImageFilter::Smooth, alpha);
+            return;
+        }
+        const std::string title = upper(brand_.gameTitle);
+        if (title.empty()) return;
+        drawTextBlock(title, styleFor("title", 1.3 * overlay.scale), w / 2.0f, h * 0.42f, alpha, true, slam);
+    }
+
+    /// The character's reveal: the portrait slides in at the spotlight's
+    /// opacity beside the name and the subtitle, over darkened footage.
+    void drawCharacterCard(const Overlay& overlay, std::int64_t frame, float opacity) {
+        const float fps = static_cast<float>(project_.frameRate.perSecond());
+        const float w = static_cast<float>(width_), h = static_cast<float>(height_);
+        const float local = static_cast<float>(frame - overlay.timelineFrame) + 1.0f;
+        const float leaving = ease(static_cast<float>(overlay.endFrame() - frame) / std::max(1.0f, fps * 0.2f));
+        const float arrive = easeOut(local / (fps * 0.35f));
+        const Box safe = safeArea();
+        const bool tall = h > w;
+        compositor_.drawFill({0, 0, w, h}, {0, 0, 0, 0.45f * opacity});
+        // A band in the accent color sweeps across behind the character.
+        // Tall frames: the portrait above, the band with the words below it.
+        const float bandHeight = h * (tall ? 0.18f : 0.46f);
+        const float bandY = tall ? h * 0.54f : (h - bandHeight) / 2.0f;
+        compositor_.drawFill({0, std::round(bandY), w * arrive, std::round(bandHeight)}, toRgba(brand_.primary, 0.55f * leaving));
+        float textX = w / 2.0f;
+        float textWidth = static_cast<float>(safe.width);
+        if (!overlay.file.empty()) {
+            const GpuImage& portrait = loadPicture(overlay.file, "Portrait");
+            if (portrait.valid()) {
+                const float iw = static_cast<float>(portrait.width), ih = static_cast<float>(portrait.height);
+                const float boxH = tall ? h * 0.42f : static_cast<float>(safe.height) * 0.92f;
+                const float boxW = tall ? static_cast<float>(safe.width) * 0.9f : static_cast<float>(safe.width) * 0.45f;
+                const float fit = std::min(boxW / iw, boxH / ih);
+                const float dw = iw * fit, dh = ih * fit;
+                const float slide = (1.0f - arrive) * w * 0.25f;
+                const float x = tall ? (w - dw) / 2.0f : static_cast<float>(safe.x) + boxW / 2.0f - dw / 2.0f - slide;
+                const float y = tall ? h * 0.53f - dh + (1.0f - arrive) * h * 0.05f : (h - dh) / 2.0f;
+                compositor_.drawImage(portrait, {0, 0, iw, ih}, {std::round(x), std::round(y), dw, dh}, ImageFilter::Smooth,
+                                      static_cast<float>(project_.spotlight.portraitOpacity) * leaving * std::min(1.0f, arrive * 1.5f));
+                if (!tall) {
+                    // The words take the rest of the width, beside the portrait.
+                    textWidth = static_cast<float>(safe.width) - boxW - 40.0f * unit_;
+                    textX = static_cast<float>(safe.x + safe.width) - textWidth / 2.0f;
+                }
+            }
+        }
+        // A style for `content` no wider than the room beside the portrait.
+        const auto fitted = [&](const std::string& content, const char* name, double scale) {
+            Style style = styleFor(name, scale);
+            if (const TextEntry* entry = text(content, style); entry && entry->metrics.blockWidth > textWidth) {
+                style = styleFor(name, scale * textWidth / entry->metrics.blockWidth);
+            }
+            return style;
+        };
+        const float textIn = std::clamp(easeOut((local - fps * 0.12f) / (fps * 0.25f)), 0.0f, 1.0f);
+        const std::string name = upper(overlay.text);
+        const std::string& subtitle = project_.spotlight.subtitle;
+        // Name and subtitle as one block, centered on the band.
+        const Style nameStyle = fitted(name, "title", 1.2 * overlay.scale);
+        const Style subtitleStyle = fitted(subtitle, "callout", 0.75 * overlay.scale);
+        const TextEntry* nameEntry = name.empty() ? nullptr : text(name, nameStyle);
+        const TextEntry* subtitleEntry = subtitle.empty() ? nullptr : text(subtitle, subtitleStyle);
+        const float nameHeight = nameEntry ? nameEntry->metrics.blockHeight : 0.0f;
+        const float subtitleHeight = subtitleEntry ? subtitleEntry->metrics.blockHeight : 0.0f;
+        const float gap = nameEntry && subtitleEntry ? 12.0f * unit_ : 0.0f;
+        const float centerY = tall ? bandY + bandHeight * 0.5f : h * 0.5f;
+        float top = centerY - (nameHeight + gap + subtitleHeight) / 2.0f;
+        if (nameEntry) {
+            drawTextBlock(name, nameStyle, textX, top, textIn * leaving, false, 1.0f + 0.4f * (1.0f - textIn));
+            top += nameHeight + gap;
+        }
+        if (subtitleEntry) drawTextBlock(subtitle, subtitleStyle, textX, top, textIn * leaving, false);
     }
 
     /// The studio's logo filling the frame. It appears at once (it opens the

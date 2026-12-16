@@ -135,7 +135,7 @@ TEST_CASE("mistakes are reported with the exact location", "[project]") {
     CHECK_THAT(errorOf("{"), ContainsSubstring("not valid JSON"));
     CHECK_THAT(errorOf("[]"), ContainsSubstring("the document must be an object"));
     CHECK_THAT(errorOf("{}"), ContainsSubstring("schema_version is missing"));
-    CHECK_THAT(errorOf(R"({"schema_version": 2})"), ContainsSubstring("newer than this build"));
+    CHECK_THAT(errorOf(R"({"schema_version": 3})"), ContainsSubstring("newer than this build"));
     CHECK_THAT(errorOf(R"({"schema_version":1,"frame_rate":[61,7]})"), ContainsSubstring("frame_rate is not a supported"));
     CHECK_THAT(errorOf(R"({"schema_version":1,"frame_rate":60})"), ContainsSubstring("frame_rate must be two whole numbers"));
     CHECK_THAT(errorOf(R"({"schema_version":1,"sources":[{"id":"a"}]})"), ContainsSubstring("sources[0].file is missing"));
@@ -203,4 +203,67 @@ TEST_CASE("the automatic edit's settings: defaults when absent, mistakes named",
     CHECK_THAT(parseProject(std::string(start) + R"(,"auto_edit":{"kind":7}})", "/").error, ContainsSubstring("kind"));
     CHECK_THAT(parseProject(std::string(start) + R"(,"auto_edit":{"bar_shift":4}})", "/").error, ContainsSubstring("bar_shift"));
     CHECK_THAT(parseProject(std::string(start) + R"(,"auto_edit":{"bpm":-1}})", "/").error, ContainsSubstring("bpm"));
+}
+
+TEST_CASE("a character spotlight survives saving and loading unchanged", "[project][spotlight]") {
+    const fs::path dir = fs::temp_directory_path() / ("tbr_spotlight_test_" + std::to_string(std::rand()));
+    fs::create_directories(dir);
+    Project project = sample(dir);
+    project.mode = ProjectMode::Spotlight;
+    project.links = {{"Wishlist on Steam", "https://store.steampowered.com/app/1", true}, {"Linktree", "https://linktr.ee/x", false}};
+    project.spotlight.character = "Kara";
+    project.spotlight.subtitle = "The Blade";
+    project.spotlight.portrait = dir / "art" / "kara.png";
+    project.spotlight.portraitOpacity = 0.7;
+    project.spotlight.reveal = RevealStyle::Torn;
+    project.spotlight.beatSync = false;
+    project.spotlight.cutSpeed = 2.0;
+    project.spotlight.coldOpen = false;
+    Move slash{"m1", "Rising Slash", 4.0, {}};
+    slash.instances.push_back({"boss", Time{kTicksPerSecond * 3}, Time{kTicksPerSecond * 5 + 11}});
+    slash.instances.push_back({"intro", Time{0}, Time{kTicksPerSecond}});
+    project.spotlight.moves = {slash, Move{"m2", "", 0.0, {{"boss", Time{kTicksPerSecond * 9}, Time{kTicksPerSecond * 10}}}}};
+    REQUIRE(validateProject(project).empty());
+    const fs::path file = dir / "spotlight.tbrproj";
+    REQUIRE_FALSE(saveProject(project, file));
+    const ProjectLoadResult loaded = loadProject(file);
+    INFO(loaded.error);
+    REQUIRE(loaded.ok());
+    CHECK(*loaded.project == project);
+    CHECK_THAT(projectToJson(project, dir), ContainsSubstring("\"art/kara.png\""));
+    fs::remove_all(dir);
+}
+
+TEST_CASE("a version 1 project loads as a trailer", "[project][spotlight]") {
+    const ProjectLoadResult result = parseProject(R"({"schema_version": 1, "name": "Old"})", "/p");
+    REQUIRE(result.ok());
+    CHECK(result.project->mode == ProjectMode::Trailer);
+    CHECK(result.project->links.empty());
+    CHECK(result.project->spotlight == Spotlight{});
+    CHECK_THAT(projectToJson(*result.project, "/p"), ContainsSubstring("\"schema_version\": 2"));
+}
+
+TEST_CASE("cut speeds map to shot lengths in beats", "[project][spotlight]") {
+    CHECK(beatsPerShotAt(0.5) == 8);
+    CHECK(beatsPerShotAt(1.0) == 4);
+    CHECK(beatsPerShotAt(2.0) == 2);
+    CHECK(beatsPerShotAt(4.0) == 1);
+    CHECK(validCutSpeed(0.5));
+    CHECK(validCutSpeed(4.0));
+    CHECK_FALSE(validCutSpeed(3.0));
+    CHECK_FALSE(validCutSpeed(0.0));
+}
+
+TEST_CASE("spotlight mistakes are reported", "[project][spotlight]") {
+    const std::string sources = R"("sources":[{"id":"a","file":"a.mp4"}])";
+    CHECK_THAT(errorOf(R"({"schema_version":2,"mode":"movie"})"), ContainsSubstring("mode"));
+    CHECK_THAT(errorOf(R"({"schema_version":2,"spotlight":{"cut_speed":3}})"), ContainsSubstring("cut_speed"));
+    CHECK_THAT(errorOf(R"({"schema_version":2,"spotlight":{"portrait_opacity":0.05}})"), ContainsSubstring("portrait_opacity"));
+    CHECK_THAT(errorOf(R"({"schema_version":2,"spotlight":{"reveal":"spin"}})"), ContainsSubstring("reveal"));
+    CHECK_THAT(errorOf(R"({"schema_version":2,)" + sources + R"(,"spotlight":{"moves":[{"id":"m","instances":[{"source":"b","in_ticks":0,"out_ticks":10}]}]}})"),
+               ContainsSubstring("source"));
+    CHECK_THAT(errorOf(R"({"schema_version":2,)" + sources + R"(,"spotlight":{"moves":[{"id":"m","instances":[{"source":"a","in_ticks":10,"out_ticks":10}]}]}})"),
+               ContainsSubstring("ends before it starts"));
+    CHECK_THAT(errorOf(R"({"schema_version":2,"spotlight":{"moves":[{"id":"m"},{"id":"m"}]}})"), ContainsSubstring("m"));
+    CHECK_THAT(errorOf(R"({"schema_version":2,"links":[{"label":"x","url":""}]})"), ContainsSubstring("url"));
 }

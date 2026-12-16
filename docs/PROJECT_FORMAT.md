@@ -21,7 +21,8 @@ example `cuts[0].clips[1] starts at frame 5, before the previous clip ends at fr
 
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 2,
+  "mode": "trailer",
   "name": "Launch trailer",
   "frame_rate": [60, 1],
   "seed": 1,
@@ -67,8 +68,11 @@ tbr_studio render trailer.tbrproj frame.png --preset 16x9-2160p --still 45
 
 | Key | Meaning | Default |
 | --- | --- | --- |
-| `schema_version` | Must be `1`. Required | |
+| `schema_version` | `1` or `2`. Required. Files are written as `2`; a version 1 file loads as a trailer | |
 | `name` | Shown in the interface | `"Untitled"` |
+| `mode` | What the project makes: `trailer` (shots picked from all the footage), `spotlight` (a character's moves, from clips marked by hand; see below) or `devlog` | `trailer` |
+| `links` | Web addresses for the end card: a list of `{"label", "url", "qr"}`, at most 8. `qr` (true or false) shows the link as a QR code (9:16 shows the short address instead) | none |
+| `spotlight` | The character spotlight (see below). Written for spotlight projects, or when set | |
 | `frame_rate` | `[numerator, denominator]`: `[60, 1]`, `[30, 1]`, `[60000, 1001]`, ... | `[60, 1]` |
 | `seed` | Seed for the automatic editor | `1` |
 | `mix` | `game_sound_gain_db`, `effects_gain_db` and `sounds_gain_db` (-96 to 24): overall levels for the captures' own sound, for the trailer effects and for your own sounds on the timeline, on top of each item's own level. `mute_music`, `mute_game_sound`, `mute_effects`, `mute_sounds` (true or false) silence a part, in exports too | `0` each, nothing muted |
@@ -127,9 +131,9 @@ played frame for frame, so no frame is repeated.
 | Key | Meaning | Default |
 | --- | --- | --- |
 | `id` | Required, unique within the cut | |
-| `kind` | `text`, `game_logo`, `studio_logo`, `studio_card` (the studio logo filling the frame), `picture` (any image file, named in `file`) | `text` |
-| `file` | For `picture`: the image, relative to the project | none |
-| `text` | For `text`. `\n` starts a new line | |
+| `kind` | `text`, `game_logo`, `studio_logo`, `studio_card` (the studio logo filling the frame), `picture` (any image file, named in `file`), `title_card` (the game's logo slamming in large over darkened footage), `character_card` (a spotlight's character reveal: the portrait in `file`, the name in `text`, the spotlight's subtitle), `move_name` (a move's name as a lower third, in `text`) | `text` |
+| `file` | For `picture` and `character_card`: the image, relative to the project | none |
+| `text` | For `text` and `move_name` (required), and `character_card`. `\n` starts a new line | |
 | `style` | `title` (display font, outlined), `callout`, `small` | `callout` |
 | `anchor` | `top_left`, `top`, `top_right`, `left`, `center`, `right`, `bottom_left`, `bottom`, `bottom_right` | `bottom` |
 | `scale` | Multiplier on the style's size | `1.0` |
@@ -173,6 +177,29 @@ overlap each other. At most 64 in a cut.
 | `duration_frames` | How much of the file is played. Required, at least 1 | |
 | `gain_db` | Level, -60 to 24 | `0` |
 | `duck_music` | Lower the music while it plays, as under an effect | `true` |
+
+### Spotlight
+
+A character spotlight opens on the strongest moment (the cold open), then the
+studio card if wanted, the game's title, the character's reveal, and then each move
+in order, its name shown as it begins. Cuts fall on the music: at cut speed 1 once a
+bar, 2 every two beats, 4 every beat, 0.5 every two bars. Each cut goes to the
+move's next clip and picks it up where it left off, until every clip has played in
+full; a clip shorter than its shot is held with slow motion. Every move starts on a
+bar line, so the length comes from the moves. Build it with `tbr_studio autoedit`
+or the Automatic edit button.
+
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `character` | The character's name, as shown | `""` |
+| `subtitle` | A line under the name: a style, a role | `""` |
+| `portrait` | The character's picture, relative to the project: a PNG cut-out with transparency, or any picture | none |
+| `portrait_opacity` | How solid the portrait is, 0.2 to 1 | `0.85` |
+| `reveal` | How the character is introduced: `slash`, `strip`, `freeze`, `torn` | `slash` |
+| `beat_sync` | `true`: cut on the beats; `false`: each clip plays whole, at normal speed, and cuts fall where clips begin and end | `true` |
+| `cut_speed` | `0.5`, `1`, `2` or `4` cuts per bar | `1` |
+| `cold_open` | Open on the strongest moment, before the title | `true` |
+| `moves` | In order: `{"id", "name", "cut_speed", "instances"}`. `cut_speed` `0` uses the spotlight's. `instances` are the clips that show the move: `{"source", "in_ticks", "out_ticks"}`, a source id and a stretch of it. At most 64 moves of 200 clips each | none |
 
 ### End card
 
