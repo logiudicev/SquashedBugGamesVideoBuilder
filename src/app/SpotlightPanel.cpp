@@ -6,6 +6,7 @@
 #include "core/PathText.hpp"
 #include "core/SpotlightText.hpp"
 #include "core/VideoDescription.hpp"
+#include "media/AudioReader.hpp"
 
 #include "ui/ImGuiBgfx.hpp"
 
@@ -45,16 +46,18 @@ int cutSpeedIndex(double speed) {
 
 bool Editor::spotlightReady() const {
     const Project& project = session_.project();
+    if (project.mode == ProjectMode::DevLog) return !project.sources.empty();
     if (project.mode != ProjectMode::Spotlight) return true;
     return std::any_of(project.spotlight.moves.begin(), project.spotlight.moves.end(), [](const Move& m) { return !m.instances.empty(); });
 }
 
 void Editor::modePicker() {
     const ProjectMode mode = session_.project().mode;
-    int choice = mode == ProjectMode::Spotlight ? 1 : 0;
+    int choice = mode == ProjectMode::Spotlight ? 1 : mode == ProjectMode::DevLog ? 2 : 0;
     ImGui::SetNextItemWidth(-FLT_MIN);
-    if (ImGui::Combo("##mode", &choice, "Trailer: the best of all the footage\0Character spotlight: one character's moves\0")) {
-        const ProjectMode wanted = choice == 1 ? ProjectMode::Spotlight : ProjectMode::Trailer;
+    if (ImGui::Combo("##mode", &choice,
+                     "Trailer: the best of all the footage\0Character spotlight: one character's moves\0Dev log: your narrated recording, edited\0")) {
+        const ProjectMode wanted = choice == 1 ? ProjectMode::Spotlight : choice == 2 ? ProjectMode::DevLog : ProjectMode::Trailer;
         if (session_.setMode(wanted)) {
             autoNotes_.clear();  // they were about the other kind of video
             // The other kind of video, from the same footage, made straight away when it can be.
@@ -63,7 +66,8 @@ void Editor::modePicker() {
     }
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("A trailer picks the most exciting moments from all your footage.\n"
-                          "A character spotlight shows one character's moves in order, from clips you mark.");
+                          "A character spotlight shows one character's moves in order, from clips you mark.\n"
+                          "A dev log keeps your voice and adds a hook, chapter cards, gameplay, zooms and music.");
     }
 }
 
@@ -257,9 +261,17 @@ void Editor::spotlightPanel() {
     ImGui::End();
 }
 
+void Editor::stopMarkerPlayback() {
+    if (!markerPlaying_) return;
+    markerPlaying_ = false;
+    audio_.clear();
+}
+
 void Editor::openMarker(const std::string& moveId, const std::string& sourceId) {
     showMarker_ = true;
     pause();  // one picture moving at a time
+    stopMarkerPlayback();
+    newChapter_ = -1;
     markerMove_ = moveId;
     markIn_.reset();
     markOut_.reset();
@@ -274,6 +286,7 @@ void Editor::openMarker(const std::string& moveId, const std::string& sourceId) 
 void Editor::markerWindow() {
     if (!showMarker_) {
         markerFocused_ = false;
+        stopMarkerPlayback();
         if (markerRenderer_) {
             markerRenderer_.reset();
             markerRendererSource_.clear();
@@ -286,8 +299,10 @@ void Editor::markerWindow() {
         if (move.id == markerMove_) target = &move;
     }
     ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 44, ImGui::GetFontSize() * 34), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Mark clips", &showMarker_)) {
+    const bool chapters = devlogMarking();
+    if (!ImGui::Begin(chapters ? "Mark chapters###Mark clips" : "Mark clips###Mark clips", &showMarker_)) {
         markerFocused_ = false;
+        stopMarkerPlayback();
         ImGui::End();
         return;
     }
@@ -295,8 +310,11 @@ void Editor::markerWindow() {
     if (!project.findSource(markerSource_)) {
         markerSource_ = project.sources.empty() ? std::string{} : project.sources.front().id;
     }
-    // Which move the clips go to.
-    {
+    // Which move the clips go to (a dev log marks its own recording).
+    if (chapters) {
+        const ProjectSource* shown = project.findSource(markerSource_);
+        ImGui::Text("Chapters and hook in %s", shown ? pathToUtf8(shown->file.filename()).c_str() : "(no recording)");
+    } else {
         const std::size_t index = static_cast<std::size_t>(std::find_if(project.spotlight.moves.begin(), project.spotlight.moves.end(),
                                                                          [&](const Move& m) { return m.id == markerMove_; }) -
                                                             project.spotlight.moves.begin());
@@ -312,8 +330,8 @@ void Editor::markerWindow() {
             ImGui::EndCombo();
         }
     }
-    ImGui::SameLine();
-    {
+    if (!chapters) {
+        ImGui::SameLine();
         const ProjectSource* shown = project.findSource(markerSource_);
         ImGui::SetNextItemWidth(-FLT_MIN);
         if (ImGui::BeginCombo("##capture", shown ? pathToUtf8(shown->file.filename()).c_str() : "(no captures)")) {
@@ -351,6 +369,7 @@ void Editor::markerWindow() {
         clip.id = "whole";
         clip.source = source->id;
         clip.durationFrames = frames;
+        clip.gameAudioGainDb = 0.0;  // heard as recorded
         cut.clips.push_back(clip);
         cut.endCard.enabled = false;
         markerProject_.cuts = {cut};
@@ -382,14 +401,28 @@ void Editor::markerWindow() {
     if (markerSeekTo_) {
         markerFrame_ = rate.indexAt(rate.snapNearest(*markerSeekTo_));
         markerSeekTo_.reset();
-        markerPlaying_ = false;
+        stopMarkerPlayback();
     }
-    if (markerPlaying_) {
-        const double seconds = static_cast<double>(SDL_GetTicksNS() - markerPlayTicks_) / 1e9;
-        markerFrame_ = markerPlayFrom_ + static_cast<std::int64_t>(seconds * rate.perSecond());
+    if (markerPlaying_ && markerRenderer_) {
+        // The capture's own sound, so a voice can be followed while marking.
+        // As in the preview, the sound card is the clock.
+        while (markerQueued_ < markerTotal_ && audio_.queued() < 4800) {
+            if (!markerRenderer_->mixAudio(markerQueued_, markerMix_).empty()) break;
+            for (float& sample : markerMix_) sample = std::clamp(sample, -1.0f, 1.0f);
+            if (audio_.running() && audio_.push(markerMix_) < markerMix_.size() / 2) break;
+            ++markerQueued_;
+            if (!audio_.running()) break;
+        }
+        if (audio_.running()) {
+            markerFrame_ = rate.indexAt(rate.timeOf(markerPlayFrom_) + media::kAudioRate.timeOf(audio_.played()));
+        } else {
+            const double seconds = static_cast<double>(SDL_GetTicksNS() - markerPlayTicks_) / 1e9;
+            markerFrame_ = markerPlayFrom_ + static_cast<std::int64_t>(seconds * rate.perSecond());
+            markerQueued_ = markerFrame_;
+        }
         if (markerFrame_ >= markerTotal_ - 1) {
             markerFrame_ = markerTotal_ - 1;
-            markerPlaying_ = false;
+            stopMarkerPlayback();
         }
     }
     markerFrame_ = std::clamp<std::int64_t>(markerFrame_, 0, std::max<std::int64_t>(markerTotal_ - 1, 0));
@@ -427,7 +460,19 @@ void Editor::markerWindow() {
         draw->AddRectFilled(p0, ImVec2(p0.x + width, p0.y + height), IM_COL32(50, 50, 55, 255));
         const double total = info->duration.seconds();
         const auto x = [&](Time t) { return p0.x + static_cast<float>(std::clamp(t.seconds() / total, 0.0, 1.0)) * width; };
+        if (chapters) {
+            const DevLog& log = project.devlog;
+            if (log.hookOut > log.hookIn) {
+                draw->AddRectFilled(ImVec2(x(log.hookIn), p0.y), ImVec2(std::max(x(log.hookOut), x(log.hookIn) + 2.0f), p0.y + height),
+                                    IM_COL32(80, 170, 255, 255));
+            }
+            for (const DevLogChapter& chapter : log.chapters) {
+                draw->AddRectFilled(ImVec2(x(chapter.at) - 1.5f, p0.y - 3.0f), ImVec2(x(chapter.at) + 1.5f, p0.y + height + 3.0f),
+                                    IM_COL32(230, 80, 60, 255));
+            }
+        }
         for (const Move& move : project.spotlight.moves) {
+            if (chapters) break;
             for (const MoveInstance& instance : move.instances) {
                 if (instance.source != source->id) continue;
                 const ImU32 color = &move == target ? IM_COL32(230, 80, 60, 255) : IM_COL32(120, 120, 130, 255);
@@ -443,22 +488,28 @@ void Editor::markerWindow() {
         if (ImGui::IsItemActive()) {
             const float fraction = std::clamp((ImGui::GetIO().MousePos.x - p0.x) / std::max(width, 1.0f), 0.0f, 1.0f);
             markerFrame_ = static_cast<std::int64_t>(static_cast<double>(fraction) * static_cast<double>(markerTotal_ - 1));
-            markerPlaying_ = false;
+            stopMarkerPlayback();
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Red: this move's clips. Gray: other moves'. Yellow: what is marked.");
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip(chapters ? "Red: chapters. Blue: the hook. Yellow: what is marked."
+                                       : "Red: this move's clips. Gray: other moves'. Yellow: what is marked.");
+        }
     }
 
     // Transport and marks. Space plays, the arrows step, I and O mark.
     const auto togglePlay = [&] {
-        markerPlaying_ = !markerPlaying_;
         if (markerPlaying_) {
-            if (markerFrame_ >= markerTotal_ - 1) markerFrame_ = 0;
-            markerPlayFrom_ = markerFrame_;
-            markerPlayTicks_ = SDL_GetTicksNS();
+            stopMarkerPlayback();
+            return;
         }
+        markerPlaying_ = true;
+        if (markerFrame_ >= markerTotal_ - 1) markerFrame_ = 0;
+        audio_.clear();
+        markerPlayFrom_ = markerQueued_ = markerFrame_;
+        markerPlayTicks_ = SDL_GetTicksNS();
     };
     const auto step = [&](std::int64_t frames) {
-        markerPlaying_ = false;
+        stopMarkerPlayback();
         markerFrame_ = std::clamp<std::int64_t>(markerFrame_ + frames, 0, std::max<std::int64_t>(markerTotal_ - 1, 0));
     };
     const auto markIn = [&] {
@@ -469,9 +520,37 @@ void Editor::markerWindow() {
         markOut_ = now;
         if (markIn_ && *markIn_ >= now) markIn_.reset();
     };
-    const bool canAdd = target && markIn_ && markOut_ && *markOut_ > *markIn_;
+    const bool canAdd = (target || chapters) && markIn_ && markOut_ && *markOut_ > *markIn_;
+    // A dev log: C puts a chapter where the recording is, and its title is typed next.
+    const auto addChapter = [&] {
+        DevLog log = project.devlog;
+        if (log.chapters.size() >= kMaxDevLogChapters) {
+            status("A dev log can have at most " + std::to_string(kMaxDevLogChapters) + " chapters.", true);
+            return;
+        }
+        if (std::any_of(log.chapters.begin(), log.chapters.end(), [&](const DevLogChapter& c) { return std::abs((c.at - now).seconds()) < 1.0; })) {
+            status("There is a chapter here already.", true);
+            return;
+        }
+        const auto at = std::upper_bound(log.chapters.begin(), log.chapters.end(), now, [](Time t, const DevLogChapter& c) { return t < c.at; });
+        newChapter_ = static_cast<int>(at - log.chapters.begin());
+        log.chapters.insert(at, {"", now});
+        changeDevLog(log, false);
+        focusChapterTitle_ = true;
+        status("Chapter added at " + clock(now) + ": type its title.");
+    };
     const auto add = [&] {
         if (!canAdd) return;
+        if (chapters) {
+            DevLog log = project.devlog;
+            log.hookIn = *markIn_;
+            log.hookOut = *markOut_;
+            changeDevLog(log, false);
+            status(std::format("Hook set: {} - {}", clock(*markIn_), clock(*markOut_)));
+            markIn_.reset();
+            markOut_.reset();
+            return;
+        }
         Spotlight spot = project.spotlight;
         for (Move& move : spot.moves) {
             if (move.id != markerMove_) continue;
@@ -492,6 +571,7 @@ void Editor::markerWindow() {
         if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) step(ImGui::GetIO().KeyShift ? 10 : 1);
         if (ImGui::IsKeyPressed(ImGuiKey_I, false)) markIn();
         if (ImGui::IsKeyPressed(ImGuiKey_O, false)) markOut();
+        if (chapters && ImGui::IsKeyPressed(ImGuiKey_C, false)) addChapter();
         if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) add();
     }
     if (ImGui::Button(markerPlaying_ ? "Pause##marker" : "Play##marker", ImVec2(ImGui::GetFontSize() * 4.5f, 0))) togglePlay();
@@ -503,14 +583,35 @@ void Editor::markerWindow() {
     if (ImGui::Button("Mark out (O)")) markOut();
     ImGui::SameLine();
     ImGui::BeginDisabled(!canAdd);
-    if (ImGui::Button("Add to the move (Enter)")) add();
+    if (ImGui::Button(chapters ? "Use as the hook (Enter)" : "Add to the move (Enter)")) add();
     ImGui::EndDisabled();
+    if (chapters) {
+        ImGui::SameLine();
+        if (ImGui::Button("Chapter here (C)")) addChapter();
+        // The title of the chapter just added, typed straight away.
+        if (newChapter_ >= 0 && newChapter_ < static_cast<int>(project.devlog.chapters.size())) {
+            DevLog log = project.devlog;
+            DevLogChapter& chapter = log.chapters[static_cast<std::size_t>(newChapter_)];
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 18);
+            if (focusChapterTitle_) {
+                ImGui::SetKeyboardFocusHere();
+                focusChapterTitle_ = false;
+            }
+            if (ImGui::InputTextWithHint(("Title at " + clock(chapter.at)).c_str(), "Chapter title, then Enter", &chapter.title,
+                                         ImGuiInputTextFlags_EnterReturnsTrue)) {
+                newChapter_ = -1;
+            }
+            if (ImGui::IsItemEdited()) changeDevLog(log, true);
+        }
+    }
     if (markIn_ || markOut_) {
         ImGui::Text("In %s   Out %s", markIn_ ? clock(*markIn_).c_str() : "-", markOut_ ? clock(*markOut_).c_str() : "-");
         if (canAdd) {
             ImGui::SameLine();
             ImGui::TextDisabled("(%.1f s)", (*markOut_ - *markIn_).seconds());
         }
+    } else if (chapters) {
+        ImGui::TextDisabled("Space plays, the arrows step (Shift: ten frames). C adds a chapter here; I and O mark the opening hook.");
     } else if (!target) {
         ImGui::TextColored(kHintColor, "Choose the move these clips show.");
     } else {

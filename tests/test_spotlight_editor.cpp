@@ -58,6 +58,8 @@ TEST_CASE("a spotlight opens cold, then the title, then the character", "[spotli
     REQUIRE(result.cut.clips.size() > 4);
     CHECK(result.cut.clips[0].timelineFrame == 0);
     CHECK(result.cut.clips[0].durationFrames == 120);
+    // Made by the editor, so made again when the moves change.
+    for (const Clip& clip : result.cut.clips) CHECK(clip.id.starts_with("auto"));
     // The title slams in on the next bar line, for a bar; then the reveal for two.
     std::map<std::string, Overlay> overlays;
     for (const Overlay& o : result.cut.overlays) overlays[o.id] = o;

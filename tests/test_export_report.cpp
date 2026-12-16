@@ -45,6 +45,16 @@ TEST_CASE("the export report is valid JSON with rounded measurements", "[report]
     CHECK(second["sound"].is_null());
     CHECK(second["youtube_chapters"] == report.youtubeChapters);
     CHECK(second["description"] == report.description);
+    CHECK_FALSE(second.contains("chapters"));
+
+    // Every chapter is listed with its time, even those YouTube would not take.
+    report.chapters = {{"Intro", 0.0}, {"Combat", 8.7}, {"Boss fight", 64.55}};
+    const nlohmann::json third = nlohmann::json::parse(exportReportToJson(report));
+    REQUIRE(third["chapters"].size() == 3);
+    CHECK(third["chapters"][1]["title"] == "Combat");
+    CHECK(third["chapters"][1]["time"] == "0:08");
+    CHECK(third["chapters"][2]["time"] == "1:04");
+    CHECK(third["chapters"][2]["seconds"] == 64.55);
 }
 
 TEST_CASE("the report's time stamp is UTC in ISO form", "[report]") {

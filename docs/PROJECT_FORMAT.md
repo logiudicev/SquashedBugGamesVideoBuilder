@@ -70,9 +70,10 @@ tbr_studio render trailer.tbrproj frame.png --preset 16x9-2160p --still 45
 | --- | --- | --- |
 | `schema_version` | `1` or `2`. Required. Files are written as `2`; a version 1 file loads as a trailer | |
 | `name` | Shown in the interface | `"Untitled"` |
-| `mode` | What the project makes: `trailer` (shots picked from all the footage), `spotlight` (a character's moves, from clips marked by hand; see below) or `devlog` | `trailer` |
+| `mode` | What the project makes: `trailer` (shots picked from all the footage), `spotlight` (a character's moves, from clips marked by hand; see below) or `devlog` (a narrated recording, edited; see [Dev log](#dev-log)) | `trailer` |
 | `links` | Web addresses for the end card: a list of `{"label", "url", "qr"}`, at most 8. `qr` (true or false) shows the link as a QR code: the first two such links, beside the title in landscape and under the button in a square frame. A 9:16 video shows the short address of the first two links and "Link in description" instead. An address without `https://` gets it in the code. A link with an empty `url` is kept but not shown | none |
 | `spotlight` | The character spotlight (see below). Written for spotlight projects, or when set | |
+| `devlog` | The dev log (see below). Written for dev log projects, or when set | |
 | `frame_rate` | `[numerator, denominator]`: `[60, 1]`, `[30, 1]`, `[60000, 1001]`, ... | `[60, 1]` |
 | `seed` | Seed for the automatic editor | `1` |
 | `mix` | `game_sound_gain_db`, `effects_gain_db` and `sounds_gain_db` (-96 to 24): overall levels for the captures' own sound, for the trailer effects and for your own sounds on the timeline, on top of each item's own level. `mute_music`, `mute_game_sound`, `mute_effects`, `mute_sounds` (true or false) silence a part, in exports too | `0` each, nothing muted |
@@ -131,7 +132,7 @@ played frame for frame, so no frame is repeated.
 | Key | Meaning | Default |
 | --- | --- | --- |
 | `id` | Required, unique within the cut | |
-| `kind` | `text`, `game_logo`, `studio_logo`, `studio_card` (the studio logo filling the frame), `picture` (any image file, named in `file`), `title_card` (the game's logo slamming in large over darkened footage), `character_card` (a spotlight's character reveal: the portrait in `file`, the name in `text`, the spotlight's subtitle), `move_name` (a move's name as a lower third, in `text`) | `text` |
+| `kind` | `text`, `game_logo`, `studio_logo`, `studio_card` (the studio logo filling the frame), `picture` (any image file, named in `file`), `title_card` (the game's logo slamming in large over darkened footage), `character_card` (a spotlight's character reveal: the portrait in `file`, the name in `text`, the spotlight's subtitle), `move_name` (a move's name as a lower third, in `text`), `chapter_card` (a dev log chapter: "CHAPTER N" over the title in `text`, on a band in the brand color), `progress_bar` (a thin bar along the bottom that fills as the overlay runs, marked where the cut's chapters start) | `text` |
 | `file` | For `picture` and `character_card`: the image, relative to the project | none |
 | `text` | For `text` and `move_name` (required), and `character_card`. `\n` starts a new line | |
 | `style` | `title` (display font, outlined), `callout`, `small` | `callout` |
@@ -184,8 +185,9 @@ automatic edit.
 ### Chapters
 
 A cut may list `chapters`: `{"title", "frame"}` in timeline order, at most 100. A
-spotlight writes its intro and each move. Every export writes them as YouTube
-chapter times into its report (`youtube_chapters`), and writes a `.txt` beside the
+spotlight writes its intro and each move; a dev log its intro and each chapter.
+Every export lists them all in its report (`chapters`: title, seconds and clock
+time), as YouTube chapter times (`youtube_chapters`), and writes a `.txt` beside the
 movie with the links and the chapters, ready to paste as the video's description.
 YouTube needs the first chapter at 0:00, at least three, each at least ten seconds
 long; closer ones are merged into the one before.
@@ -193,8 +195,10 @@ long; closer ones are merged into the one before.
 ### Sound on the timeline
 
 Listed under `audio_clips` in a cut: any sound file of your own (a voice-over, a
-stinger, a one-off effect), played at normal speed from its beginning. They may
-overlap each other. At most 64 in a cut.
+stinger, a one-off effect, a dev log's voice), played at normal speed from
+`source_in_ticks`. They may overlap each other. At most 4000 in a cut. Pieces of
+the same file that follow on in time and in the file play as one, with no fade
+between them.
 
 | Key | Meaning | Default |
 | --- | --- | --- |
@@ -203,7 +207,9 @@ overlap each other. At most 64 in a cut.
 | `timeline_frame` | Where it starts | `0` |
 | `duration_frames` | How much of the file is played. Required, at least 1 | |
 | `gain_db` | Level, -60 to 24 | `0` |
-| `duck_music` | Lower the music while it plays, as under an effect | `true` |
+| `source_in_ticks` | Where in the file it starts | `0` |
+| `duck_music` | Lower the music while it plays | `true` |
+| `duck_db` | How far the music drops while it is heard, 0 to 40. In a dev log the music is instead set this far below the voice while it speaks, 12 dB closer in its pauses, and level with it on the cards | `6` |
 
 ### Spotlight
 
@@ -230,6 +236,36 @@ or the Automatic edit button.
 | `end_card_seconds` | How long the end card holds, 1 to 30 seconds. 7 or more gives viewers time to scan a QR code | `8` |
 | `look` | `clean` (the game's own colors, names rise), `metal` (darker, colder, names slam), `arcade` (stronger color, names glitch) | `clean` |
 | `moves` | In order: `{"id", "name", "cut_speed", "instances"}`. `cut_speed` `0` uses the spotlight's. `instances` are the clips that show the move: `{"source", "in_ticks", "out_ticks"}`, a source id and a stretch of it. At most 64 moves of 200 clips each | none |
+
+### Dev log
+
+A dev log keeps the voice of a narrated recording as the main sound and makes it
+more engaging. It opens on a hook (three to five seconds: the stretch marked with
+`hook_in_ticks` and `hook_out_ticks`, or the liveliest few seconds of talk), then
+the title card with the episode's name, then the recording from its start. Every
+stretch of the recording is placed as a picture clip and a voice clip (an
+`audio_clips` entry) with the same start, length and in-point, so the voice stays
+in step with the picture through every cut. Turning every option off gives back
+the recording as it was, plus only the cards left on. Build it with
+`tbr_studio autoedit` or the Make button; set it up with `tbr_studio devlog`.
+
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `recording` | The source id of the narrated video | the first source |
+| `cutaways` | Sources to cut away to: `[{"source"}]`. Empty uses every other source | none |
+| `chapters` | `{"title", "at_ticks"}` in the recording's time, in order, at most 100. Each moves to the nearest pause (within two seconds), so no word is cut. None: chapters are proposed at long pauses (1.2 s or more, at least 45 s apart) | none |
+| `hook_in_ticks`, `hook_out_ticks` | The opening hook in the recording; both 0 finds it | `0` |
+| `episode` | "Devlog #12": under the title on the title card, and as a lower third as the recording starts | `""` |
+| `hook`, `title_card` | Open on the hook; show the title card | `true` |
+| `trim_silences` | Cut pauses longer than `silence_seconds` (0.3 to 5) out of the recording, leaving less than that, with room around every word | `true`, `0.8` |
+| `zoom_punches` | Push in 10 to 15 % at jump cuts (or every ten seconds of unbroken talk), at most once every eight seconds, never on a cut-away or a card | `true` |
+| `use_cutaways` | Three to five seconds of the liveliest gameplay (by the footage analysis) over the voice, about every half minute, taking turns between the videos | `true` |
+| `music_bed` | Play the music under the voice. `music_duck_db` (6 to 40): how far below the voice it sits while he speaks | `true`, `18` |
+| `chapter_cards` | A 1.75 s card at each chapter | `true` |
+| `progress_bar` | A thin bar along the bottom, marked at the chapters | `true` |
+| `episode_lower_third` | The episode's name as a lower third | `true` |
+| `captions` | Word-by-word captions (to come) | `false` |
+| `end_card_seconds` | How long the end card holds, 1 to 30 seconds | `8` |
 
 ### End card
 

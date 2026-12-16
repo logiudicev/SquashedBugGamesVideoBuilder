@@ -354,19 +354,31 @@ public:
         scratch_.resize(count * kAudioChannels);
         musicMix_.assign(count * kAudioChannels, 0.0f);
         effectsMix_.assign(count * kAudioChannels, 0.0f);
+        voiceMix_.assign(count * kAudioChannels, 0.0f);
+        voiceDepth_.assign(count, 0.0f);
+        ++mixCall_;
         if (frame != nextAudioFrame_) {
             // Not continuing from the previous call: reposition everything.
             if (music_ && !music_->seek(kAudioRate.indexAt(project_.musicIn) + begin)) return music_->error();
             for (auto& [id, player] : players_) player.audioClip = nullptr;
-            for (auto& [id, extra] : extraSounds_) extra.next = -1;
+            for (auto& [file, pool] : extraSounds_) {
+                for (PooledReader& each : pool.readers) each.next = -1;
+            }
             duckLevel_ = 0.0f;
+            voiceLevel_ = 0.0f;
+            voiceDepthHeld_ = 0.0f;
+            voicePower_ = 0.0;
+            musicPower_ = 0.0;
+            bedGainDb_ = 0.0f;
         }
         nextAudioFrame_ = frame + 1;
 
-        if (!project_.musicPlan.empty() && music_) {
+        // A dev log can leave the music bed out altogether.
+        const bool musicOn = music_ && !(project_.mode == ProjectMode::DevLog && !project_.devlog.musicBed);
+        if (!project_.musicPlan.empty() && musicOn) {
             if (std::string error = readJoinedMusic(begin, count); !error.empty()) return error;
         }
-        if (music_) {
+        if (musicOn) {
             std::size_t got = count;
             if (project_.musicPlan.empty()) {
                 got = music_->read(scratch_.data(), count);
@@ -423,51 +435,79 @@ public:
                 effectsMix_[o * 2 + 1] += sound.samples[in * 2 + 1] * gain;
             }
         }
-        // The user's own sounds on the timeline: read as streams, each from its start.
+        // The user's own sounds on the timeline, read as streams from each
+        // clip's in-point. Readers are shared per file and reused when one is
+        // already where the next clip starts, so a dev log's thousands of
+        // voice pieces play from a handful of open files.
         for (const AudioClip& sound : cut_->audioClips) {
             if (project_.muted.sounds) break;
             const std::int64_t clipBegin = audioIndexOfFrame(sound.timelineFrame), clipEnd = audioIndexOfFrame(sound.endFrame());
             const std::int64_t from = std::max(begin, clipBegin), to = std::min(end, clipEnd);
             if (from >= to) continue;
-            ExtraSound& extra = extraSounds_[sound.id];
-            if (!extra.tried) {
-                extra.tried = true;
-                std::string error;
-                const media::ProbeResult probed = media::probe(sound.file);
-                if (!probed.ok()) {
-                    error = probed.error;
-                } else {
-                    extra.reader = media::AudioReader::open(*probed.info, error);
-                }
-                if (!extra.reader) report_.warnings.push_back("Sound " + pathToUtf8(sound.file.filename()) + " not used: " + error);
-            }
-            if (!extra.reader) continue;
-            if (extra.next != from) {
-                if (!extra.reader->seek(from - clipBegin)) continue;
-            }
+            const std::int64_t sourceAt = kAudioRate.indexAt(sound.sourceIn) + (from - clipBegin);
+            media::AudioReader* reader = soundReader(sound.file, sourceAt);
+            if (!reader) continue;
             const auto wanted = static_cast<std::size_t>(to - from);
-            const std::size_t got = extra.reader->read(scratch_.data(), wanted);
-            extra.next = from + static_cast<std::int64_t>(got);
+            const std::size_t got = reader->read(scratch_.data(), wanted);
+            readerMoved(sound.file, reader, sourceAt + static_cast<std::int64_t>(got));
             const float gain = decibelsToGain(sound.gainDb + project_.soundsGainDb);
             constexpr std::int64_t kFade = 240;  // 5 ms at each end, against clicks
-            std::vector<float>& into = sound.duckMusic ? effectsMix_ : out;
+            std::vector<float>& into = sound.duckMusic ? voiceMix_ : out;
+            const auto depth = static_cast<float>(sound.duckMusic ? sound.duckDb : 0.0);
+            // Pieces that carry straight on in the file (a voice split in two)
+            // are not faded, so the join is seamless.
+            const bool joinsBefore = continues(sound, true), joinsAfter = continues(sound, false);
             for (std::size_t i = 0; i < got; ++i) {
                 const std::int64_t at = from + static_cast<std::int64_t>(i);
-                const float edge = std::clamp(static_cast<float>(std::min(at - clipBegin, clipEnd - 1 - at)) / kFade, 0.0f, 1.0f);
+                const float fadeIn = joinsBefore ? 1.0f : static_cast<float>(at - clipBegin) / kFade;
+                const float fadeOut = joinsAfter ? 1.0f : static_cast<float>(clipEnd - 1 - at) / kFade;
+                const float edge = std::clamp(std::min(fadeIn, fadeOut), 0.0f, 1.0f);
                 const auto o = static_cast<std::size_t>(at - begin);
                 into[o * 2] += scratch_[i * 2] * gain * edge;
                 into[o * 2 + 1] += scratch_[i * 2 + 1] * gain * edge;
+                voiceDepth_[o] = std::max(voiceDepth_[o], depth);
             }
         }
-        // Ducking: the music drops by up to 6 dB while an effect sounds, fast
-        // down (5 ms) and gently back (300 ms), so impacts cut through.
+        // Ducking: the music drops by up to 6 dB while an effect sounds, and by
+        // each sound's own depth while a voice or other ducking sound plays.
+        // Both go down fast (5 ms) and come back gently (300 ms), so impacts
+        // cut through and the music rises again in the pauses.
         constexpr float kAttack = 1.0f / 240.0f, kRelease = 1.0f / 14400.0f;
+        constexpr float kVoiceLevel = 0.08f;  // a speaking voice's peaks reach this
+        // A dev log sets its bed against the voice itself: the depth below
+        // the voice while it speaks, 12 dB closer in its pauses, and level
+        // with it on the cards, whatever the song's own loudness.
+        const bool besideVoice = project_.mode == ProjectMode::DevLog;
+        constexpr double kVoiceAverage = 1.0 / 48000.0, kMusicAverage = 1.0 / 19200.0;
         for (std::size_t i = 0; i < count; ++i) {
             const float level = std::max(std::fabs(effectsMix_[i * 2]), std::fabs(effectsMix_[i * 2 + 1]));
             duckLevel_ += (level - duckLevel_) * (level > duckLevel_ ? kAttack : kRelease);
             const float duck = 1.0f - 0.5f * std::min(1.0f, duckLevel_ / 0.25f);
-            out[i * 2] += musicMix_[i * 2] * duck + effectsMix_[i * 2];
-            out[i * 2 + 1] += musicMix_[i * 2 + 1] * duck + effectsMix_[i * 2 + 1];
+            const float voice = std::max(std::fabs(voiceMix_[i * 2]), std::fabs(voiceMix_[i * 2 + 1]));
+            voiceLevel_ += (voice - voiceLevel_) * (voice > voiceLevel_ ? kAttack : kRelease);
+            if (voiceDepth_[i] > 0.0f) voiceDepthHeld_ = voiceDepth_[i];
+            const float speaking = std::min(1.0f, voiceLevel_ / kVoiceLevel);
+            float voiceDuck = decibelsToGain(-static_cast<double>(voiceDepthHeld_ * speaking));
+            if (besideVoice) {
+                const double music2 = 0.5 * (static_cast<double>(musicMix_[i * 2]) * musicMix_[i * 2] +
+                                             static_cast<double>(musicMix_[i * 2 + 1]) * musicMix_[i * 2 + 1]);
+                musicPower_ += (music2 - musicPower_) * kMusicAverage;
+                const double voice2 = 0.5 * (static_cast<double>(voiceMix_[i * 2]) * voiceMix_[i * 2] +
+                                             static_cast<double>(voiceMix_[i * 2 + 1]) * voiceMix_[i * 2 + 1]);
+                if (speaking >= 0.5f) voicePower_ = voicePower_ > 0.0 ? voicePower_ + (voice2 - voicePower_) * kVoiceAverage : voice2;
+                if (voicePower_ > 1e-9 && voiceDepthHeld_ > 0.0f && musicPower_ > 1e-12) {
+                    const double depth = voiceDepthHeld_;
+                    // Between voice pieces (the cards, the title) the music comes up to the voice's level.
+                    const double under = voiceDepth_[i] > 0.0f ? speaking * depth + (1.0 - speaking) * std::max(3.0, depth - 12.0) : 0.0;
+                    const double want = std::min(0.0, 10.0 * std::log10(voicePower_ / musicPower_) - under);
+                    // Down fast (5 ms), back up gently (300 ms).
+                    bedGainDb_ += static_cast<float>((want - bedGainDb_) * (want < bedGainDb_ ? kAttack : kRelease));
+                    voiceDuck = decibelsToGain(bedGainDb_);
+                }
+            }
+            const float music = std::min(duck, voiceDuck);
+            out[i * 2] += musicMix_[i * 2] * music + effectsMix_[i * 2] + voiceMix_[i * 2];
+            out[i * 2 + 1] += musicMix_[i * 2 + 1] * music + effectsMix_[i * 2 + 1] + voiceMix_[i * 2 + 1];
         }
         // For the preview, which is not mastered: keep the sum in range.
         // Export replaces this with loudness normalization and a limiter.
@@ -1036,6 +1076,14 @@ private:
             drawCharacterCard(overlay, frame, opacity);
             return;
         }
+        if (overlay.kind == OverlayKind::ChapterCard) {
+            drawChapterCard(overlay, frame, opacity);
+            return;
+        }
+        if (overlay.kind == OverlayKind::ProgressBar) {
+            drawProgressBar(overlay, frame, opacity);
+            return;
+        }
         if (overlay.kind == OverlayKind::MoveName) {
             // A lower third: the name rises into place over an accent bar.
             Overlay name = overlay;
@@ -1150,17 +1198,90 @@ private:
         const float slam = 1.0f + 0.5f * (1.0f - easeOut(t));
         const float alpha = std::min(1.0f, t * 3.0f) * leaving;
         const Box safe = safeArea();
+        float logoBottom = 0.0f;
         if (gameLogo_.valid()) {
             const float iw = static_cast<float>(gameLogo_.width), ih = static_cast<float>(gameLogo_.height);
             const float fit = std::min(static_cast<float>(safe.width) * 0.75f / iw, static_cast<float>(safe.height) * 0.5f / ih) * slam *
                               static_cast<float>(overlay.scale);
             const float dw = iw * fit, dh = ih * fit;
-            compositor_.drawImage(gameLogo_, {0, 0, iw, ih}, {(w - dw) / 2, (h - dh) / 2, dw, dh}, ImageFilter::Smooth, alpha);
-            return;
+            // With an episode line the logo moves up a little to make room.
+            const float lift = overlay.text.empty() ? 0.0f : h * 0.06f;
+            compositor_.drawImage(gameLogo_, {0, 0, iw, ih}, {(w - dw) / 2, (h - dh) / 2 - lift, dw, dh}, ImageFilter::Smooth, alpha);
+            logoBottom = (h + dh) / 2 - lift;
         }
         const std::string title = upper(brand_.gameTitle);
-        if (title.empty()) return;
-        drawTextBlock(title, styleFor("title", 1.3 * overlay.scale), w / 2.0f, h * 0.42f, alpha, true, slam);
+        if (logoBottom == 0.0f && !title.empty()) {
+            drawTextBlock(title, styleFor("title", 1.3 * overlay.scale), w / 2.0f, h * 0.42f, alpha, true, slam);
+            logoBottom = h * 0.42f + lastBlockHeight_;
+        }
+        // The episode ("Devlog #12") under the title.
+        if (!overlay.text.empty()) {
+            const float below = logoBottom == 0.0f ? h * 0.45f : logoBottom + 24.0f * unit_;
+            Style episode = styleFor("callout", 0.7 * overlay.scale);
+            episode.fill = toRgba(brand_.primary);
+            drawTextBlock(upper(overlay.text), episode, w / 2.0f, below, alpha, true);
+        }
+    }
+
+    /// A dev log chapter: a band in the brand color slides across with
+    /// "CHAPTER N" over the title. N counts the chapter cards up to this one.
+    void drawChapterCard(const Overlay& overlay, std::int64_t frame, float opacity) {
+        const float fps = static_cast<float>(project_.frameRate.perSecond());
+        const float w = static_cast<float>(width_), h = static_cast<float>(height_);
+        const float local = static_cast<float>(frame - overlay.timelineFrame) + 1.0f;
+        const float leaving = ease(static_cast<float>(overlay.endFrame() - frame) / std::max(1.0f, fps * 0.2f));
+        const float arrive = easeOut(local / (fps * 0.3f));
+        const float textIn = std::clamp(easeOut((local - fps * 0.1f) / (fps * 0.25f)), 0.0f, 1.0f);
+        int number = 0;
+        for (const Overlay& each : cut_->overlays) {
+            if (each.kind == OverlayKind::ChapterCard && each.timelineFrame <= overlay.timelineFrame) ++number;
+        }
+        compositor_.drawFill({0, 0, w, h}, {0, 0, 0, 0.55f * opacity});
+        const Box safe = safeArea();
+        const float bandHeight = std::min(h * 0.34f, static_cast<float>(safe.height) * 0.5f);
+        const float bandY = std::round((h - bandHeight) / 2.0f);
+        const RgbaF accent = toRgba(brand_.primary, 0.85f * leaving);
+        compositor_.drawFill({0, bandY, std::round(w * arrive), std::round(bandHeight)}, accent);
+        const float line = std::max(2.0f, 4.0f * unit_);
+        compositor_.drawFill({w * (1.0f - arrive), bandY - line * 2.0f, w * arrive, line}, {1, 1, 1, 0.9f * leaving});
+        Style label = styleFor("small", 1.3 * overlay.scale);
+        label.fill = toRgba(brand_.text, 0.9f);
+        const std::string heading = "CHAPTER " + std::to_string(number);
+        const TextEntry* labelEntry = text(heading, label);
+        const std::string title = upper(overlay.text);
+        Style titleStyle = styleFor("title", 0.8 * overlay.scale);
+        if (const TextEntry* entry = title.empty() ? nullptr : text(title, titleStyle);
+            entry && entry->metrics.blockWidth > static_cast<float>(safe.width)) {
+            titleStyle = styleFor("title", 0.8 * overlay.scale * static_cast<double>(safe.width) / entry->metrics.blockWidth);
+        }
+        const TextEntry* titleEntry = title.empty() ? nullptr : text(title, titleStyle);
+        const float labelHeight = labelEntry ? labelEntry->metrics.blockHeight : 0.0f;
+        const float titleHeight = titleEntry ? titleEntry->metrics.blockHeight : 0.0f;
+        const float gap = titleEntry ? 10.0f * unit_ : 0.0f;
+        float top = bandY + (bandHeight - labelHeight - gap - titleHeight) / 2.0f;
+        const float slide = (1.0f - textIn) * w * 0.06f;
+        if (labelEntry) drawTextBlock(heading, label, w / 2.0f - slide, top, textIn * leaving, false);
+        top += labelHeight + gap;
+        if (titleEntry) drawTextBlock(title, titleStyle, w / 2.0f + slide, top, textIn * leaving, false);
+    }
+
+    /// A thin bar along the bottom of the safe area that fills as the overlay
+    /// runs, with a mark where each of the cut's chapters starts.
+    void drawProgressBar(const Overlay& overlay, std::int64_t frame, float opacity) {
+        const Box safe = safeArea();
+        const float thick = std::max(3.0f, std::round(8.0f * unit_ * static_cast<float>(overlay.scale)));
+        const float x = static_cast<float>(safe.x), barW = static_cast<float>(safe.width);
+        const float y = std::round(static_cast<float>(safe.y + safe.height) - thick);
+        const auto span = static_cast<float>(std::max<std::int64_t>(1, overlay.durationFrames));
+        const float done = std::clamp(static_cast<float>(frame - overlay.timelineFrame + 1) / span, 0.0f, 1.0f);
+        compositor_.drawFill({x, y, barW, thick}, {0, 0, 0, 0.45f * opacity});
+        compositor_.drawFill({x, y, std::round(barW * done), thick}, toRgba(brand_.primary, opacity));
+        const float mark = std::max(2.0f, std::round(3.0f * unit_));
+        for (const Chapter& chapter : cut_->chapters) {
+            if (chapter.frame <= overlay.timelineFrame || chapter.frame >= overlay.endFrame()) continue;
+            const float at = static_cast<float>(chapter.frame - overlay.timelineFrame) / span;
+            compositor_.drawFill({std::round(x + barW * at - mark / 2.0f), y - thick * 0.5f, mark, thick * 2.0f}, {1, 1, 1, 0.85f * opacity});
+        }
     }
 
     /// The character's reveal, in the spotlight's style: the portrait (at
@@ -1693,12 +1814,83 @@ private:
     std::map<std::string, GpuImage> qrImages_;
     std::set<std::string> warnedLinks_;
     std::map<std::filesystem::path, GpuImage> softPictures_;  // portraits: whole pictures with faded edges
-    struct ExtraSound {
+    struct PooledReader {
         std::unique_ptr<media::AudioReader> reader;
-        bool tried = false;
-        std::int64_t next = -1;  ///< The timeline sample the reader is positioned at.
+        std::int64_t next = -1;   ///< The file's sample the reader is positioned at.
+        std::uint64_t used = 0;   ///< The mix call that last read from it.
     };
-    std::map<std::string, ExtraSound> extraSounds_;
+    struct ExtraSound {
+        bool tried = false;
+        std::optional<media::MediaInfo> info;  ///< Empty when the file cannot be read.
+        std::vector<PooledReader> readers;
+    };
+    std::map<std::filesystem::path, ExtraSound> extraSounds_;
+    std::uint64_t mixCall_ = 0;
+    std::vector<float> voiceMix_, voiceDepth_;
+    float voiceLevel_ = 0.0f, voiceDepthHeld_ = 0.0f;
+    double voicePower_ = 0.0, musicPower_ = 0.0;  ///< Running mean squares, for a dev log's bed.
+    float bedGainDb_ = 0.0f;
+
+    /// A reader of `file` positioned at `sample`: one already there, else an
+    /// idle one moved there, else a new one. Null when the file cannot be read.
+    media::AudioReader* soundReader(const std::filesystem::path& file, std::int64_t sample) {
+        ExtraSound& sound = extraSounds_[file];
+        if (!sound.tried) {
+            sound.tried = true;
+            const media::ProbeResult probed = media::probe(file);
+            if (probed.ok()) {
+                sound.info = *probed.info;
+            } else {
+                report_.warnings.push_back("Sound " + pathToUtf8(file.filename()) + " not used: " + probed.error);
+            }
+        }
+        if (!sound.info) return nullptr;
+        for (PooledReader& each : sound.readers) {
+            if (each.next == sample && each.used != mixCall_) {
+                each.used = mixCall_;
+                return each.reader.get();
+            }
+        }
+        for (PooledReader& each : sound.readers) {
+            if (each.used == mixCall_) continue;
+            if (!each.reader->seek(sample)) continue;
+            each.used = mixCall_;
+            return each.reader.get();
+        }
+        constexpr std::size_t kMostReaders = 8;
+        if (sound.readers.size() >= kMostReaders) return nullptr;
+        std::string error;
+        auto reader = media::AudioReader::open(*sound.info, error);
+        if (!reader) {
+            report_.warnings.push_back("Sound " + pathToUtf8(file.filename()) + " not used: " + error);
+            sound.info.reset();
+            return nullptr;
+        }
+        if (sample != 0 && !reader->seek(sample)) return nullptr;
+        sound.readers.push_back({std::move(reader), sample, mixCall_});
+        return sound.readers.back().reader.get();
+    }
+
+    void readerMoved(const std::filesystem::path& file, const media::AudioReader* reader, std::int64_t next) {
+        for (PooledReader& each : extraSounds_[file].readers) {
+            if (each.reader.get() == reader) each.next = next;
+        }
+    }
+
+    /// Whether another clip of the same file carries straight on from this
+    /// one (`before` false) or into it (`before` true), with no gap in time
+    /// or in the file.
+    bool continues(const AudioClip& sound, bool before) const {
+        for (const AudioClip& other : cut_->audioClips) {
+            if (&other == &sound || other.file != sound.file) continue;
+            const AudioClip& first = before ? other : sound;
+            const AudioClip& second = before ? sound : other;
+            if (first.endFrame() != second.timelineFrame) continue;
+            const Time firstEnd = first.sourceIn + project_.frameRate.timeOf(first.durationFrames);
+            if (firstEnd == second.sourceIn) return true;
+        }
+        return false;
+    }
     std::map<std::size_t, audio::SfxSound> effectSounds_;
     bool recordedListed_ = false;
     std::map<SfxKind, std::vector<std::filesystem::path>> recordedFiles_;

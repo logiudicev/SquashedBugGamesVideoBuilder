@@ -37,7 +37,8 @@ constexpr Name<RangeOverride> kRangeOverrides[] = {
 constexpr Name<OverlayKind> kOverlayKinds[] = {
     {OverlayKind::Text, "text"}, {OverlayKind::StudioLogo, "studio_logo"}, {OverlayKind::GameLogo, "game_logo"},
     {OverlayKind::StudioCard, "studio_card"}, {OverlayKind::Picture, "picture"}, {OverlayKind::TitleCard, "title_card"},
-    {OverlayKind::CharacterCard, "character_card"}, {OverlayKind::MoveName, "move_name"}};
+    {OverlayKind::CharacterCard, "character_card"}, {OverlayKind::MoveName, "move_name"}, {OverlayKind::ChapterCard, "chapter_card"},
+    {OverlayKind::ProgressBar, "progress_bar"}};
 constexpr Name<ProjectMode> kModes[] = {{ProjectMode::Trailer, "trailer"}, {ProjectMode::Spotlight, "spotlight"}, {ProjectMode::DevLog, "devlog"}};
 constexpr Name<RevealStyle> kReveals[] = {
     {RevealStyle::Slash, "slash"}, {RevealStyle::Strip, "strip"}, {RevealStyle::Freeze, "freeze"}, {RevealStyle::Torn, "torn"}};
@@ -203,8 +204,10 @@ Cut readCut(const Node& node, const fs::path& baseDir) {
         clip.file = resolvePath(file, baseDir);
         clip.timelineFrame = item.integer("timeline_frame", 0, kMaxFrames);
         clip.durationFrames = item.integer("duration_frames", 1, kMaxFrames);
+        clip.sourceIn = Time{item.integer("source_in_ticks", 0, kMaxTicks, 0)};
         clip.gainDb = item.number("gain_db", -60.0, 24.0, 0.0);
         clip.duckMusic = item.boolean("duck_music", true);
+        clip.duckDb = item.number("duck_db", 0.0, 40.0, 6.0);
         cut.audioClips.push_back(std::move(clip));
     });
     if (node.has("end_card")) {
@@ -343,6 +346,36 @@ Project readProject(const Node& root, const fs::path& baseDir) {
         link.qr = item.boolean("qr", true);
         project.links.push_back(std::move(link));
     });
+    if (root.has("devlog")) {
+        const Node node = root.at("devlog");
+        node.requireObject();
+        DevLog& log = project.devlog;
+        log.recording = node.string("recording", "");
+        node.each("cutaways", [&](const Node& item) {
+            item.requireObject();
+            log.cutaways.push_back(item.string("source"));
+        });
+        node.each("chapters", [&](const Node& item) {
+            item.requireObject();
+            log.chapters.push_back({item.string("title", ""), Time{item.integer("at_ticks", 0, kMaxTicks)}});
+        });
+        log.hookIn = Time{node.integer("hook_in_ticks", 0, kMaxTicks, 0)};
+        log.hookOut = Time{node.integer("hook_out_ticks", 0, kMaxTicks, 0)};
+        log.episode = node.string("episode", "");
+        log.hook = node.boolean("hook", true);
+        log.titleCard = node.boolean("title_card", true);
+        log.trimSilences = node.boolean("trim_silences", true);
+        log.silenceSeconds = node.number("silence_seconds", 0.3, 5.0, 0.8);
+        log.zoomPunches = node.boolean("zoom_punches", true);
+        log.useCutaways = node.boolean("use_cutaways", true);
+        log.musicBed = node.boolean("music_bed", true);
+        log.musicDuckDb = node.number("music_duck_db", 6.0, 40.0, 18.0);
+        log.chapterCards = node.boolean("chapter_cards", true);
+        log.progressBar = node.boolean("progress_bar", true);
+        log.episodeLowerThird = node.boolean("episode_lower_third", true);
+        log.captions = node.boolean("captions", false);
+        log.endCardSeconds = node.number("end_card_seconds", 1.0, 30.0, 8.0);
+    }
     if (root.has("spotlight")) {
         const Node node = root.at("spotlight");
         node.requireObject();
@@ -585,6 +618,21 @@ std::string validateProject(const Project& project) {
     if (project.links.size() > kMaxLinks) return "there may be at most " + std::to_string(kMaxLinks) + " links";
     // A link without an address is one still being typed: kept, not shown.
     {
+        const DevLog& log = project.devlog;
+        if (!log.recording.empty() && !project.findSource(log.recording)) return "devlog.recording names no source \"" + log.recording + "\"";
+        for (const std::string& id : log.cutaways) {
+            if (!project.findSource(id)) return "devlog.cutaways names no source \"" + id + "\"";
+        }
+        if (log.chapters.size() > kMaxDevLogChapters) return "a dev log may have at most " + std::to_string(kMaxDevLogChapters) + " chapters";
+        for (std::size_t i = 1; i < log.chapters.size(); ++i) {
+            if (log.chapters[i].at < log.chapters[i - 1].at) return "devlog.chapters[" + std::to_string(i) + "] starts before the chapter before it";
+        }
+        if (log.hookOut < log.hookIn) return "devlog: the hook ends before it starts";
+        if (!(log.silenceSeconds >= 0.3 && log.silenceSeconds <= 5.0)) return "devlog.silence_seconds must be between 0.3 and 5";
+        if (!(log.musicDuckDb >= 6.0 && log.musicDuckDb <= 40.0)) return "devlog.music_duck_db must be between 6 and 40";
+        if (!(log.endCardSeconds >= 1.0 && log.endCardSeconds <= 30.0)) return "devlog.end_card_seconds must be between 1 and 30";
+    }
+    {
         const Spotlight& spot = project.spotlight;
         if (!(spot.portraitOpacity >= 0.2 && spot.portraitOpacity <= 1.0)) return "spotlight.portrait_opacity must be between 0.2 and 1";
         if (!(spot.endCardSeconds >= 1.0 && spot.endCardSeconds <= 30.0)) return "spotlight.end_card_seconds must be between 1 and 30";
@@ -698,6 +746,8 @@ std::string validateProject(const Project& project) {
             if (clip.timelineFrame < 0) return where + ".timeline_frame must not be negative";
             if (clip.durationFrames < 1) return where + ".duration_frames must be at least 1";
             if (!(clip.gainDb >= -60.0 && clip.gainDb <= 24.0)) return where + ".gain_db must be between -60 and 24";
+            if (clip.sourceIn < Time{}) return where + ".source_in_ticks must not be negative";
+            if (!(clip.duckDb >= 0.0 && clip.duckDb <= 40.0)) return where + ".duck_db must be between 0 and 40";
         }
         if (cut.endCard.enabled && cut.endCard.durationFrames < 1) return cutWhere + ".end_card.duration_frames must be at least 1";
     }
@@ -860,6 +910,9 @@ std::string projectToJson(const Project& project, const fs::path& baseDir) {
                                               {"duration_frames", clip.durationFrames},
                                               {"gain_db", clip.gainDb},
                                               {"duck_music", clip.duckMusic}});
+            // Written only when set, so ordinary files stay as they were.
+            if (clip.sourceIn != Time{}) cutJson["audio_clips"].back()["source_in_ticks"] = clip.sourceIn.ticks();
+            if (clip.duckDb != 6.0) cutJson["audio_clips"].back()["duck_db"] = clip.duckDb;
         }
         cutJson["end_card"] = {{"enabled", cut.endCard.enabled},
                                {"duration_frames", cut.endCard.durationFrames},
@@ -897,6 +950,31 @@ std::string projectToJson(const Project& project, const fs::path& baseDir) {
                              {"look", toText(kLooks, spot.look)},
                              {"end_card_seconds", spot.endCardSeconds},
                              {"moves", std::move(moves)}};
+    }
+    if (project.mode == ProjectMode::DevLog || project.devlog != DevLog{}) {
+        const DevLog& log = project.devlog;
+        OrderedJson cutaways = OrderedJson::array(), chapters = OrderedJson::array();
+        for (const std::string& id : log.cutaways) cutaways.push_back({{"source", id}});
+        for (const DevLogChapter& chapter : log.chapters) chapters.push_back({{"title", chapter.title}, {"at_ticks", chapter.at.ticks()}});
+        root["devlog"] = {{"recording", log.recording},
+                          {"cutaways", std::move(cutaways)},
+                          {"chapters", std::move(chapters)},
+                          {"hook_in_ticks", log.hookIn.ticks()},
+                          {"hook_out_ticks", log.hookOut.ticks()},
+                          {"episode", log.episode},
+                          {"hook", log.hook},
+                          {"title_card", log.titleCard},
+                          {"trim_silences", log.trimSilences},
+                          {"silence_seconds", log.silenceSeconds},
+                          {"zoom_punches", log.zoomPunches},
+                          {"use_cutaways", log.useCutaways},
+                          {"music_bed", log.musicBed},
+                          {"music_duck_db", log.musicDuckDb},
+                          {"chapter_cards", log.chapterCards},
+                          {"progress_bar", log.progressBar},
+                          {"episode_lower_third", log.episodeLowerThird},
+                          {"captions", log.captions},
+                          {"end_card_seconds", log.endCardSeconds}};
     }
     return root.dump(2) + "\n";
 }

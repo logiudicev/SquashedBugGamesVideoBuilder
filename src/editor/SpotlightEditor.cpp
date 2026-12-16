@@ -154,7 +154,7 @@ SpotlightResult spotlightEdit(const Spotlight& spotlight, const std::vector<Auto
     std::int64_t clipNumber = 0;
     const auto place = [&](const MoveInstance& instance, Time in, Time length, std::int64_t start, std::int64_t end) -> Clip& {
         Clip clip;
-        clip.id = "s" + std::to_string(++clipNumber);
+        clip.id = "auto" + std::to_string(++clipNumber);  // "auto": made by the editor, so remade when settings change
         clip.source = instance.source;
         clip.sourceIn = in;
         clip.timelineFrame = start;

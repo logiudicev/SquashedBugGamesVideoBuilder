@@ -27,6 +27,11 @@ struct ExportReport {
     bool hasSound = false;
     double loudnessLufs = 0, truePeakDb = 0;
     std::vector<std::string> warnings;
+    struct ChapterTime {
+        std::string title;
+        double seconds = 0;
+    };
+    std::vector<ChapterTime> chapters;  ///< Every chapter of the cut, even those too close together for YouTube.
     std::string youtubeChapters;  ///< Chapter lines for YouTube; may be empty.
     std::string description;      ///< Links and chapters, ready to paste; may be empty.
 };

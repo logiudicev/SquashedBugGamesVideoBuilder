@@ -474,15 +474,28 @@ bool EditSession::applyAutoEdit(const Cut& cut, Time musicIn, std::uint64_t seed
     const std::string id = editCut().id, name = editCut().name;
     const EndCard endCard = editCut().endCard;
     // The user's own sounds on the timeline are theirs: a new edit keeps them.
-    const std::vector<AudioClip> audioClips = editCut().audioClips;
+    std::vector<AudioClip> audioClips = editCut().audioClips;
+    if (project_.mode == ProjectMode::DevLog) {
+        // A dev log's voice is part of the edit: the old pieces of the
+        // recording go, the new ones come in; the user's other sounds stay.
+        std::erase_if(audioClips, [&](const AudioClip& clip) {
+            return std::any_of(project_.sources.begin(), project_.sources.end(), [&](const ProjectSource& s) { return s.file == clip.file; });
+        });
+        for (AudioClip voice : cut.audioClips) {
+            if (audioClips.size() >= kMaxAudioClips) break;
+            const bool taken = std::any_of(audioClips.begin(), audioClips.end(), [&](const AudioClip& c) { return c.id == voice.id; });
+            if (taken) voice.id += "_voice";
+            audioClips.push_back(std::move(voice));
+        }
+    }
     editCut() = cut;
-    editCut().audioClips = audioClips;
+    editCut().audioClips = std::move(audioClips);
     // The cut keeps its identity and its end card; only its contents are new.
     editCut().id = id;
     editCut().name = name;
     editCut().endCard = endCard;
-    // A spotlight's end card is as long as its settings say (long enough to scan a code).
-    if (project_.mode == ProjectMode::Spotlight) editCut().endCard.durationFrames = cut.endCard.durationFrames;
+    // A spotlight's or dev log's end card is as long as its settings say (long enough to scan a code).
+    if (project_.mode != ProjectMode::Trailer) editCut().endCard.durationFrames = cut.endCard.durationFrames;
     project_.musicIn = musicIn;
     project_.musicPlan = musicPlan;
     project_.seed = seed;
@@ -544,6 +557,13 @@ bool EditSession::setMusic(const fs::path& file, double gainDb, Time musicIn, bo
     return commit();
 }
 
+bool EditSession::setDevLog(const DevLog& devlog, bool coalesce) {
+    if (project_.devlog == devlog) return true;
+    begin("Change the dev log", coalesce);
+    project_.devlog = devlog;
+    return commit();
+}
+
 bool EditSession::setMoreMusic(const std::vector<fs::path>& files) {
     if (project_.moreMusic == files) return true;
     begin("Change the songs", false);
@@ -566,8 +586,8 @@ bool EditSession::setMusicCredit(const MusicCredit& credit, bool coalesce) {
     return commit();
 }
 
-int EditSession::applyHudFix(const EdgeTrim& trim, const std::vector<CoverRect>& covers) {
-    const auto untouched = [](const ProjectSource& source) { return !source.trim.any() && source.covers.empty(); };
+int EditSession::applyHudFix(const EdgeTrim& trim, const std::vector<CoverRect>& covers, const std::string& except) {
+    const auto untouched = [&](const ProjectSource& source) { return source.id != except && !source.trim.any() && source.covers.empty(); };
     if ((!trim.any() && covers.empty()) || std::none_of(project_.sources.begin(), project_.sources.end(), untouched)) return 0;
     begin("Hide the HUD", false);
     int changed = 0;
