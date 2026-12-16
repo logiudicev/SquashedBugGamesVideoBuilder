@@ -1,11 +1,13 @@
 // The whole automatic-edit pipeline for a project: analyze every capture
-// (using the cache), find the music's beats, and build the cut. Runs without
+// (using the cache), find the music's beats, and build the cut: a trailer,
+// or for a spotlight project the character spotlight. Runs without
 // touching the GPU, so it can be called from a worker thread or the command line.
 #pragma once
 
 #include "analysis/FootageAnalysis.hpp"
 #include "core/Project.hpp"
 #include "editor/AutoEditor.hpp"
+#include "editor/SpotlightEditor.hpp"
 
 #include <filesystem>
 #include <functional>
@@ -36,6 +38,7 @@ struct AutoEditJobResult {
     Cut cut;
     Time musicIn{};
     std::vector<std::string> notes;
+    std::vector<Chapter> chapters;  ///< A spotlight's intro and moves; empty for trailers.
     double bpm = 0.0;          ///< 0 when the project has no music.
     double beatConfidence = 0.0;
 };

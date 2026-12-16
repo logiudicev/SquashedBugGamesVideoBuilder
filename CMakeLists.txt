@@ -145,6 +145,8 @@ add_library(tbr_core STATIC
   src/core/SpeedRamp.cpp
   src/core/SpeedRamp.hpp
   src/core/Project.cpp
+  src/core/SpotlightText.cpp
+  src/core/SpotlightText.hpp
   src/core/Project.hpp
   src/core/Time.hpp)
 target_include_directories(tbr_core PUBLIC src "${CMAKE_BINARY_DIR}/generated")
@@ -269,6 +271,8 @@ add_library(tbr_autoedit STATIC
   src/editor/AutoEditJob.cpp
   src/editor/AutoEditJob.hpp
   src/editor/AutoEditor.cpp
+  src/editor/SpotlightEditor.cpp
+  src/editor/SpotlightEditor.hpp
   src/editor/AutoEditor.hpp)
 target_link_libraries(tbr_autoedit PUBLIC tbr_core tbr_analysis tbr_media PRIVATE tbr_warnings)
 
@@ -345,6 +349,8 @@ if(TBR_BUILD_TESTS)
     tests/test_media.cpp
     tests/test_output_preset.cpp
     tests/test_project.cpp
+    tests/test_spotlight_editor.cpp
+    tests/test_spotlight_text.cpp
     tests/test_preferences.cpp
     tests/test_folder_listing.cpp
     tests/test_formats_and_sounds.cpp

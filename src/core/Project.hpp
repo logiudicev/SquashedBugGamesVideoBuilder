@@ -128,6 +128,9 @@ enum class OverlayKind {
     GameLogo,    ///< The game's logo, small, at an anchor.
     StudioCard,  ///< The studio's logo filling the frame: the opening card.
     Picture,     ///< Any picture file of the user's, at an anchor.
+    TitleCard,   ///< The game's logo (or title) slamming in large: opens a spotlight.
+    CharacterCard,  ///< The spotlight's character reveal: portrait, name and subtitle.
+    MoveName,    ///< A move's name as a lower third; `text` is the name. Scale above 1 for the big ones.
 };
 
 /// Where an overlay is pinned inside the title-safe area.
@@ -257,10 +260,77 @@ struct MusicCredit {
     bool operator==(const MusicCredit&) const = default;
 };
 
+/// What kind of video a project makes.
+enum class ProjectMode {
+    Trailer,    ///< Shots picked automatically from all the footage.
+    Spotlight,  ///< One character's moves, in order, from clips marked by hand.
+    DevLog,     ///< A narrated recording with chapters and cut-aways.
+};
+[[nodiscard]] const char* projectModeLabel(ProjectMode mode);
+
+/// A web address to send viewers to: a store page, a channel, a link page.
+struct Link {
+    std::string label;  ///< What scanning or clicking gets you: "Wishlist on Steam".
+    std::string url;
+    bool qr = true;     ///< Shown as a QR code on the end card (not in 9:16, which shows the address).
+    bool operator==(const Link&) const = default;
+};
+inline constexpr std::size_t kMaxLinks = 8;
+
+/// How the spotlight's character is introduced.
+enum class RevealStyle {
+    Slash,   ///< A diagonal band wipes across; the portrait slides in along it.
+    Strip,   ///< A horizontal strip opens across the frame with the portrait inside.
+    Freeze,  ///< The picture freezes and loses its color; portrait and name appear over it.
+    Torn,    ///< The screen tears away to show the portrait.
+};
+[[nodiscard]] const char* revealStyleLabel(RevealStyle style);
+
+/// One appearance of a move: a stretch of a source.
+struct MoveInstance {
+    std::string source;  ///< A ProjectSource id.
+    Time in{};           ///< Start in the source.
+    Time out{};          ///< End in the source; after `in`.
+    [[nodiscard]] Time length() const { return out - in; }
+    bool operator==(const MoveInstance&) const = default;
+};
+inline constexpr std::size_t kMaxInstances = 200;
+
+/// A named move of the character, shown by all of its instances in turn.
+struct Move {
+    std::string id;
+    std::string name;
+    /// Cuts per bar for this move: 0.5, 1, 2 or 4; 0 uses the video's.
+    double cutSpeed = 0.0;
+    std::vector<MoveInstance> instances;
+    bool operator==(const Move&) const = default;
+};
+inline constexpr std::size_t kMaxMoves = 64;
+
+/// The cut speeds a spotlight offers: shots of two bars, one bar, two beats, one beat.
+[[nodiscard]] bool validCutSpeed(double speed);
+/// Beats per shot at a cut speed (8, 4, 2 or 1).
+[[nodiscard]] int beatsPerShotAt(double speed);
+
+/// A character spotlight: what it shows and how.
+struct Spotlight {
+    std::string character;           ///< The name, as shown.
+    std::string subtitle;            ///< An optional line under it: a style, a role.
+    std::filesystem::path portrait;  ///< A PNG cut-out (or any picture). Absolute after loading.
+    double portraitOpacity = 0.85;   ///< 0.2 to 1.
+    RevealStyle reveal = RevealStyle::Slash;
+    bool beatSync = true;            ///< Cuts on the music's beats; off: cuts where instances begin and end.
+    double cutSpeed = 1.0;           ///< See validCutSpeed.
+    bool coldOpen = true;            ///< Open on the strongest moment, before the title.
+    std::vector<Move> moves;
+    bool operator==(const Spotlight&) const = default;
+};
+
 struct Project {
-    static constexpr int kSchemaVersion = 1;
+    static constexpr int kSchemaVersion = 2;
 
     std::string name = "Untitled";
+    ProjectMode mode = ProjectMode::Trailer;
     Rate frameRate = rates::fps60;
     std::uint64_t seed = 1;
     std::filesystem::path music;     ///< May be empty.
@@ -277,6 +347,8 @@ struct Project {
     std::vector<ProjectSource> sources;
     std::vector<ProjectSound> sounds;  ///< The user's own effect sounds; may be empty.
     std::vector<Cut> cuts;
+    std::vector<Link> links;           ///< For the end card; any mode.
+    Spotlight spotlight;               ///< Used when mode is Spotlight.
 
     [[nodiscard]] const ProjectSource* findSource(const std::string& id) const;
     [[nodiscard]] const Cut* findCut(const std::string& id) const;

@@ -49,6 +49,32 @@ std::string timecode(std::int64_t frame, Rate rate) {
 
 std::string fileLabel(const fs::path& file) { return pathToUtf8(file.filename()); }
 
+/// What an overlay is, in a word or two, for its inspector heading.
+const char* overlayKindName(OverlayKind kind) {
+    switch (kind) {
+        case OverlayKind::Text: return "Text";
+        case OverlayKind::GameLogo: return "Game logo";
+        case OverlayKind::StudioLogo: return "Studio logo";
+        case OverlayKind::StudioCard: return "Studio card";
+        case OverlayKind::Picture: return "Picture";
+        case OverlayKind::TitleCard: return "Title card";
+        case OverlayKind::CharacterCard: return "Character reveal";
+        case OverlayKind::MoveName: return "Move name";
+    }
+    return "Overlay";
+}
+
+/// The words shown on an overlay's bar in the timeline.
+std::string overlayLabel(const Overlay& overlay) {
+    switch (overlay.kind) {
+        case OverlayKind::Text:
+        case OverlayKind::MoveName: return overlay.text;
+        case OverlayKind::Picture: return fileLabel(overlay.file);
+        case OverlayKind::CharacterCard: return overlay.text.empty() ? "Character reveal" : overlay.text;
+        default: return overlayKindName(overlay.kind);
+    }
+}
+
 bool isVideoFile(const fs::path& file) {
     std::string ext = pathToUtf8(file.extension());
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -924,7 +950,7 @@ void Editor::timelinePanel() {
         const bool selected = overlay.id == selectedOverlay_;
         draw->AddRectFilled(a, b, selected ? accent : IM_COL32(90, 110, 160, 255), 3.0f);
         draw->PushClipRect(a, b, true);
-        const std::string label = overlay.kind == OverlayKind::Text ? overlay.text : overlay.kind == OverlayKind::Picture ? fileLabel(overlay.file) : overlay.kind == OverlayKind::GameLogo ? "Game logo" : overlay.kind == OverlayKind::StudioCard ? "Studio card" : "Studio logo";
+        const std::string label = overlayLabel(overlay);
         draw->AddText(ImVec2(a.x + 4, a.y + (laneHeight - 2.0f - em) * 0.5f), IM_COL32(255, 255, 255, 230), label.c_str(), label.c_str() + std::min(label.find('\n'), label.size()));
         draw->PopClipRect();
         if (mouse.x >= a.x && mouse.x < b.x && mouse.y >= a.y && mouse.y < b.y) {
@@ -1376,7 +1402,7 @@ void Editor::overlayInspector(const Overlay& original) {
     const double fps = rate.perSecond();
     Overlay overlay = original;
     bool changed = false;
-    ImGui::SeparatorText(overlay.kind == OverlayKind::Text ? "Text" : overlay.kind == OverlayKind::StudioCard ? "Studio card" : overlay.kind == OverlayKind::Picture ? "Picture" : "Logo");
+    ImGui::SeparatorText(overlayKindName(overlay.kind));
     if (overlay.kind == OverlayKind::Picture) {
         std::error_code ec;
         const bool there = fs::is_regular_file(overlay.file, ec);
@@ -1393,6 +1419,14 @@ void Editor::overlayInspector(const Overlay& original) {
                     break;
                 }
             });
+        }
+    }
+    if (overlay.kind == OverlayKind::MoveName || overlay.kind == OverlayKind::CharacterCard) {
+        std::string text = overlay.text;
+        if (ImGui::InputText(overlay.kind == OverlayKind::MoveName ? "Name##move" : "Character##name", &text) &&
+            (!text.empty() || overlay.kind == OverlayKind::CharacterCard)) {
+            overlay.text = text;
+            changed = true;
         }
     }
     if (overlay.kind == OverlayKind::Text) {
