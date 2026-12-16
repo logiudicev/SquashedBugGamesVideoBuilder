@@ -12,6 +12,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Run by hand from a tag ("Use workflow from" a tag, such as v0.4.0) to
+  # build that release again and attach the programs to it.
   workflow_dispatch:
   # Publishing a release builds it and attaches the ready-to-run programs.
   release:
@@ -224,10 +226,17 @@ jobs:
           path: studio.png
           if-no-files-found: ignore
 
-  # For a published release: attach the ready-to-run programs to it.
+  # For a published release, or a run started by hand from a release tag:
+  # attach the ready-to-run programs to it. It attaches whatever was built
+  # even when one platform failed or never got a runner (GitHub's macOS
+  # runners are sometimes all busy), so one missing download does not hold
+  # back the others; re-running the failed job later attaches the rest.
   attach:
     name: Attach to the release
-    if: github.event_name == 'release'
+    if: >-
+      always() && !cancelled() &&
+      (github.event_name == 'release' ||
+       (github.event_name == 'workflow_dispatch' && github.ref_type == 'tag'))
     needs: build
     runs-on: ubuntu-24.04
     permissions:
@@ -238,7 +247,20 @@ jobs:
           pattern: tbr-studio-*
           merge-multiple: true
       - name: Attach
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$TAG" TBR-Trailer-Studio-*.* --clobber --repo "$GITHUB_REPOSITORY"
+          TAG: ${{ github.event.release.tag_name || github.ref_name }}
+        run: |
+          shopt -s nullglob
+          files=(TBR-Trailer-Studio-*.*)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "::error::No platform built, so there is nothing to attach."
+            exit 1
+          fi
+          gh release upload "$TAG" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+          for os in linux macos windows; do
+            if ! ls TBR-Trailer-Studio-$os.* > /dev/null 2>&1; then
+              echo "::warning::The $os download was not built, so it is not attached. Re-run the failed job to add it."
+            fi
+          done
