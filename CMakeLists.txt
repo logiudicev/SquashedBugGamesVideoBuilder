@@ -283,6 +283,7 @@ add_executable(tbr_studio
   src/app/Doctor.cpp
   src/app/Doctor.hpp
   src/app/Editor.cpp
+  src/app/SpotlightPanel.cpp
   src/app/Editor.hpp
   src/app/ExportQueue.cpp
   src/app/FileBrowser.cpp
