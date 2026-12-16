@@ -132,7 +132,7 @@ played frame for frame, so no frame is repeated.
 | Key | Meaning | Default |
 | --- | --- | --- |
 | `id` | Required, unique within the cut | |
-| `kind` | `text`, `game_logo`, `studio_logo`, `studio_card` (the studio logo filling the frame), `picture` (any image file, named in `file`), `title_card` (the game's logo slamming in large over darkened footage), `character_card` (a spotlight's character reveal: the portrait in `file`, the name in `text`, the spotlight's subtitle), `move_name` (a move's name as a lower third, in `text`), `chapter_card` (a dev log chapter: "CHAPTER N" over the title in `text`, on a band in the brand color), `progress_bar` (a thin bar along the bottom that fills as the overlay runs, marked where the cut's chapters start) | `text` |
+| `kind` | `text`, `game_logo`, `studio_logo`, `studio_card` (the studio logo filling the frame), `picture` (any image file, named in `file`), `title_card` (the game's logo slamming in large over darkened footage), `character_card` (a spotlight's character reveal: the portrait in `file`, the name in `text`, the spotlight's subtitle), `move_name` (a move's name as a lower third, in `text`), `chapter_card` (a dev log chapter: "CHAPTER N" over the title in `text`, on a band in the brand color), `progress_bar` (a thin bar along the bottom that fills as the overlay runs, marked where the cut's chapters start), `captions` (the dev log's words as they are spoken, a short phrase at a time with the word being said in the brand color; shown only while the recording's voice plays) | `text` |
 | `file` | For `picture` and `character_card`: the image, relative to the project | none |
 | `text` | For `text` and `move_name` (required), and `character_card`. `\n` starts a new line | |
 | `style` | `title` (display font, outlined), `callout`, `small` | `callout` |
@@ -260,12 +260,22 @@ the recording as it was, plus only the cards left on. Build it with
 | `trim_silences` | Cut pauses longer than `silence_seconds` (0.3 to 5) out of the recording, leaving less than that, with room around every word | `true`, `0.8` |
 | `zoom_punches` | Push in 10 to 15 % at jump cuts (or every ten seconds of unbroken talk), at most once every eight seconds, never on a cut-away or a card | `true` |
 | `use_cutaways` | Three to five seconds of the liveliest gameplay (by the footage analysis) over the voice, about every half minute, taking turns between the videos | `true` |
-| `music_bed` | Play the music under the voice. `music_duck_db` (6 to 40): how far below the voice it sits while he speaks | `true`, `18` |
+| `music_bed` | Play the music under the voice. `music_duck_db` (6 to 40): how far below the voice it sits while the voice is speaking | `true`, `18` |
 | `chapter_cards` | A 1.75 s card at each chapter | `true` |
 | `progress_bar` | A thin bar along the bottom, marked at the chapters | `true` |
 | `episode_lower_third` | The episode's name as a lower third | `true` |
-| `captions` | Word-by-word captions (to come) | `false` |
+| `captions` | Word-by-word captions: a `captions` overlay over the whole dev log, drawn from `words` | `false` |
+| `words` | The recording's words for the captions, each `[text, in_ticks, out_ticks]` in the recording's time, in order, at most 50,000. Heard on this computer by the speech model, or read from subtitles; fix any by hand | none |
+| `words_from` | The recording the words were heard in, relative to the project. Words from another recording are not shown | `""` |
 | `end_card_seconds` | How long the end card holds, 1 to 30 seconds | `8` |
+
+Captions come from a whisper.cpp speech model running on this computer: nothing
+is uploaded. The app downloads the English model (`ggml-base.en.bin`, 148 MB) once
+when asked, into its own folder, or uses any whisper.cpp model file you choose
+(larger ones hear better; other languages need a model without `.en`). The speech
+model needs a processor with AVX2 on x86 (Intel since 2013, AMD since 2015); any
+Arm Mac works. Subtitles made elsewhere (`.srt` or `.vtt`, timed to the recording)
+can be imported instead: each line's words share its time.
 
 ### End card
 

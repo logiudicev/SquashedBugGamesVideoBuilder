@@ -4,6 +4,7 @@
 
 #include "audio/Mastering.hpp"
 #include "audio/SfxSynth.hpp"
+#include "core/Captions.hpp"
 #include "core/CubeLut.hpp"
 #include "core/FramingMath.hpp"
 #include "core/PathText.hpp"
@@ -1084,6 +1085,10 @@ private:
             drawProgressBar(overlay, frame, opacity);
             return;
         }
+        if (overlay.kind == OverlayKind::Captions) {
+            drawCaptions(overlay, frame, opacity);
+            return;
+        }
         if (overlay.kind == OverlayKind::MoveName) {
             // A lower third: the name rises into place over an accent bar.
             Overlay name = overlay;
@@ -1263,6 +1268,98 @@ private:
         if (labelEntry) drawTextBlock(heading, label, w / 2.0f - slide, top, textIn * leaving, false);
         top += labelHeight + gap;
         if (titleEntry) drawTextBlock(title, titleStyle, w / 2.0f + slide, top, textIn * leaving, false);
+    }
+
+    /// The dev log's words as they are said: the phrase being spoken across
+    /// the lower part of the frame, the word being said in the brand color
+    /// and a little larger. Times come from the sound clip playing the
+    /// recording at this frame, so the words stay on the voice through cuts.
+    void drawCaptions(const Overlay& overlay, std::int64_t frame, float opacity) {
+        const std::vector<CaptionWord>* words = devlogCaptionWords(project_);
+        if (!words) return;
+        // Phrases are worked out again only when the words change.
+        std::uint64_t print = words->size();
+        for (const CaptionWord& word : *words) {
+            print = print * 1099511628211ull ^ static_cast<std::uint64_t>(word.in.ticks() + 3 * word.out.ticks());
+            print = print * 1099511628211ull ^ (word.text.size() + (word.text.empty() ? 0u : static_cast<unsigned char>(word.text.back())));
+        }
+        if (print != captionPrint_ || captionPhrases_.empty()) {
+            captionPhrases_ = captionPhrases(*words);
+            captionPrint_ = print;
+        }
+        const std::optional<Time> heard = recordingTimeAt(*cut_, devlogRecordingFile(project_), project_.frameRate, frame);
+        if (!heard) return;
+        const std::optional<CaptionMoment> moment = captionAt(*words, captionPhrases_, *heard);
+        if (!moment) return;
+        const CaptionPhrase& phrase = captionPhrases_[moment->phrase];
+
+        const float w = static_cast<float>(width_), h = static_cast<float>(height_);
+        const Box safe = safeArea();
+        const bool tall = h > w;
+        // Big on phones, where captions are read more than heard.
+        constexpr float kPop = 1.12f;  // the word being said, a little larger
+        Style style = styleFor("callout", (tall ? 0.85 : 0.7) * overlay.scale);
+        style.text.tracking = 0.0f;
+        style.text.outline = std::max(2.0f, style.text.size * 0.07f);
+        style.outline = toRgba(brand_.shadow, 0.95f);
+        std::vector<std::string> shown;
+        for (std::size_t i = phrase.first; i <= phrase.last; ++i) shown.push_back(upper((*words)[i].text));
+        const float room = static_cast<float>(safe.width) * (tall ? 0.9f : 0.92f);
+        // Lines that fit across, at most two: the size comes down until they do.
+        struct Placed {
+            const TextEntry* entry;
+            float x;
+            int line;
+        };
+        std::vector<Placed> placed;
+        std::vector<float> lineWidths;
+        float lineHeight = 0.0f;
+        for (int attempt = 0; attempt < 6; ++attempt) {
+            placed.clear();
+            lineWidths.assign(1, 0.0f);
+            lineHeight = 0.0f;
+            const float space = style.text.size * 0.22f;
+            // Two lines of about the same length read better than one long and one word.
+            float whole = 0.0f;
+            for (const std::string& word : shown) {
+                if (const TextEntry* entry = text(word, style)) whole += entry->metrics.blockWidth * kPop + (whole > 0.0f ? space : 0.0f);
+            }
+            const float limit = whole > room ? std::min(room, whole * 0.55f) : room;
+            for (const std::string& word : shown) {
+                const TextEntry* entry = text(word, style);
+                if (!entry) continue;
+                // Room for the word when it pops, so neighbors never touch.
+                const float wordWidth = entry->metrics.blockWidth * kPop;
+                float& line = lineWidths.back();
+                if (line > 0.0f && line + space + wordWidth > limit) lineWidths.push_back(0.0f);
+                float& now = lineWidths.back();
+                const float x = now > 0.0f ? now + space : 0.0f;
+                placed.push_back({entry, x, static_cast<int>(lineWidths.size()) - 1});
+                now = x + wordWidth;
+                lineHeight = std::max(lineHeight, entry->metrics.blockHeight);
+            }
+            const bool fits = lineWidths.size() <= 2 && std::all_of(lineWidths.begin(), lineWidths.end(), [&](float each) { return each <= room; });
+            if (fits) break;
+            style.text.size *= 0.85f;
+            style.text.outline *= 0.85f;
+            style.text.shadowBlur *= 0.85f;
+            style.text.shadowOffsetY *= 0.85f;
+        }
+        const float centerY = static_cast<float>(safe.y) + static_cast<float>(safe.height) * (tall ? 0.64f : 0.80f);
+        const float leading = lineHeight * 1.05f;
+        const float top = std::round(centerY - leading * static_cast<float>(lineWidths.size()) / 2.0f);
+        const RgbaF said = toRgba(brand_.primary);
+        for (std::size_t i = 0; i < placed.size(); ++i) {
+            const Placed& word = placed[i];
+            const bool now = phrase.first + i == moment->word;
+            const float lineLeft = std::round(w / 2.0f - lineWidths[static_cast<std::size_t>(word.line)] / 2.0f);
+            // Each word sits centered in its popped width, so growing keeps it in place.
+            const float slack = word.entry->metrics.blockWidth * (kPop - 1.0f) / 2.0f;
+            const float x = lineLeft + word.x + slack + static_cast<float>(word.entry->metrics.offsetX);
+            const float y = top + leading * static_cast<float>(word.line) + static_cast<float>(word.entry->metrics.offsetY);
+            compositor_.drawText(word.entry->gpu, std::round(x), std::round(y), now ? said : style.fill, style.outline, style.shadow, opacity,
+                                 now ? kPop : 1.0f);
+        }
     }
 
     /// A thin bar along the bottom of the safe area that fills as the overlay
@@ -1806,6 +1903,8 @@ private:
     std::vector<float> scratch_;
     int width_ = 0, height_ = 0;
     float unit_ = 1.0f;
+    std::vector<CaptionPhrase> captionPhrases_;  ///< For the captions, worked out from the words.
+    std::uint64_t captionPrint_ = 0;             ///< Which words captionPhrases_ was made from.
     float lastBlockHeight_ = 0, lastBlockWidth_ = 0;
     SourcePlayer* backdrop_ = nullptr;  ///< The capture most recently shown: the end card's background.
     std::int64_t nextAudioFrame_ = -1;

@@ -6,12 +6,14 @@
 #include "app/Doctor.hpp"
 #include "app/ExportQueue.hpp"
 #include "app/FileBrowser.hpp"
+#include "app/SpeechModel.hpp"
 #include "app/StudioApp.hpp"
 #include "audio/AudioOutput.hpp"
 #include "core/BrandConfig.hpp"
 #include "analysis/HudDetect.hpp"
 #include "core/EditSession.hpp"
 #include "editor/AutoEditJob.hpp"
+#include "editor/Transcriber.hpp"
 #include "media/MediaInfo.hpp"
 #include "render/ProjectRenderer.hpp"
 
@@ -59,7 +61,7 @@ public:
     /// True while the picture changes without the user doing anything
     /// (playback, an edit being built, an export running). Otherwise the
     /// window only needs redrawing when something is clicked or typed.
-    [[nodiscard]] bool animating() const { return playing_ || markerPlaying_ || suggestion_ || autoEditWanted_ || choicesRemake_ || cardsRemake_ || spotlightRemake_ || autoEdit_.running.load() || exports_.busy(); }
+    [[nodiscard]] bool animating() const { return playing_ || markerPlaying_ || suggestion_ || hearing_ || download_ || autoEditWanted_ || choicesRemake_ || cardsRemake_ || spotlightRemake_ || autoEdit_.running.load() || exports_.busy(); }
 
     [[nodiscard]] const BrandConfig* brand() const { return brand_.ok() ? &*brand_.config : nullptr; }
     [[nodiscard]] std::string windowTitle() const;
@@ -71,7 +73,7 @@ private:
 
     /// Asks for one file or several of a kind and hands them to `then` (on
     /// the main thread, a moment later). Nothing happens if the user cancels.
-    enum class PickKind { Audio, Picture, Font, ColorGrade };
+    enum class PickKind { Audio, Picture, Font, ColorGrade, SpeechModel, Subtitles };
     using PickHandler = std::function<void(const std::vector<std::filesystem::path>&)>;
     void pickFiles(PickKind kind, bool many, PickHandler then);
 
@@ -316,6 +318,40 @@ private:
         }
     };
     std::unique_ptr<ChapterSuggestion> suggestion_;
+
+    // Captions: the speech model (downloaded once or chosen), hearing the
+    // recording's words on a worker thread, and fixing them by hand.
+    void captionsSection(DevLog& log);
+    void wordEditor(DevLog& log);
+    void startHearing();
+    void finishCaptionJobs();
+    struct Hearing {
+        std::thread worker;
+        std::atomic<bool> done{false}, cancel{false};
+        std::atomic<double> progress{0.0};
+        std::filesystem::path file;
+        editor::Transcript result;
+        ~Hearing() {
+            cancel = true;
+            if (worker.joinable()) worker.join();
+        }
+    };
+    struct Download {
+        std::thread worker;
+        std::atomic<bool> done{false};
+        ModelDownload state;
+        std::string error;
+        ~Download() {
+            state.cancel = true;
+            if (worker.joinable()) worker.join();
+        }
+    };
+    std::unique_ptr<Hearing> hearing_;
+    std::unique_ptr<Download> download_;
+    std::filesystem::path speechModel_;  // chosen by the user; empty: the downloaded one
+    bool editingWords_ = false;
+    std::vector<std::string> phraseTexts_;  // the word editor's fields, one per phrase
+    std::uint64_t phraseTextsFor_ = 0;
     int newChapter_ = -1;           // the chapter just added with C, whose title is typed next
     bool focusChapterTitle_ = false;
 };

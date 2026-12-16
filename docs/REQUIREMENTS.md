@@ -71,6 +71,7 @@ Versions are pinned by the manifest's baseline so every machine builds the same 
 | Fonts | FreeType + HarfBuzz | FTL, MIT | Glyph rasterizing at exact output size; kerning and shaping |
 | FFT | KissFFT | BSD 3-clause | Spectral analysis for beat detection |
 | Loudness | libebur128 | MIT | ITU-R BS.1770 loudness and true-peak measurement |
+| Speech | whisper.cpp + ggml | MIT | Dev log captions: words and their times, heard on the user's computer |
 | Audio output | miniaudio | MIT-0 | Preview playback only |
 | Data files | nlohmann-json | MIT | Brand profile, projects, analysis cache |
 | Command line | CLI11 | BSD 3-clause | |

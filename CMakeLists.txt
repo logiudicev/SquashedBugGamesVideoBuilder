@@ -81,6 +81,7 @@ find_package(harfbuzz CONFIG REQUIRED)
 find_package(kissfft CONFIG REQUIRED COMPONENTS float)
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(CLI11 CONFIG REQUIRED)
+find_package(whisper CONFIG REQUIRED)
 find_path(MINIAUDIO_INCLUDE_DIR "miniaudio.h" REQUIRED)
 
 # libebur128 ships no CMake package. vcpkg's toolchain makes find_library pick
@@ -117,6 +118,8 @@ include(cmake/TbrShaders.cmake)
 # ---------------------------------------------------------------------------
 add_library(tbr_core STATIC
   src/core/BrandConfig.cpp
+  src/core/Captions.cpp
+  src/core/Captions.hpp
   src/core/BrandConfig.hpp
   src/core/CubeLut.cpp
   src/core/FolderListing.cpp
@@ -289,9 +292,11 @@ add_library(tbr_autoedit STATIC
   src/editor/MusicPlan.hpp
   src/editor/SpotlightEditor.cpp
   src/editor/DevLogEditor.cpp
+  src/editor/Transcriber.cpp
+  src/editor/Transcriber.hpp
   src/editor/SpotlightEditor.hpp
   src/editor/AutoEditor.hpp)
-target_link_libraries(tbr_autoedit PUBLIC tbr_core tbr_analysis tbr_media PRIVATE tbr_warnings)
+target_link_libraries(tbr_autoedit PUBLIC tbr_core tbr_analysis tbr_media PRIVATE tbr_warnings whisper)
 
 # ---------------------------------------------------------------------------
 # tbr_studio: the application (interface and command line in one program)
@@ -302,6 +307,8 @@ add_executable(tbr_studio
   src/app/Editor.cpp
   src/app/SpotlightPanel.cpp
   src/app/DevLogPanel.cpp
+  src/app/SpeechModel.cpp
+  src/app/SpeechModel.hpp
   src/app/Editor.hpp
   src/app/ExportQueue.cpp
   src/app/FileBrowser.cpp
@@ -372,6 +379,7 @@ if(TBR_BUILD_TESTS)
     tests/test_project.cpp
     tests/test_spotlight_editor.cpp
     tests/test_devlog_editor.cpp
+    tests/test_captions.cpp
     tests/test_spotlight_text.cpp
     tests/test_preferences.cpp
     tests/test_folder_listing.cpp

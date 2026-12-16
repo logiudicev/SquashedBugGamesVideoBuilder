@@ -554,12 +554,27 @@ DevLogResult devlogEdit(const DevLog& devlog, const VoiceLevels& levels, const A
         bar.durationFrames = bodyEnd - bodyStart;
         result.cut.overlays.push_back(bar);
     }
+    // Captions run the whole way; the renderer shows words only while the voice plays.
+    const bool captions = devlog.captions && !devlog.words.empty() && (devlog.wordsFrom.empty() || devlog.wordsFrom == options.recordingFile);
+    if (captions && bodyEnd > 0) {
+        Overlay words;
+        words.id = "captions";
+        words.kind = OverlayKind::Captions;
+        words.anchor = Anchor::Bottom;
+        words.timelineFrame = 0;
+        words.durationFrames = bodyEnd;
+        result.cut.overlays.push_back(words);
+    } else if (devlog.captions) {
+        result.notes.push_back(devlog.words.empty() ? "Captions are on, but the recording's words have not been heard yet: choose Hear the words."
+                                                    : "Captions are on, but the words were heard in another recording: hear this one's words.");
+    }
     if (devlog.episodeLowerThird && !devlog.episode.empty() && bodyEnd > firstWords + framesOf(1.0)) {
         Overlay name;
         name.id = "episode";
         name.kind = OverlayKind::MoveName;
         name.text = devlog.episode;
-        name.anchor = Anchor::BottomLeft;
+        // Above the captions when there are any, so the two never cross.
+        name.anchor = captions ? Anchor::TopLeft : Anchor::BottomLeft;
         name.style = "callout";
         name.animation = TextAnimation::Rise;
         name.timelineFrame = firstWords + framesOf(0.5);

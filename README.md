@@ -53,7 +53,7 @@ What you can run today:
 | `tbr_studio moments <capture.mp4>` | Shows what the automatic editor sees in a capture: its best moments, and for every quarter second the score, movement, camera travel, flashes and sound hits. Fights score high; running across the level (steady camera travel) is marked down. It also says where on screen the hero usually is, which is where vertical crops are kept |
 | `tbr_studio autoedit <project.tbrproj> --profile trailer` | Builds the edit automatically (`teaser`, `trailer` or `loop`; `--seed` for another version; `--hud bars` to ignore HUD areas) |
 | `tbr_studio spotlight <project.tbrproj> --character "Kara" --move "Rising Slash=gameplay01:2-6.5, gameplay02:10-13"` | Makes the project a character spotlight: the character, a portrait (`--portrait`), and each move with the clips that show it (`--cut-speed 0.5/1/2/4`, `@2` after a move's name for its own, `--link "Wishlist=https://..."` for a QR code on the end card, `--end-card 8` for how long it holds, `--then-music song2.mp3` for songs that follow the first, joined on bar lines, the last looping). Then `autoedit` builds it to the music and prints YouTube chapter times |
-| `tbr_studio devlog <project.tbrproj> --recording talk.mp4 --episode "Devlog #12" --chapter "Combat@1:05" --chapter "Bosses@4:30"` | Makes the project a dev log: your narrated recording stays the main sound, with a hook up front, the title card, pauses cut (`--silence 0.8`), zoom punches, gameplay cut-aways (`--cutaway gameplay01.mp4`, default every other video), chapter cards, a progress bar, the episode as a lower third, and a music bed (`--duck 18` dB under the voice). `--hook 2:10-2:14` picks the opening; `--off zoom,music` turns polish off (`hook`, `title`, `trim`, `zoom`, `cutaways`, `music`, `chapters`, `bar`, `lowerthird`), `--on` back on. `--link` and `--end-card` as for spotlights. Then `autoedit` builds it; the export report lists the chapter times |
+| `tbr_studio devlog <project.tbrproj> --recording talk.mp4 --episode "Devlog #12" --chapter "Combat@1:05" --chapter "Bosses@4:30"` | Makes the project a dev log: your narrated recording stays the main sound, with a hook up front, the title card, pauses cut (`--silence 0.8`), zoom punches, gameplay cut-aways (`--cutaway gameplay01.mp4`, default every other video), chapter cards, a progress bar, the episode as a lower third, and a music bed (`--duck 18` dB under the voice). `--hook 2:10-2:14` picks the opening; `--off zoom,music` turns polish off (`hook`, `title`, `trim`, `zoom`, `cutaways`, `music`, `chapters`, `bar`, `lowerthird`, `captions`), `--on` back on. `--hear-words` hears the recording's words on this computer for word-by-word captions (`--model ggml-base.en.bin`, or the model the app downloaded); `--words talk.srt` takes them from subtitles instead. `--link` and `--end-card` as for spotlights. Then `autoedit` builds it; the export report lists the chapter times |
 | `tbr_studio --doctor` | Checks every library, encoder, decoder, bundled font and the brand profile |
 | `tbr_studio --doctor --gpu` | Also starts the GPU backend and renders a 3840x2160 16-bit frame offscreen, the path 4K export will use |
 | `tbr_studio --list-presets` | Prints the output formats |
@@ -335,6 +335,13 @@ press **C** where each chapter starts and type its title; **I** and **O** mark t
 opening hook if you want your own. **Suggest chapters** adds them at your long
 pauses. Every piece of polish has its own switch, and the dev log is made again
 whenever one changes.
+
+**Captions**: tick *Word-by-word captions*. The first time, press **Download the
+speech model** (148 MB, once); your words are then heard on this computer, and
+nothing is uploaded. The captions show a few words at a time with the word being
+said in your brand color, larger on phone formats. **Fix words** lists every phrase:
+correct a name or a misheard word, or click a time to see it in the video. Already
+have subtitles? **Import subtitles...** takes an `.srt` or `.vtt` file instead.
 
 Seeing better:
 
@@ -668,6 +675,7 @@ branch); they refuse to compile against a different version.
 | FreeType, HarfBuzz | Text rendering and shaping | FreeType License, MIT |
 | KissFFT | Spectral analysis | BSD 3-clause |
 | libebur128 | Loudness measurement | MIT |
+| whisper.cpp, ggml | Dev log captions: speech to words, on this computer | MIT |
 | miniaudio | Audio preview output | MIT-0 |
 | nlohmann-json | Project and settings files | MIT |
 | CLI11 | Command line | BSD 3-clause |
@@ -675,7 +683,8 @@ branch); they refuse to compile against a different version.
 
 `third_party/imgui_backends/` holds Dear ImGui's SDL3 platform files (MIT), kept in
 the repository because vcpkg's packaging of them would add about 35 unneeded Linux
-audio packages to the build.
+audio packages to the build. `vcpkg-overlays/ggml/` is vcpkg's ggml port with one
+change: x86 builds use AVX2, without which speech recognition is several times slower.
 
 ## 10. Repository layout
 

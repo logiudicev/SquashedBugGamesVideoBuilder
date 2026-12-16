@@ -2,6 +2,9 @@
 
 #include "app/Doctor.hpp"
 #include "app/StudioApp.hpp"
+#include "app/SpeechModel.hpp"
+#include "core/Captions.hpp"
+#include "editor/Transcriber.hpp"
 #include "core/OutputPreset.hpp"
 #include "core/PathText.hpp"
 #include "core/EditSession.hpp"
@@ -180,7 +183,8 @@ int main(int argc, char** argv) {
     spotCommand->add_option("--link", spotLinks, "A link for the end card: \"LABEL=URL\" or a URL (repeat for each; replaces those set)");
 
     // tbr_studio devlog <project> ...
-    std::string logProject, logRecording, logEpisode, logHook;
+    std::string logProject, logRecording, logEpisode, logHook, logModel, logWords;
+    bool logHear = false;
     std::vector<std::string> logCutaways, logChapters, logOff, logOn, logLinks, logThenMusic;
     double logSilence = 0.0, logDuck = 0.0, logEndCard = 0.0;
     CLI::App* logCommand = cli.add_subcommand("devlog", "Make a project a dev log and set its recording, chapters and polish; then run autoedit to build it");
@@ -194,11 +198,16 @@ int main(int argc, char** argv) {
     logCommand->add_option("--duck", logDuck, "How far the music sits under the voice in dB, 6 to 40 (default 18)");
     logCommand->add_option("--end-card", logEndCard, "Seconds the end card holds, 1 to 30 (default 8)");
     logCommand->add_option("--off", logOff,
-                           "Turn polish off: hook, title, trim, zoom, cutaways, music, chapters, bar, lowerthird (repeat or separate with commas)")
+                           "Turn polish off: hook, title, trim, zoom, cutaways, music, chapters, bar, lowerthird, captions (repeat or separate with commas)")
         ->delimiter(',');
     logCommand->add_option("--on", logOn, "Turn polish back on (the same names)")->delimiter(',');
     logCommand->add_option("--then-music", logThenMusic, "A song to follow the first (repeat for each, in order; the last loops; replaces those set)");
     logCommand->add_option("--link", logLinks, "A link for the end card: \"LABEL=URL\" or a URL (repeat for each; replaces those set)");
+    logCommand->add_flag("--hear-words", logHear,
+                         "Hear the recording's words on this computer for captions, and turn captions on (needs the speech model: --model, "
+                         "or the one the app downloaded)");
+    logCommand->add_option("--model", logModel, "A whisper.cpp speech model file (ggml-*.bin) for --hear-words");
+    logCommand->add_option("--words", logWords, "Captions from subtitles you have (.srt or .vtt, timed to the recording); turns captions on");
 
     // tbr_studio render <project> <output> ...
     std::string renderProject, renderOutput, renderPreset = "16x9-1080p", renderCutId, renderEncoder;
@@ -675,14 +684,56 @@ int main(int argc, char** argv) {
             bool* to = name == "hook" ? &log.hook : name == "title" ? &log.titleCard : name == "trim" ? &log.trimSilences
                      : name == "zoom" ? &log.zoomPunches : name == "cutaways" ? &log.useCutaways : name == "music" ? &log.musicBed
                      : name == "chapters" ? &log.chapterCards : name == "bar" ? &log.progressBar : name == "lowerthird" ? &log.episodeLowerThird
-                     : nullptr;
+                     : name == "captions" ? &log.captions : nullptr;
             if (!to) {
-                std::fprintf(stderr, "--off/--on: no option \"%s\" (hook, title, trim, zoom, cutaways, music, chapters, bar, lowerthird)\n", name.c_str());
+                std::fprintf(stderr, "--off/--on: no option \"%s\" (hook, title, trim, zoom, cutaways, music, chapters, bar, lowerthird, captions)\n",
+                             name.c_str());
                 return false;
             }
             *to = value;
             return true;
         };
+        // Words first, so that --off captions still wins.
+        if (logHear || !logWords.empty()) {
+            const tbr::ProjectSource* recording = session.project().findSource(log.recording);
+            if (!recording) {
+                std::fprintf(stderr, "--hear-words/--words: the dev log has no recording yet (--recording)\n");
+                return 2;
+            }
+            std::vector<tbr::CaptionWord> words;
+            if (!logWords.empty()) {
+                if (const std::string error = tbr::readSubtitleWords(tbr::pathFromUtf8(logWords), words); !error.empty()) {
+                    std::fprintf(stderr, "--words: %s\n", error.c_str());
+                    return 2;
+                }
+            } else {
+                const std::filesystem::path model = tbr::speechModelToUse(tbr::pathFromUtf8(logModel));
+                if (model.empty()) {
+                    std::fprintf(stderr, "--hear-words: no speech model. Download %s from %s and pass it with --model, or download it in the app\n",
+                                 tbr::editor::defaultSpeechModel().fileName, tbr::editor::defaultSpeechModel().url);
+                    return 2;
+                }
+                int shown = -1;
+                const tbr::editor::Transcript heard = tbr::editor::transcribe(recording->file, model, [&](double done) {
+                    const int percent = static_cast<int>(done * 100.0);
+                    if (percent / 10 != shown / 10) {
+                        std::fprintf(stderr, "%3d %%", percent);
+                        shown = percent;
+                    }
+                    return true;
+                });
+                std::fprintf(stderr, "\n");
+                if (!heard.error.empty()) {
+                    std::fprintf(stderr, "--hear-words: %s\n", heard.error.c_str());
+                    return 1;
+                }
+                words = heard.words;
+            }
+            log.words = std::move(words);
+            log.wordsFrom = recording->file;
+            log.captions = true;
+            std::printf("%d words for the captions\n", static_cast<int>(log.words.size()));
+        }
         for (const std::string& name : logOff) {
             if (!setSwitch(name, false)) return 2;
         }
