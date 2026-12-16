@@ -8,9 +8,11 @@
 #include "core/FramingMath.hpp"
 #include "core/PathText.hpp"
 #include "core/SpeedRamp.hpp"
+#include "core/SpotlightText.hpp"
 #include "graphics/TextRaster.hpp"
 #include "media/AudioReader.hpp"
 #include "media/ImageFile.hpp"
+#include "media/QrCode.hpp"
 #include "media/VideoReader.hpp"
 #include "render/Compositor.hpp"
 
@@ -18,6 +20,7 @@
 #include <cmath>
 #include <map>
 #include <memory>
+#include <set>
 
 namespace tbr {
 namespace {
@@ -75,6 +78,7 @@ public:
         for (auto& [key, entry] : texts_) compositor_.destroy(entry.gpu);
         for (auto& [file, picture] : pictures_) compositor_.destroy(picture);
         for (auto& [file, picture] : softPictures_) compositor_.destroy(picture);
+        for (auto& [url, code] : qrImages_) compositor_.destroy(code);
         compositor_.destroy(studioLogo_);
         compositor_.destroy(gameLogo_);
         compositor_.destroy(endCardBackground_);
@@ -1287,12 +1291,138 @@ private:
         }
     }
 
+    /// Where the end card's links go. Landscape puts the QR codes in a column
+    /// to the right of the title; a square frame puts them under the button;
+    /// a tall (phone) video has no room for a code worth scanning, and is
+    /// watched on the phone that would scan it, so it shows the short
+    /// address and "Link in description" instead.
+    struct EndCardLinks {
+        std::vector<const Link*> codes;     ///< Shown as QR codes.
+        std::vector<const Link*> addresses; ///< Shown as typed addresses (tall frames).
+        float columnCenter = 0, columnWidth = 0;  ///< The title, button and studio.
+        float beside = 0;       ///< Width of the QR column to the right; 0 if none.
+        float underButton = 0;  ///< Height taken under the button.
+        float codeSide = 0;     ///< Each QR code, quiet zone included.
+        float labelSize = 0;
+    };
+
+    EndCardLinks endCardLinks(const Box& safe) {
+        EndCardLinks out;
+        out.columnCenter = static_cast<float>(safe.x + safe.width / 2.0);
+        out.columnWidth = static_cast<float>(safe.width);
+        const bool tall = height_ * 5 > width_ * 6;
+        const bool wide = width_ * 5 > height_ * 6;
+        for (const Link& link : project_.links) {
+            if (link.url.empty()) continue;
+            if (tall) {
+                if (out.addresses.size() < 2) out.addresses.push_back(&link);
+            } else if (link.qr && out.codes.size() < 2) {
+                if (media::qrCodeSize(fullAddress(link.url)) == 0) {
+                    if (warnedLinks_.insert(link.url).second) report_.warnings.push_back("Link too long for a QR code: " + link.url);
+                    continue;
+                }
+                out.codes.push_back(&link);
+            }
+        }
+        const auto safeW = static_cast<float>(safe.width), safeH = static_cast<float>(safe.height);
+        out.labelSize = styleFor("small", 0.8).text.size;
+        if (!out.codes.empty() && wide) {
+            // One code takes 42 % of the height; two sit side by side at 30 %.
+            const bool two = out.codes.size() > 1;
+            out.codeSide = std::min(safeH * (two ? 0.30f : 0.42f), safeW * (two ? 0.17f : 0.30f));
+            out.beside = out.codeSide * (two ? 2.25f : 1.0f) + 40.0f * unit_;
+            out.columnWidth = safeW - out.beside - 40.0f * unit_;
+            out.columnCenter = static_cast<float>(safe.x) + out.columnWidth / 2.0f;
+        } else if (!out.codes.empty()) {
+            out.codeSide = std::min(safeH * 0.24f, safeW * (out.codes.size() > 1 ? 0.36f : 0.5f));
+            out.underButton = 36.0f * unit_ + out.codeSide + out.labelSize * 1.6f;
+        } else if (!out.addresses.empty()) {
+            const float line = styleFor("small", 1.0).text.size * 1.35f;
+            out.underButton = 36.0f * unit_ + line * static_cast<float>(out.addresses.size()) + out.labelSize * 1.5f;
+        }
+        return out;
+    }
+
+    const GpuImage& qrImage(const std::string& url) {
+        auto found = qrImages_.find(url);
+        if (found == qrImages_.end()) {
+            const media::Image image = media::makeQrCode(fullAddress(url), 1);
+            GpuImage gpu;
+            if (!image.empty()) {
+                gpu = compositor_.createImage(image.width, image.height);
+                compositor_.updateImage(gpu, image);
+            }
+            found = qrImages_.emplace(url, gpu).first;
+        }
+        return found->second;
+    }
+
+    void drawEndCardLinks(const EndCardLinks& links, std::int64_t cardFrame, float top) {
+        const float fps = static_cast<float>(project_.frameRate.perSecond());
+        const float arrive = easeOut((static_cast<float>(cardFrame) - fps * 0.45f) / (fps * 0.4f));
+        if (arrive <= 0.0f) return;
+        const float alpha = std::min(1.0f, arrive * 1.5f);
+        Style label = styleFor("small", 0.8);
+        label.text.tracking = 60.0f;
+        if (!links.addresses.empty()) {
+            Style address = styleFor("small", 1.0);
+            float y = top + 36.0f * unit_;
+            for (const Link* link : links.addresses) {
+                // A long address is set smaller rather than run off the frame.
+                const std::string words = shortAddress(link->url);
+                Style fitted = address;
+                std::string error;
+                const float wide = rasterizer_.measure(words, fitted.text, error);
+                if (wide > links.columnWidth * 0.94f) fitted.text.size *= links.columnWidth * 0.94f / wide;
+                drawTextBlock(words, fitted, links.columnCenter, y, alpha, false);
+                y += address.text.size * 1.35f;
+            }
+            label.fill.a *= 0.75f;
+            drawTextBlock(upper("Link in description"), label, links.columnCenter, y + label.text.size * 0.2f, alpha, false);
+            return;
+        }
+        if (links.codes.empty()) return;
+        const Box safe = safeArea();
+        const float side = links.codeSide;
+        const float gap = side * 0.25f;
+        const float rowWidth = side * static_cast<float>(links.codes.size()) + gap * static_cast<float>(links.codes.size() - 1);
+        float x = 0, y = 0;
+        if (links.beside > 0.0f) {
+            // The QR column, centered on the right of the safe area.
+            const float right = static_cast<float>(safe.x + safe.width);
+            x = std::min(right - links.beside / 2.0f - rowWidth / 2.0f, right - rowWidth);
+            const float block = side + links.labelSize * 1.6f;
+            y = static_cast<float>(safe.y) + (static_cast<float>(safe.height) - block) / 2.0f;
+        } else {
+            x = links.columnCenter - rowWidth / 2.0f;
+            y = top + 36.0f * unit_;
+        }
+        // Scales up into place; a soft shadow lifts the white panel off the footage.
+        const float grow = 0.85f + 0.15f * arrive;
+        for (const Link* link : links.codes) {
+            const GpuImage& code = qrImage(link->url);
+            if (code.valid()) {
+                const float shown = side * grow;
+                const float cx = x + side / 2.0f, cy = y + side / 2.0f;
+                const float pad = side * 0.03f;
+                compositor_.drawFill({cx - shown / 2 - pad, cy - shown / 2 + pad * 2, shown + pad * 2, shown + pad * 2}, {0, 0, 0, 0.35f * alpha});
+                compositor_.drawImage(code, {0, 0, static_cast<float>(code.width), static_cast<float>(code.height)},
+                                      {std::round(cx - shown / 2), std::round(cy - shown / 2), std::round(shown), std::round(shown)},
+                                      ImageFilter::PixelSharp, alpha);
+            }
+            drawTextBlock(upper(link->label.empty() ? shortAddress(link->url) : link->label), label, x + side / 2.0f,
+                          y + side + links.labelSize * 0.45f, alpha, false);
+            x += side + gap;
+        }
+    }
+
     void drawEndCard(std::int64_t cardFrame) {
         const float fps = static_cast<float>(project_.frameRate.perSecond());
         const float w = static_cast<float>(width_), h = static_cast<float>(height_);
         const float appear = ease(static_cast<float>(cardFrame + 1) / (fps * 0.30f));
         const Box safe = safeArea();
-        const auto safeWidth = static_cast<float>(safe.width);
+        const EndCardLinks links = endCardLinks(safe);
+        const float safeWidth = links.columnWidth;
 
         // Backdrop: the last picture of the edit, blurred and darkened, so the
         // card belongs to the footage instead of cutting to a blank slide.
@@ -1329,7 +1459,7 @@ private:
                                  toRgba(brand_.primary, 0.38f * t * t * appear));
         }
 
-        const float centerX = static_cast<float>(safe.x + safe.width / 2.0);
+        const float centerX = links.columnCenter;
         // --- the title: the logo if there is one, otherwise set in type ----
         // Measure the whole stack (title, rule, button, studio) first, shrink
         // the title if the frame is too short for it, and center the stack
@@ -1339,7 +1469,7 @@ private:
         const float studioHeight = studioMark ? 100.0f * unit_ : !brand_.studioName.empty() ? 34.0f * 0.85f * 1.3f * unit_ : 0.0f;
         const float studioGap = studioHeight > 0.0f ? 52.0f * unit_ : 0.0f;
         const float slabNominal = 34.0f * 1.55f * unit_ * (1.25f + 1.1f);
-        const float belowTitle = (26.0f + 6.0f + 44.0f) * unit_ + slabNominal + studioGap + studioHeight;
+        const float belowTitle = (26.0f + 6.0f + 44.0f) * unit_ + slabNominal + links.underButton + studioGap + studioHeight;
         const float available = static_cast<float>(safe.height);
         // A long title reads better on two lines: split at a colon, but only
         // where the frame is not wide (landscape has room for one line).
@@ -1353,7 +1483,7 @@ private:
             // picture itself and takes all the room there is.
             logoHeight = (keyArt ? 2000.0f : 360.0f) * unit_;
             logoWidth = logoHeight * static_cast<float>(gameLogo_.width) / static_cast<float>(gameLogo_.height);
-            const float fit = std::min({1.0f, (keyArt ? w : safeWidth) / logoWidth, (available - belowTitle) / logoHeight});
+            const float fit = std::min({1.0f, (keyArt && links.beside == 0.0f ? w : safeWidth) / logoWidth, (available - belowTitle) / logoHeight});
             logoHeight *= std::max(fit, 0.2f);
             logoWidth *= std::max(fit, 0.2f);
             titleHeight = logoHeight;
@@ -1401,7 +1531,8 @@ private:
         const float ruleWidth = std::min(titleWidth * 0.8f, safeWidth) * rule, ruleHeight = std::max(2.0f, std::round(6.0f * unit_));
         compositor_.drawFill({std::round(centerX - ruleWidth / 2), std::round(y), ruleWidth, ruleHeight}, toRgba(brand_.primary));
         y += ruleHeight + 44.0f * unit_;
-        const float studioTop = y + slabNominal + studioGap;
+        const float linksTop = y + slabNominal;
+        const float studioTop = linksTop + links.underButton + studioGap;
 
         // --- the call to action: dark type on a solid slab, like a button ----
         const int ctaIndex = cut_->endCard.callToAction >= 0 &&
@@ -1436,6 +1567,8 @@ private:
                 }
             }
         }
+
+        drawEndCardLinks(links, cardFrame, linksTop);
 
         // --- the studio, small and widely spaced, at the foot ----
         const float late = ease((static_cast<float>(cardFrame) - fps * 0.5f) / (fps * 0.4f));
@@ -1478,6 +1611,8 @@ private:
     std::int64_t nextAudioFrame_ = -1;
     std::vector<float> musicMix_, effectsMix_;
     std::map<std::filesystem::path, GpuImage> pictures_;
+    std::map<std::string, GpuImage> qrImages_;
+    std::set<std::string> warnedLinks_;
     std::map<std::filesystem::path, GpuImage> softPictures_;  // portraits: whole pictures with faded edges
     struct ExtraSound {
         std::unique_ptr<media::AudioReader> reader;

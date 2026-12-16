@@ -321,8 +321,7 @@ Project readProject(const Node& root, const fs::path& baseDir) {
         item.requireObject();
         Link link;
         link.label = item.string("label", "");
-        link.url = item.string("url");
-        if (link.url.empty()) item.at("url").fail("must not be empty");
+        link.url = item.string("url", "");
         link.qr = item.boolean("qr", true);
         project.links.push_back(std::move(link));
     });
@@ -334,6 +333,7 @@ Project readProject(const Node& root, const fs::path& baseDir) {
         spot.subtitle = node.string("subtitle", "");
         if (const std::string file = node.string("portrait", ""); !file.empty()) spot.portrait = resolvePath(file, baseDir);
         spot.portraitOpacity = node.number("portrait_opacity", 0.2, 1.0, 0.85);
+        spot.endCardSeconds = node.number("end_card_seconds", 1.0, 30.0, 8.0);
         spot.reveal = readEnum(node, "reveal", kReveals, RevealStyle::Slash);
         spot.beatSync = node.boolean("beat_sync", true);
         spot.cutSpeed = node.number("cut_speed", 0.5, 4.0, 1.0);
@@ -548,12 +548,11 @@ std::string validateProject(const Project& project) {
         }
     }
     if (project.links.size() > kMaxLinks) return "there may be at most " + std::to_string(kMaxLinks) + " links";
-    for (std::size_t i = 0; i < project.links.size(); ++i) {
-        if (project.links[i].url.empty()) return "links[" + std::to_string(i) + "].url must not be empty";
-    }
+    // A link without an address is one still being typed: kept, not shown.
     {
         const Spotlight& spot = project.spotlight;
         if (!(spot.portraitOpacity >= 0.2 && spot.portraitOpacity <= 1.0)) return "spotlight.portrait_opacity must be between 0.2 and 1";
+        if (!(spot.endCardSeconds >= 1.0 && spot.endCardSeconds <= 30.0)) return "spotlight.end_card_seconds must be between 1 and 30";
         if (!validCutSpeed(spot.cutSpeed)) return "spotlight.cut_speed must be 0.5, 1, 2 or 4";
         if (spot.moves.size() > kMaxMoves) return "a spotlight may hold at most " + std::to_string(kMaxMoves) + " moves";
         std::set<std::string> moveIds;
@@ -836,6 +835,7 @@ std::string projectToJson(const Project& project, const fs::path& baseDir) {
                              {"cold_open", spot.coldOpen},
                              {"intensity", toText(kIntensities, spot.intensity)},
                              {"look", toText(kLooks, spot.look)},
+                             {"end_card_seconds", spot.endCardSeconds},
                              {"moves", std::move(moves)}};
     }
     return root.dump(2) + "\n";

@@ -153,7 +153,7 @@ int main(int argc, char** argv) {
     // tbr_studio spotlight <project> ...
     std::string spotProject, spotCharacter, spotSubtitle, spotPortrait, spotReveal, spotBeatSync, spotColdOpen, spotIntensity, spotLook;
     std::vector<std::string> spotMoves, spotLinks;
-    double spotCutSpeed = 0.0, spotOpacity = 0.0;
+    double spotCutSpeed = 0.0, spotOpacity = 0.0, spotEndCard = 0.0;
     bool spotKeepMoves = false;
     CLI::App* spotCommand = cli.add_subcommand(
         "spotlight", "Make a project a character spotlight and set its character and moves; then run autoedit to build it");
@@ -162,6 +162,7 @@ int main(int argc, char** argv) {
     spotCommand->add_option("--subtitle", spotSubtitle, "A line under the name: a style, a role");
     spotCommand->add_option("--portrait", spotPortrait, "The character's picture: a PNG cut-out, or any picture");
     spotCommand->add_option("--opacity", spotOpacity, "How solid the portrait is, 0.2 to 1 (default 0.85)");
+    spotCommand->add_option("--end-card", spotEndCard, "Seconds the end card holds, 1 to 30 (default 8; 7 or more to scan a QR code)");
     spotCommand->add_option("--reveal", spotReveal, "How the character is introduced: slash, strip, freeze or torn");
     spotCommand->add_option("--intensity", spotIntensity, "calm, punchy or wild: which effects, and how often");
     spotCommand->add_option("--look", spotLook, "clean (the game's colors), metal (dark and cold) or arcade (strong color)");
@@ -458,6 +459,13 @@ int main(int argc, char** argv) {
                 return 2;
             }
             spot.portraitOpacity = spotOpacity;
+        }
+        if (spotEndCard != 0.0) {
+            if (!(spotEndCard >= 1.0 && spotEndCard <= 30.0)) {
+                std::fprintf(stderr, "--end-card must be between 1 and 30 seconds\n");
+                return 2;
+            }
+            spot.endCardSeconds = spotEndCard;
         }
         if (!spotReveal.empty()) {
             const auto reveal = tbr::parseRevealStyle(spotReveal);

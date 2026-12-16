@@ -159,12 +159,24 @@ std::optional<Link> parseLinkText(const std::string& raw) {
     if (link.url.empty() || link.url.find(' ') != std::string::npos || link.url.find('.') == std::string::npos) return std::nullopt;
     if (link.label.empty()) {
         // The site's name: "https://www.youtube.com/@x" is "youtube.com".
-        std::string site = scheme == std::string::npos ? link.url : link.url.substr(scheme + 3);
-        site = site.substr(0, site.find('/'));
-        if (site.rfind("www.", 0) == 0) site = site.substr(4);
-        link.label = site;
+        const std::string address = shortAddress(link.url);
+        link.label = address.substr(0, address.find('/'));
     }
     return link;
+}
+
+std::string shortAddress(const std::string& url) {
+    std::string address = trimmed(url);
+    if (const std::size_t scheme = address.find("://"); scheme != std::string::npos) address = address.substr(scheme + 3);
+    if (address.size() > 4 && (address.rfind("www.", 0) == 0 || address.rfind("WWW.", 0) == 0)) address = address.substr(4);
+    while (!address.empty() && address.back() == '/') address.pop_back();
+    return address;
+}
+
+std::string fullAddress(const std::string& url) {
+    const std::string address = trimmed(url);
+    if (address.empty() || address.find("://") != std::string::npos) return address;
+    return "https://" + address;
 }
 
 }  // namespace tbr

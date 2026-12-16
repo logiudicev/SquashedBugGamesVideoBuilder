@@ -1563,8 +1563,9 @@ void Editor::projectInspector() {
     bool changed = ImGui::Checkbox("Show the end card", &card.enabled);
     const double fps = project.frameRate.perSecond();
     float seconds = static_cast<float>(static_cast<double>(card.durationFrames) / fps);
-    if (ImGui::SliderFloat("Holds for", &seconds, 1.0f, 8.0f, "%.1f s")) {
+    if (ImGui::SliderFloat("Holds for", &seconds, 1.0f, 15.0f, "%.1f s")) {
         card.durationFrames = std::max<std::int64_t>(1, std::llround(static_cast<double>(seconds) * fps));
+        keepEndCardForSpotlight(seconds);
         changed = true;
     }
     if (const BrandConfig* b = brand()) {
@@ -1582,6 +1583,7 @@ void Editor::projectInspector() {
         }
     }
     if (changed) session_.setEndCard(card, true);
+    linksEditor();
 
     ImGui::SeparatorText("Brand");
     if (const BrandConfig* b = brand()) {
@@ -2000,8 +2002,9 @@ void Editor::cardsWindow() {
     EndCard card = session_.cut().endCard;
     bool cardChanged = ImGui::Checkbox("Show the end card", &card.enabled);
     float seconds = static_cast<float>(static_cast<double>(card.durationFrames) / fps);
-    if (ImGui::SliderFloat("Holds for", &seconds, 1.0f, 8.0f, "%.1f s")) {
+    if (ImGui::SliderFloat("Holds for", &seconds, 1.0f, 15.0f, "%.1f s")) {
         card.durationFrames = std::max<std::int64_t>(1, std::llround(static_cast<double>(seconds) * fps));
+        keepEndCardForSpotlight(seconds);
         cardChanged = true;
     }
     if (BrandConfig* b = brand_.ok() ? &*brand_.config : nullptr) {
@@ -2047,6 +2050,7 @@ void Editor::cardsWindow() {
         changed |= ImGui::InputText("Legal line", &b->legalLine);
     }
     if (cardChanged) session_.setEndCard(card, true);
+    linksEditor();
 
     if (!brand_.ok()) {
         ImGui::PushStyleColor(ImGuiCol_Text, kErrorColor);

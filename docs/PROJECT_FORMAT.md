@@ -71,7 +71,7 @@ tbr_studio render trailer.tbrproj frame.png --preset 16x9-2160p --still 45
 | `schema_version` | `1` or `2`. Required. Files are written as `2`; a version 1 file loads as a trailer | |
 | `name` | Shown in the interface | `"Untitled"` |
 | `mode` | What the project makes: `trailer` (shots picked from all the footage), `spotlight` (a character's moves, from clips marked by hand; see below) or `devlog` | `trailer` |
-| `links` | Web addresses for the end card: a list of `{"label", "url", "qr"}`, at most 8. `qr` (true or false) shows the link as a QR code (9:16 shows the short address instead) | none |
+| `links` | Web addresses for the end card: a list of `{"label", "url", "qr"}`, at most 8. `qr` (true or false) shows the link as a QR code: the first two such links, beside the title in landscape and under the button in a square frame. A 9:16 video shows the short address of the first two links and "Link in description" instead. An address without `https://` gets it in the code. A link with an empty `url` is kept but not shown | none |
 | `spotlight` | The character spotlight (see below). Written for spotlight projects, or when set | |
 | `frame_rate` | `[numerator, denominator]`: `[60, 1]`, `[30, 1]`, `[60000, 1001]`, ... | `[60, 1]` |
 | `seed` | Seed for the automatic editor | `1` |
@@ -200,6 +200,7 @@ or the Automatic edit button.
 | `cut_speed` | `0.5`, `1`, `2` or `4` cuts per bar | `1` |
 | `cold_open` | Open on the strongest moment, before the title | `true` |
 | `intensity` | `calm` (flashes and zooms between moves), `punchy` (slashes, whips, hit-stops between moves), `wild` (harder, with shakes and color splits on bar lines inside moves too) | `punchy` |
+| `end_card_seconds` | How long the end card holds, 1 to 30 seconds. 7 or more gives viewers time to scan a QR code | `8` |
 | `look` | `clean` (the game's own colors, names rise), `metal` (darker, colder, names slam), `arcade` (stronger color, names glitch) | `clean` |
 | `moves` | In order: `{"id", "name", "cut_speed", "instances"}`. `cut_speed` `0` uses the spotlight's. `instances` are the clips that show the move: `{"source", "in_ticks", "out_ticks"}`, a source id and a stretch of it. At most 64 moves of 200 clips each | none |
 

@@ -226,6 +226,22 @@ void Editor::spotlightSetup() {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("A few seconds of the strongest clip before the title.");
     ImGui::PopItemWidth();
 
+    ImGui::SeparatorText("End card");
+    ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.6f);
+    float holds = static_cast<float>(spot.endCardSeconds);
+    if (ImGui::SliderFloat("Holds for", &holds, 1.0f, 30.0f, "%.1f s", ImGuiSliderFlags_Logarithmic)) {
+        // Kept with the spotlight for the next build, and applied to this
+        // one now: no need to rebuild the edit for a longer end card.
+        spot.endCardSeconds = std::clamp(std::round(static_cast<double>(holds) * 10.0) / 10.0, 1.0, 30.0);
+        if (session_.setSpotlight(spot, true)) {
+            EndCard card = session_.cut().endCard;
+            card.durationFrames = std::max<std::int64_t>(1, std::llround(spot.endCardSeconds * project.frameRate.perSecond()));
+            session_.setEndCard(card, true);
+        }
+    }
+    ImGui::PopItemWidth();
+    linksEditor();
+
     if (!spotlightChapters_.empty()) {
         ImGui::SeparatorText("YouTube chapters");
         ImGui::TextWrapped("%s", spotlightChapters_.c_str());
@@ -500,6 +516,66 @@ void Editor::markerWindow() {
         ImGui::TextDisabled("Space plays, the arrows step a frame (Shift: ten), I marks where the move starts, O where it ends.");
     }
     ImGui::End();
+}
+
+void Editor::keepEndCardForSpotlight(float seconds) {
+    if (session_.project().mode != ProjectMode::Spotlight) return;
+    Spotlight spot = session_.project().spotlight;
+    spot.endCardSeconds = std::clamp(std::round(static_cast<double>(seconds) * 10.0) / 10.0, 1.0, 30.0);
+    (void)session_.setSpotlight(spot, true);
+}
+
+void Editor::linksEditor() {
+    std::vector<Link> links = session_.project().links;
+    bool changed = false;
+    std::optional<std::size_t> remove;
+    ImGui::TextUnformatted("Links");
+    for (std::size_t i = 0; i < links.size(); ++i) {
+        ImGui::PushID(static_cast<int>(i + 2000));
+        Link& link = links[i];
+        if (ImGui::SmallButton("x")) remove = i;
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.38f);
+        changed |= ImGui::InputTextWithHint("##label", "Wishlist on Steam", &link.label);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        changed |= ImGui::InputTextWithHint("##url", "store.steampowered.com/app/...", &link.url);
+        ImGui::Indent(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x);
+        changed |= ImGui::Checkbox("QR code", &link.qr);
+        if (!link.url.empty()) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", shortAddress(link.url).c_str());
+        }
+        ImGui::Unindent(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x);
+        ImGui::PopID();
+    }
+    if (remove) {
+        links.erase(links.begin() + static_cast<std::ptrdiff_t>(*remove));
+        changed = true;
+    }
+    ImGui::BeginDisabled(links.size() >= kMaxLinks);
+    if (ImGui::Button("Add a link")) {
+        links.push_back({});
+        changed = true;
+    }
+    ImGui::EndDisabled();
+    if (changed) session_.setLinks(links, true);
+
+    const bool anyCode = std::any_of(links.begin(), links.end(), [](const Link& l) { return l.qr && !l.url.empty(); });
+    if (!links.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("The first two with a QR code are shown beside the title. Phone (9:16) videos show the address and \"Link in description\" instead.");
+        ImGui::PopStyleColor();
+    }
+    const Project& project = session_.project();
+    const double holds = project.mode == ProjectMode::Spotlight
+                             ? project.spotlight.endCardSeconds
+                             : static_cast<double>(session_.cut().endCard.durationFrames) / project.frameRate.perSecond();
+    if (anyCode && holds < 7.0) {
+        ImGui::PushStyleColor(ImGuiCol_Text, kHintColor);
+        ImGui::TextWrapped("Viewers need about 7 seconds to scan a code: hold the end card longer.");
+        ImGui::PopStyleColor();
+    }
 }
 
 }  // namespace tbr

@@ -221,6 +221,7 @@ TEST_CASE("a character spotlight survives saving and loading unchanged", "[proje
     project.spotlight.coldOpen = false;
     project.spotlight.intensity = Intensity::Wild;
     project.spotlight.look = SpotlightLook::Arcade;
+    project.spotlight.endCardSeconds = 10.5;
     Move slash{"m1", "Rising Slash", 4.0, {}};
     slash.instances.push_back({"boss", Time{kTicksPerSecond * 3}, Time{kTicksPerSecond * 5 + 11}});
     slash.instances.push_back({"intro", Time{0}, Time{kTicksPerSecond}});
@@ -264,10 +265,19 @@ TEST_CASE("spotlight mistakes are reported", "[project][spotlight]") {
     CHECK_THAT(errorOf(R"({"schema_version":2,"spotlight":{"reveal":"spin"}})"), ContainsSubstring("reveal"));
     CHECK_THAT(errorOf(R"({"schema_version":2,"spotlight":{"intensity":"mild"}})"), ContainsSubstring("intensity"));
     CHECK_THAT(errorOf(R"({"schema_version":2,"spotlight":{"look":"sepia"}})"), ContainsSubstring("look"));
+    CHECK_THAT(errorOf(R"({"schema_version":2,"spotlight":{"end_card_seconds":45}})"), ContainsSubstring("end_card_seconds"));
     CHECK_THAT(errorOf(R"({"schema_version":2,)" + sources + R"(,"spotlight":{"moves":[{"id":"m","instances":[{"source":"b","in_ticks":0,"out_ticks":10}]}]}})"),
                ContainsSubstring("source"));
     CHECK_THAT(errorOf(R"({"schema_version":2,)" + sources + R"(,"spotlight":{"moves":[{"id":"m","instances":[{"source":"a","in_ticks":10,"out_ticks":10}]}]}})"),
                ContainsSubstring("ends before it starts"));
     CHECK_THAT(errorOf(R"({"schema_version":2,"spotlight":{"moves":[{"id":"m"},{"id":"m"}]}})"), ContainsSubstring("m"));
-    CHECK_THAT(errorOf(R"({"schema_version":2,"links":[{"label":"x","url":""}]})"), ContainsSubstring("url"));
+}
+
+TEST_CASE("a link still being typed is kept", "[project][spotlight]") {
+    // The editor adds a link before its address is typed; the project keeps it.
+    auto result = parseProject(R"({"schema_version":2,"links":[{"label":"Wishlist","url":""}]})", fs::temp_directory_path());
+    REQUIRE(result.project);
+    REQUIRE(result.project->links.size() == 1);
+    CHECK(result.project->links[0].url.empty());
+    CHECK(validateProject(*result.project).empty());
 }

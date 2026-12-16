@@ -274,6 +274,8 @@ private:
     // Character spotlight (SpotlightPanel.cpp)
     void modePicker();          // what the project makes: a trailer or a spotlight
     void spotlightSetup();      // the character, the moves and their clips, the rhythm
+    void linksEditor();         // the end card's links: QR codes, or addresses in 9:16
+    void keepEndCardForSpotlight(float seconds);  // a spotlight's next build keeps this length
     void spotlightPanel();      // the full editor's window for the same
     void changeSpotlight(const Spotlight& spotlight, bool coalesce);
     [[nodiscard]] bool spotlightReady() const;  // not a spotlight, or one with a clip to show

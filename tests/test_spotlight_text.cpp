@@ -73,6 +73,16 @@ TEST_CASE("links are read with or without a label", "[spotlight]") {
     CHECK_FALSE(parseLinkText("not a link"));
 }
 
+TEST_CASE("addresses are shortened for typing and completed for scanning", "[spotlight]") {
+    CHECK(shortAddress("https://www.store.steampowered.com/app/1/") == "store.steampowered.com/app/1");
+    CHECK(shortAddress("http://linktr.ee/studio") == "linktr.ee/studio");
+    CHECK(shortAddress("  discord.gg/abc  ") == "discord.gg/abc");
+    CHECK(shortAddress("www.") == "www.");
+    CHECK(fullAddress("discord.gg/abc") == "https://discord.gg/abc");
+    CHECK(fullAddress("http://x.io") == "http://x.io");
+    CHECK(fullAddress("") == "");
+}
+
 TEST_CASE("reveal styles are found by name", "[spotlight]") {
     CHECK(parseRevealStyle("Slash") == RevealStyle::Slash);
     CHECK(parseRevealStyle("freeze frame") == RevealStyle::Freeze);

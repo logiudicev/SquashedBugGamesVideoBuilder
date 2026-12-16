@@ -343,6 +343,7 @@ struct Spotlight {
     bool coldOpen = true;            ///< Open on the strongest moment, before the title.
     Intensity intensity = Intensity::Punchy;
     SpotlightLook look = SpotlightLook::Clean;
+    double endCardSeconds = 8.0;     ///< 1 to 30; 7 or more gives viewers time to scan a QR code.
     std::vector<Move> moves;
     bool operator==(const Spotlight&) const = default;
 };

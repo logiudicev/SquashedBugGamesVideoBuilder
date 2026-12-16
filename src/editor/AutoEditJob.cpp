@@ -133,6 +133,7 @@ AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
         look.beats = edit.beats;
         look.musicLength = musicLength;
         look.studioCard = edit.studioCard;
+        look.endCardSeconds = project.spotlight.endCardSeconds;
         SpotlightResult made = spotlightEdit(project.spotlight, sources, look);
         if (!made.error.empty()) {
             result.error = made.error;
