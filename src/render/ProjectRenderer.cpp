@@ -8,16 +8,20 @@
 #include "core/FramingMath.hpp"
 #include "core/PathText.hpp"
 #include "core/SpeedRamp.hpp"
+#include "core/SpotlightText.hpp"
 #include "graphics/TextRaster.hpp"
 #include "media/AudioReader.hpp"
 #include "media/ImageFile.hpp"
+#include "media/QrCode.hpp"
 #include "media/VideoReader.hpp"
 #include "render/Compositor.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <limits>
 #include <memory>
+#include <set>
 
 namespace tbr {
 namespace {
@@ -74,6 +78,8 @@ public:
         for (auto& [id, player] : players_) compositor_.destroy(player.gpu);
         for (auto& [key, entry] : texts_) compositor_.destroy(entry.gpu);
         for (auto& [file, picture] : pictures_) compositor_.destroy(picture);
+        for (auto& [file, picture] : softPictures_) compositor_.destroy(picture);
+        for (auto& [url, code] : qrImages_) compositor_.destroy(code);
         compositor_.destroy(studioLogo_);
         compositor_.destroy(gameLogo_);
         compositor_.destroy(endCardBackground_);
@@ -241,7 +247,21 @@ public:
         compositor_.begin(width_, height_);
         const std::int64_t body = cut_->bodyFrames();
         if (frame < body) {
-            if (const Clip* clip = cut_->clipAt(frame)) {
+            // A freeze-frame reveal holds the picture from the moment it starts, in gray.
+            const Overlay* freeze = nullptr;
+            if (project_.spotlight.reveal == RevealStyle::Freeze) {
+                for (const Overlay& overlay : cut_->overlays) {
+                    if (overlay.kind == OverlayKind::CharacterCard && frame >= overlay.timelineFrame && frame < overlay.endFrame()) freeze = &overlay;
+                }
+            }
+            if (freeze) {
+                if (const Clip* clip = cut_->clipAt(freeze->timelineFrame)) {
+                    const float fps = static_cast<float>(project_.frameRate.perSecond());
+                    const float gray = std::min(1.0f, static_cast<float>(frame - freeze->timelineFrame + 1) / (fps * 0.12f)) *
+                                       ease(static_cast<float>(freeze->endFrame() - frame) / std::max(1.0f, fps * 0.2f));
+                    if (std::string error = drawClip(*clip, freeze->timelineFrame, 0.9f * gray, 1.0f - 0.25f * gray); !error.empty()) return error;
+                }
+            } else if (const Clip* clip = cut_->clipAt(frame)) {
                 if (std::string error = drawClip(*clip, frame); !error.empty()) return error;
             }
             for (const Overlay& overlay : cut_->overlays) {
@@ -255,6 +275,71 @@ public:
                 if (std::string error = uploadClipFrame(lastClip, lastClip.endFrame() - 1); !error.empty()) return error;
             }
             drawEndCard(frame - body);
+        }
+        return {};
+    }
+
+    /// The file of song `track` of the joined music.
+    const std::filesystem::path& songFile(std::size_t track) const {
+        return track == 0 || track > project_.moreMusic.size() ? project_.music : project_.moreMusic[track - 1];
+    }
+
+    /// Reads `count` samples of the joined music for the timeline from audio
+    /// sample `begin` into scratch_, each piece as it is due. Where two join,
+    /// the incoming song fades in (equal power) over what leads up to its
+    /// downbeat, so the downbeat lands at full level on the bar line, and the
+    /// outgoing song fades out after it.
+    std::string readJoinedMusic(std::int64_t begin, std::size_t count) {
+        const std::vector<MusicPiece>& plan = project_.musicPlan;
+        if (plan != planSeen_) {
+            planSeen_ = plan;
+            pieces_.clear();
+            pieces_.resize(plan.size());
+        }
+        std::fill(scratch_.begin(), scratch_.begin() + static_cast<std::ptrdiff_t>(count * kAudioChannels), 0.0f);
+        const std::int64_t from = kAudioRate.indexAt(project_.musicIn) + begin;
+        const std::int64_t to = from + static_cast<std::int64_t>(count);
+        const std::int64_t fade = std::max<std::int64_t>(1, kAudioRate.indexAt(Time::fromSecondsRounded(project_.musicCrossfadeSeconds)));
+        for (std::size_t k = 0; k < plan.size(); ++k) {
+            const std::int64_t start = kAudioRate.indexAt(plan[k].at);
+            const std::int64_t join = kAudioRate.indexAt(plan[k].end());
+            // The lead-in: as much of the fade as the song has before the piece starts.
+            const std::int64_t leadIn = k > 0 ? std::min(fade, kAudioRate.indexAt(plan[k].sourceIn)) : 0;
+            const bool hasNext = k + 1 < plan.size();
+            const std::int64_t stop = hasNext ? join + fade : std::numeric_limits<std::int64_t>::max();
+            PieceReader& piece = pieces_[k];
+            if (stop <= from) {
+                piece.reader.reset();  // played: let the file go
+                continue;
+            }
+            if (start - leadIn >= to) continue;
+            const std::int64_t first = std::max(start - leadIn, from), last = std::min(stop, to);
+            if (!piece.reader) {
+                const media::ProbeResult probed = media::probe(songFile(plan[k].track));
+                if (!probed.ok()) return probed.error;
+                std::string error;
+                piece.reader = media::AudioReader::open(*probed.info, error);
+                if (!piece.reader) return error;
+                piece.next = -1;
+            }
+            if (piece.next != first) {
+                if (!piece.reader->seek(kAudioRate.indexAt(plan[k].sourceIn) + (first - start))) return piece.reader->error();
+            }
+            const auto wanted = static_cast<std::size_t>(last - first);
+            pieceScratch_.resize(wanted * kAudioChannels);
+            const std::size_t got = piece.reader->read(pieceScratch_.data(), wanted);
+            if (!piece.reader->error().empty()) return piece.reader->error();
+            piece.next = first + static_cast<std::int64_t>(got);
+            constexpr float kQuarterTurn = 1.5707963f;
+            for (std::size_t i = 0; i < got; ++i) {
+                const std::int64_t at = first + static_cast<std::int64_t>(i);
+                float gain = 1.0f;
+                if (at < start) gain *= std::sin(kQuarterTurn * static_cast<float>(at - (start - leadIn)) / static_cast<float>(leadIn));
+                if (hasNext && at >= join) gain *= std::cos(kQuarterTurn * static_cast<float>(at - join) / static_cast<float>(fade));
+                const auto out = static_cast<std::size_t>(at - from) * kAudioChannels;
+                scratch_[out] += pieceScratch_[i * 2] * gain;
+                scratch_[out + 1] += pieceScratch_[i * 2 + 1] * gain;
+            }
         }
         return {};
     }
@@ -278,9 +363,15 @@ public:
         }
         nextAudioFrame_ = frame + 1;
 
+        if (!project_.musicPlan.empty() && music_) {
+            if (std::string error = readJoinedMusic(begin, count); !error.empty()) return error;
+        }
         if (music_) {
-            const std::size_t got = music_->read(scratch_.data(), count);
-            if (!music_->error().empty()) return music_->error();
+            std::size_t got = count;
+            if (project_.musicPlan.empty()) {
+                got = music_->read(scratch_.data(), count);
+                if (!music_->error().empty()) return music_->error();
+            }
             const float gain = project_.muted.music ? 0.0f : decibelsToGain(project_.musicGainDb);
             // The music fades over the last second and a half rather than stopping dead.
             const std::int64_t last = audioIndexOfFrame(cut_->totalFrames());
@@ -458,21 +549,19 @@ private:
 
     /// `transparent` reports whether the picture has see-through parts. One
     /// that has none is a full picture, not a mark that can sit over footage.
-    GpuImage loadLogo(const std::filesystem::path& file, const char* what, bool& transparent) {
+    /// `soften`: a whole picture (no transparency) gets faded edges, so it
+    /// sits softly over the footage; a cut-out is left as it is.
+    GpuImage loadLogo(const std::filesystem::path& file, const char* what, bool& transparent, bool soften = false) {
         transparent = false;
         if (file.empty()) return {};
         std::string error;
-        const media::Image image = media::loadImage(file, error);
+        media::Image image = media::loadImage(file, error);
         if (image.empty()) {
             report_.warnings.push_back(std::string(what) + " not used: " + error);
             return {};
         }
-        for (std::size_t i = 3; i < image.pixels.size(); i += 4) {
-            if (image.pixels[i] < 250) {
-                transparent = true;
-                break;
-            }
-        }
+        transparent = media::hasTransparency(image);
+        if (soften && !transparent) media::featherEdges(image, 0.12);
         GpuImage gpu = compositor_.createImage(image.width, image.height);
         compositor_.updateImage(gpu, image);
         return gpu;
@@ -527,8 +616,9 @@ private:
         return {};
     }
 
-    std::string drawClip(const Clip& clip, std::int64_t frame) {
-        if (std::string error = uploadClipFrame(clip, frame); !error.empty()) return error;
+    std::string drawClip(const Clip& clip, std::int64_t frame, float desaturate = 0.0f, float darken = 1.0f) {
+        const TransitionLook look = transitionLook(clip, frame);
+        if (std::string error = uploadClipFrame(clip, look.hold ? clip.timelineFrame : frame); !error.empty()) return error;
         SourcePlayer& player = players_.at(clip.source);
 
         // A crop that follows its subject is somewhere else on every frame.
@@ -541,7 +631,6 @@ private:
                          static_cast<float>(b.height)};
         };
         RectF source = rect(framing.source);
-        const TransitionLook look = transitionLook(clip, frame);
         // Slide and zoom by moving the sampled area; the picture's own edge
         // pixels fill whatever would otherwise be empty.
         const float cx = source.x + source.width / 2, cy = source.y + source.height / 2;
@@ -553,16 +642,37 @@ private:
         effect.motionX = look.blurX * source.width;
         effect.motionY = look.blurY * source.height;
         effect.glitch = look.glitch;
+        effect.colorSplit = look.colorSplit;
         effect.glitchSeed = static_cast<float>(frame % 97);
+        // A spotlight's look grades every shot.
+        float lookDesaturate = 0.0f, lookDarken = 1.0f;
+        if (project_.mode == ProjectMode::Spotlight) {
+            if (project_.spotlight.look == SpotlightLook::Metal) lookDesaturate = 0.4f, lookDarken = 0.88f;
+            if (project_.spotlight.look == SpotlightLook::Arcade) lookDesaturate = -0.35f;
+        }
+        effect.desaturate = std::clamp(desaturate + lookDesaturate, -1.0f, 1.0f);
+        darken *= lookDarken;
 
         if (framing.background) {
-            compositor_.drawBlurredBackground(player.gpu, rect(framing.backgroundSource), 0.35f * look.brightness);
+            compositor_.drawBlurredBackground(player.gpu, rect(framing.backgroundSource), 0.35f * look.brightness * darken);
         }
         compositor_.drawImage(player.gpu, source, rect(framing.target),
                               player.source->pixelArt ? ImageFilter::PixelSharp : ImageFilter::Smooth, 1.0f,
-                              look.brightness, effect);
+                              look.brightness * darken, effect);
         if (look.flash > 0.0f) {
             compositor_.drawFill({0, 0, static_cast<float>(width_), static_cast<float>(height_)}, {1, 1, 1, look.flash});
+        }
+        if (look.slash >= 0.0f) {
+            // A slanted band in the accent color crosses the frame, widest at the cut.
+            const float w = static_cast<float>(width_), h = static_cast<float>(height_);
+            const float lean = h * 0.35f;
+            const float center = -0.3f * w + 1.6f * w * look.slash;
+            const float half = w * 0.18f * std::sin(std::clamp(look.slash, 0.0f, 1.0f) * 3.14159265f);
+            const float band[8] = {center - half + lean, 0, center + half + lean, 0, center + half - lean, h, center - half - lean, h};
+            compositor_.drawShape(band, toRgba(brand_.primary, 1.0f));
+            const float edge = std::max(3.0f, 6.0f * unit_);
+            const float line[8] = {center + half + lean, 0, center + half + lean + edge, 0, center + half - lean + edge, h, center + half - lean, h};
+            compositor_.drawShape(line, {1, 1, 1, 1});
         }
         return {};
     }
@@ -574,7 +684,10 @@ private:
         float zoom = 1.0f;
         float flash = 0;               ///< White over the picture, 0 to 1.
         float glitch = 0;
+        float colorSplit = 0;
         float brightness = 1.0f;
+        bool hold = false;             ///< Show the incoming shot's first picture (hit-stop).
+        float slash = -1.0f;           ///< Where a slash wipe's band is, 0 to 1 across the frame; negative: none.
     };
 
     /// Where `frame` is within a transition: 0 at its start, 0.5 at the cut,
@@ -629,6 +742,24 @@ private:
             case TransitionType::Flash: look.flash = outgoing ? eased * 0.85f : nearCut * nearCut * nearCut; break;
             case TransitionType::Glitch: look.glitch = nearCut; break;
             case TransitionType::DipToBlack: look.brightness = 1.0f - nearCut; break;
+            case TransitionType::SlashWipe: look.slash = p; break;
+            case TransitionType::Shake:
+                if (!outgoing) {
+                    // A hard jolt that dies away, never the same twice in a row.
+                    const float strength = 0.035f * (1.0f - p) * 2.0f;
+                    const auto offset = static_cast<float>(frame - cutFrame);
+                    look.slideX = strength * std::sin(offset * 2.7f + 0.5f);
+                    look.slideY = strength * 0.7f * std::sin(offset * 3.9f + 1.7f);
+                    look.zoom = 1.0f + strength;
+                }
+                break;
+            case TransitionType::RgbSplit: look.colorSplit = nearCut; break;
+            case TransitionType::HitStop:
+                if (!outgoing) {
+                    look.hold = true;
+                    if (frame == cutFrame) look.flash = 1.0f;
+                }
+                break;
             case TransitionType::Cut: break;
         }
         return look;
@@ -996,11 +1127,12 @@ private:
     }
 
     /// A picture loaded the first time it is shown; one that cannot be read is reported once.
-    const GpuImage& loadPicture(const std::filesystem::path& file, const char* what) {
-        auto found = pictures_.find(file);
-        if (found == pictures_.end()) {
+    const GpuImage& loadPicture(const std::filesystem::path& file, const char* what, bool soften = false) {
+        auto& cache = soften ? softPictures_ : pictures_;
+        auto found = cache.find(file);
+        if (found == cache.end()) {
             bool transparent = false;
-            found = pictures_.emplace(file, loadLogo(file, what, transparent)).first;
+            found = cache.emplace(file, loadLogo(file, what, transparent, soften)).first;
         }
         return found->second;
     }
@@ -1012,6 +1144,8 @@ private:
         const float local = static_cast<float>(frame - overlay.timelineFrame) + 1.0f;
         const float leaving = ease(static_cast<float>(overlay.endFrame() - frame) / std::max(1.0f, fps * 0.15f));
         compositor_.drawFill({0, 0, w, h}, {0, 0, 0, 0.7f * opacity});
+        // A white hit as the logo lands.
+        if (const float flash = 1.0f - local / (fps * 0.1f); flash > 0.0f) compositor_.drawFill({0, 0, w, h}, {1, 1, 1, 0.7f * flash});
         const float t = local / (fps * 0.16f);
         const float slam = 1.0f + 0.5f * (1.0f - easeOut(t));
         const float alpha = std::min(1.0f, t * 3.0f) * leaving;
@@ -1029,51 +1163,143 @@ private:
         drawTextBlock(title, styleFor("title", 1.3 * overlay.scale), w / 2.0f, h * 0.42f, alpha, true, slam);
     }
 
-    /// The character's reveal: the portrait slides in at the spotlight's
-    /// opacity beside the name and the subtitle, over darkened footage.
+    /// The character's reveal, in the spotlight's style: the portrait (at
+    /// its opacity, with a glow in the accent color) beside the name and the
+    /// subtitle. Slash: a slanted band sweeps across. Strip: a band opens from
+    /// a line. Freeze: the picture stops and loses its color (see compose).
+    /// Torn: a dark sheet tears in from the side with the words on it.
     void drawCharacterCard(const Overlay& overlay, std::int64_t frame, float opacity) {
         const float fps = static_cast<float>(project_.frameRate.perSecond());
         const float w = static_cast<float>(width_), h = static_cast<float>(height_);
         const float local = static_cast<float>(frame - overlay.timelineFrame) + 1.0f;
         const float leaving = ease(static_cast<float>(overlay.endFrame() - frame) / std::max(1.0f, fps * 0.2f));
         const float arrive = easeOut(local / (fps * 0.35f));
+        const float quick = easeOut(local / (fps * 0.22f));
         const Box safe = safeArea();
         const bool tall = h > w;
-        compositor_.drawFill({0, 0, w, h}, {0, 0, 0, 0.45f * opacity});
-        // A band in the accent color sweeps across behind the character.
-        // Tall frames: the portrait above, the band with the words below it.
+        const RevealStyle style = project_.spotlight.reveal;
+        const RgbaF accent = toRgba(brand_.primary, leaving);
+        compositor_.drawFill({0, 0, w, h}, {0, 0, 0, (style == RevealStyle::Freeze ? 0.2f : 0.45f) * opacity});
+
+        // Where things go: tall frames stack the portrait over the words;
+        // wide ones put the portrait on the left and the words on the right.
         const float bandHeight = h * (tall ? 0.18f : 0.46f);
         const float bandY = tall ? h * 0.54f : (h - bandHeight) / 2.0f;
-        compositor_.drawFill({0, std::round(bandY), w * arrive, std::round(bandHeight)}, toRgba(brand_.primary, 0.55f * leaving));
-        float textX = w / 2.0f;
-        float textWidth = static_cast<float>(safe.width);
-        if (!overlay.file.empty()) {
-            const GpuImage& portrait = loadPicture(overlay.file, "Portrait");
-            if (portrait.valid()) {
-                const float iw = static_cast<float>(portrait.width), ih = static_cast<float>(portrait.height);
-                const float boxH = tall ? h * 0.42f : static_cast<float>(safe.height) * 0.92f;
-                const float boxW = tall ? static_cast<float>(safe.width) * 0.9f : static_cast<float>(safe.width) * 0.45f;
-                const float fit = std::min(boxW / iw, boxH / ih);
-                const float dw = iw * fit, dh = ih * fit;
-                const float slide = (1.0f - arrive) * w * 0.25f;
-                const float x = tall ? (w - dw) / 2.0f : static_cast<float>(safe.x) + boxW / 2.0f - dw / 2.0f - slide;
-                const float y = tall ? h * 0.53f - dh + (1.0f - arrive) * h * 0.05f : (h - dh) / 2.0f;
-                compositor_.drawImage(portrait, {0, 0, iw, ih}, {std::round(x), std::round(y), dw, dh}, ImageFilter::Smooth,
-                                      static_cast<float>(project_.spotlight.portraitOpacity) * leaving * std::min(1.0f, arrive * 1.5f));
-                if (!tall) {
-                    // The words take the rest of the width, beside the portrait.
-                    textWidth = static_cast<float>(safe.width) - boxW - 40.0f * unit_;
-                    textX = static_cast<float>(safe.x + safe.width) - textWidth / 2.0f;
+        const float portraitBoxW = tall ? static_cast<float>(safe.width) * 0.9f : static_cast<float>(safe.width) * 0.45f;
+        const float portraitBoxH = tall ? h * 0.42f : static_cast<float>(safe.height) * 0.92f;
+        float textWidth = tall ? static_cast<float>(safe.width) : static_cast<float>(safe.width) - portraitBoxW - 40.0f * unit_;
+        float textX = tall ? w / 2.0f : static_cast<float>(safe.x + safe.width) - textWidth / 2.0f;
+        const float textCenterY = tall ? bandY + bandHeight * 0.5f : h * 0.5f;
+
+        switch (style) {
+            case RevealStyle::Slash: {
+                // A band at fifteen degrees, sweeping in from the left behind a white edge.
+                const float slope = -0.268f;
+                const float centerY = textCenterY;
+                const auto edge = [&](float x, float offset) { return centerY + (x - w / 2.0f) * slope + offset; };
+                const float left = -0.1f * w, right = left + 1.2f * w * arrive;
+                const float half = bandHeight * 0.5f;
+                const float band[8] = {left, edge(left, -half), right, edge(right, -half), right, edge(right, half), left, edge(left, half)};
+                compositor_.drawShape(band, {accent.r, accent.g, accent.b, 0.75f * leaving});
+                const float lead = left + 1.2f * w * quick, stripe = std::max(3.0f, bandHeight * 0.05f);
+                const float edgeLine[8] = {left, edge(left, -half - stripe * 2), lead, edge(lead, -half - stripe * 2), lead, edge(lead, -half - stripe),
+                                           left, edge(left, -half - stripe)};
+                compositor_.drawShape(edgeLine, {1, 1, 1, 0.9f * leaving});
+                break;
+            }
+            case RevealStyle::Strip: {
+                // A band opens upward and downward from a bright line.
+                const float open = bandHeight * arrive;
+                const float top = textCenterY - open / 2.0f, line = std::max(2.0f, 4.0f * unit_);
+                compositor_.drawFill({0, std::round(top), w, std::round(open)}, {accent.r, accent.g, accent.b, 0.7f * leaving});
+                compositor_.drawFill({0, std::round(top - line), w * quick, line}, {1, 1, 1, 0.9f * leaving});
+                compositor_.drawFill({w * (1.0f - quick), std::round(top + open), w * quick, line}, {1, 1, 1, 0.9f * leaving});
+                break;
+            }
+            case RevealStyle::Freeze: {
+                // A white flash as the picture stops.
+                const float flash = std::max(0.0f, 1.0f - local / (fps * 0.12f));
+                if (flash > 0.0f) compositor_.drawFill({0, 0, w, h}, {1, 1, 1, 0.8f * flash});
+                break;
+            }
+            case RevealStyle::Torn: {
+                // A dark sheet with a ragged edge, torn in from the right (from below in tall frames).
+                const float travel = 1.0f - arrive;
+                const int teeth = 24;
+                const float edgeAt = tall ? h * 0.52f + travel * h * 0.48f : static_cast<float>(safe.x) + portraitBoxW + 0.04f * w + travel * w * 0.55f;
+                const float span = tall ? w : h;
+                const float depth = 0.05f * (tall ? h : w);
+                // A fixed ragged pattern: deep and shallow points in turn, each a little different.
+                const auto reach = [](int i) { return (i % 2 == 0 ? 0.15f : 0.65f) + 0.35f * static_cast<float>((i * 7919) % 11) / 10.0f; };
+                for (int i = 0; i < teeth; ++i) {
+                    const float a = reach(i), b = reach(i + 1);
+                    const float s0 = span * static_cast<float>(i) / teeth, s1 = span * static_cast<float>(i + 1) / teeth;
+                    const float e0 = edgeAt - depth * a, e1 = edgeAt - depth * b;
+                    const float far = tall ? h : w;
+                    const float strip = std::max(3.0f, 6.0f * unit_);
+                    if (tall) {
+                        const float accentPiece[8] = {s0, e0 - strip, s1, e1 - strip, s1, e1, s0, e0};
+                        compositor_.drawShape(accentPiece, accent);
+                        const float sheet[8] = {s0, e0, s1, e1, s1, far, s0, far};
+                        compositor_.drawShape(sheet, {0.05f, 0.05f, 0.06f, 0.92f * leaving});
+                    } else {
+                        const float accentPiece[8] = {e0 - strip, s0, e0, s0, e1, s1, e1 - strip, s1};
+                        compositor_.drawShape(accentPiece, accent);
+                        const float sheet[8] = {e0, s0, far, s0, far, s1, e1, s1};
+                        compositor_.drawShape(sheet, {0.05f, 0.05f, 0.06f, 0.92f * leaving});
+                    }
                 }
+                // The words ride on the sheet.
+                if (tall) {
+                    textX = w / 2.0f;
+                } else {
+                    textWidth = std::min(textWidth, w - edgeAt - static_cast<float>(width_ - safe.x - safe.width) - 30.0f * unit_);
+                    textX = edgeAt + 30.0f * unit_ + textWidth / 2.0f;
+                }
+                break;
             }
         }
+
+        // The portrait, with a glow in the accent color behind it.
+        if (!overlay.file.empty()) {
+            const GpuImage& portrait = loadPicture(overlay.file, "Portrait", true);
+            if (portrait.valid()) {
+                const float iw = static_cast<float>(portrait.width), ih = static_cast<float>(portrait.height);
+                const float fit = std::min(portraitBoxW / iw, portraitBoxH / ih);
+                float pop = 1.0f, slideX = 0.0f, slideY = 0.0f;
+                switch (style) {
+                    case RevealStyle::Slash: slideX = -(1.0f - arrive) * w * 0.25f, slideY = (1.0f - arrive) * w * 0.25f * 0.268f; break;
+                    case RevealStyle::Strip: slideY = (1.0f - arrive) * h * 0.04f; break;
+                    case RevealStyle::Freeze: pop = 1.0f + 0.15f * (1.0f - quick); break;
+                    case RevealStyle::Torn: slideX = tall ? 0.0f : -(1.0f - arrive) * w * 0.15f; break;
+                }
+                const float dw = iw * fit * pop, dh = ih * fit * pop;
+                const float cx = (tall ? w / 2.0f : static_cast<float>(safe.x) + portraitBoxW / 2.0f) + slideX;
+                const float cy = (tall ? h * 0.53f - ih * fit / 2.0f : h / 2.0f) + slideY;
+                const float alpha = static_cast<float>(project_.spotlight.portraitOpacity) * leaving * std::min(1.0f, arrive * 1.5f);
+                ImageEffect glow;
+                glow.tint = toRgba(brand_.primary, 1.0f);
+                for (const float grow : {1.09f, 1.05f, 1.025f}) {
+                    compositor_.drawImage(portrait, {0, 0, iw, ih}, {cx - dw * grow / 2.0f, cy - dh * grow / 2.0f, dw * grow, dh * grow},
+                                          ImageFilter::Smooth, 0.22f * alpha, 1.0f, glow);
+                }
+                compositor_.drawImage(portrait, {0, 0, iw, ih}, {std::round(cx - dw / 2.0f), std::round(cy - dh / 2.0f), dw, dh}, ImageFilter::Smooth, alpha);
+            } else if (!tall) {
+                textWidth = static_cast<float>(safe.width);
+                textX = w / 2.0f;
+            }
+        } else if (!tall && style != RevealStyle::Torn) {
+            textWidth = static_cast<float>(safe.width);
+            textX = w / 2.0f;
+        }
+
         // A style for `content` no wider than the room beside the portrait.
         const auto fitted = [&](const std::string& content, const char* name, double scale) {
-            Style style = styleFor(name, scale);
-            if (const TextEntry* entry = text(content, style); entry && entry->metrics.blockWidth > textWidth) {
-                style = styleFor(name, scale * textWidth / entry->metrics.blockWidth);
+            Style fit = styleFor(name, scale);
+            if (const TextEntry* entry = text(content, fit); entry && entry->metrics.blockWidth > textWidth) {
+                fit = styleFor(name, scale * textWidth / entry->metrics.blockWidth);
             }
-            return style;
+            return fit;
         };
         const float textIn = std::clamp(easeOut((local - fps * 0.12f) / (fps * 0.25f)), 0.0f, 1.0f);
         const std::string name = upper(overlay.text);
@@ -1086,13 +1312,13 @@ private:
         const float nameHeight = nameEntry ? nameEntry->metrics.blockHeight : 0.0f;
         const float subtitleHeight = subtitleEntry ? subtitleEntry->metrics.blockHeight : 0.0f;
         const float gap = nameEntry && subtitleEntry ? 12.0f * unit_ : 0.0f;
-        const float centerY = tall ? bandY + bandHeight * 0.5f : h * 0.5f;
-        float top = centerY - (nameHeight + gap + subtitleHeight) / 2.0f;
+        float top = textCenterY - (nameHeight + gap + subtitleHeight) / 2.0f;
+        const float textSlide = style == RevealStyle::Slash ? (1.0f - textIn) * w * 0.08f : 0.0f;
         if (nameEntry) {
-            drawTextBlock(name, nameStyle, textX, top, textIn * leaving, false, 1.0f + 0.4f * (1.0f - textIn));
+            drawTextBlock(name, nameStyle, textX + textSlide, top, textIn * leaving, false, 1.0f + 0.4f * (1.0f - textIn));
             top += nameHeight + gap;
         }
-        if (subtitleEntry) drawTextBlock(subtitle, subtitleStyle, textX, top, textIn * leaving, false);
+        if (subtitleEntry) drawTextBlock(subtitle, subtitleStyle, textX - textSlide, top, textIn * leaving, false);
     }
 
     /// The studio's logo filling the frame. It appears at once (it opens the
@@ -1137,12 +1363,138 @@ private:
         }
     }
 
+    /// Where the end card's links go. Landscape puts the QR codes in a column
+    /// to the right of the title; a square frame puts them under the button;
+    /// a tall (phone) video has no room for a code worth scanning, and is
+    /// watched on the phone that would scan it, so it shows the short
+    /// address and "Link in description" instead.
+    struct EndCardLinks {
+        std::vector<const Link*> codes;     ///< Shown as QR codes.
+        std::vector<const Link*> addresses; ///< Shown as typed addresses (tall frames).
+        float columnCenter = 0, columnWidth = 0;  ///< The title, button and studio.
+        float beside = 0;       ///< Width of the QR column to the right; 0 if none.
+        float underButton = 0;  ///< Height taken under the button.
+        float codeSide = 0;     ///< Each QR code, quiet zone included.
+        float labelSize = 0;
+    };
+
+    EndCardLinks endCardLinks(const Box& safe) {
+        EndCardLinks out;
+        out.columnCenter = static_cast<float>(safe.x + safe.width / 2.0);
+        out.columnWidth = static_cast<float>(safe.width);
+        const bool tall = height_ * 5 > width_ * 6;
+        const bool wide = width_ * 5 > height_ * 6;
+        for (const Link& link : project_.links) {
+            if (link.url.empty()) continue;
+            if (tall) {
+                if (out.addresses.size() < 2) out.addresses.push_back(&link);
+            } else if (link.qr && out.codes.size() < 2) {
+                if (media::qrCodeSize(fullAddress(link.url)) == 0) {
+                    if (warnedLinks_.insert(link.url).second) report_.warnings.push_back("Link too long for a QR code: " + link.url);
+                    continue;
+                }
+                out.codes.push_back(&link);
+            }
+        }
+        const auto safeW = static_cast<float>(safe.width), safeH = static_cast<float>(safe.height);
+        out.labelSize = styleFor("small", 0.8).text.size;
+        if (!out.codes.empty() && wide) {
+            // One code takes 42 % of the height; two sit side by side at 30 %.
+            const bool two = out.codes.size() > 1;
+            out.codeSide = std::min(safeH * (two ? 0.30f : 0.42f), safeW * (two ? 0.17f : 0.30f));
+            out.beside = out.codeSide * (two ? 2.25f : 1.0f) + 40.0f * unit_;
+            out.columnWidth = safeW - out.beside - 40.0f * unit_;
+            out.columnCenter = static_cast<float>(safe.x) + out.columnWidth / 2.0f;
+        } else if (!out.codes.empty()) {
+            out.codeSide = std::min(safeH * 0.24f, safeW * (out.codes.size() > 1 ? 0.36f : 0.5f));
+            out.underButton = 36.0f * unit_ + out.codeSide + out.labelSize * 1.6f;
+        } else if (!out.addresses.empty()) {
+            const float line = styleFor("small", 1.0).text.size * 1.35f;
+            out.underButton = 36.0f * unit_ + line * static_cast<float>(out.addresses.size()) + out.labelSize * 1.5f;
+        }
+        return out;
+    }
+
+    const GpuImage& qrImage(const std::string& url) {
+        auto found = qrImages_.find(url);
+        if (found == qrImages_.end()) {
+            const media::Image image = media::makeQrCode(fullAddress(url), 1);
+            GpuImage gpu;
+            if (!image.empty()) {
+                gpu = compositor_.createImage(image.width, image.height);
+                compositor_.updateImage(gpu, image);
+            }
+            found = qrImages_.emplace(url, gpu).first;
+        }
+        return found->second;
+    }
+
+    void drawEndCardLinks(const EndCardLinks& links, std::int64_t cardFrame, float top) {
+        const float fps = static_cast<float>(project_.frameRate.perSecond());
+        const float arrive = easeOut((static_cast<float>(cardFrame) - fps * 0.45f) / (fps * 0.4f));
+        if (arrive <= 0.0f) return;
+        const float alpha = std::min(1.0f, arrive * 1.5f);
+        Style label = styleFor("small", 0.8);
+        label.text.tracking = 60.0f;
+        if (!links.addresses.empty()) {
+            Style address = styleFor("small", 1.0);
+            float y = top + 36.0f * unit_;
+            for (const Link* link : links.addresses) {
+                // A long address is set smaller rather than run off the frame.
+                const std::string words = shortAddress(link->url);
+                Style fitted = address;
+                std::string error;
+                const float wide = rasterizer_.measure(words, fitted.text, error);
+                if (wide > links.columnWidth * 0.94f) fitted.text.size *= links.columnWidth * 0.94f / wide;
+                drawTextBlock(words, fitted, links.columnCenter, y, alpha, false);
+                y += address.text.size * 1.35f;
+            }
+            label.fill.a *= 0.75f;
+            drawTextBlock(upper("Link in description"), label, links.columnCenter, y + label.text.size * 0.2f, alpha, false);
+            return;
+        }
+        if (links.codes.empty()) return;
+        const Box safe = safeArea();
+        const float side = links.codeSide;
+        const float gap = side * 0.25f;
+        const float rowWidth = side * static_cast<float>(links.codes.size()) + gap * static_cast<float>(links.codes.size() - 1);
+        float x = 0, y = 0;
+        if (links.beside > 0.0f) {
+            // The QR column, centered on the right of the safe area.
+            const float right = static_cast<float>(safe.x + safe.width);
+            x = std::min(right - links.beside / 2.0f - rowWidth / 2.0f, right - rowWidth);
+            const float block = side + links.labelSize * 1.6f;
+            y = static_cast<float>(safe.y) + (static_cast<float>(safe.height) - block) / 2.0f;
+        } else {
+            x = links.columnCenter - rowWidth / 2.0f;
+            y = top + 36.0f * unit_;
+        }
+        // Scales up into place; a soft shadow lifts the white panel off the footage.
+        const float grow = 0.85f + 0.15f * arrive;
+        for (const Link* link : links.codes) {
+            const GpuImage& code = qrImage(link->url);
+            if (code.valid()) {
+                const float shown = side * grow;
+                const float cx = x + side / 2.0f, cy = y + side / 2.0f;
+                const float pad = side * 0.03f;
+                compositor_.drawFill({cx - shown / 2 - pad, cy - shown / 2 + pad * 2, shown + pad * 2, shown + pad * 2}, {0, 0, 0, 0.35f * alpha});
+                compositor_.drawImage(code, {0, 0, static_cast<float>(code.width), static_cast<float>(code.height)},
+                                      {std::round(cx - shown / 2), std::round(cy - shown / 2), std::round(shown), std::round(shown)},
+                                      ImageFilter::PixelSharp, alpha);
+            }
+            drawTextBlock(upper(link->label.empty() ? shortAddress(link->url) : link->label), label, x + side / 2.0f,
+                          y + side + links.labelSize * 0.45f, alpha, false);
+            x += side + gap;
+        }
+    }
+
     void drawEndCard(std::int64_t cardFrame) {
         const float fps = static_cast<float>(project_.frameRate.perSecond());
         const float w = static_cast<float>(width_), h = static_cast<float>(height_);
         const float appear = ease(static_cast<float>(cardFrame + 1) / (fps * 0.30f));
         const Box safe = safeArea();
-        const auto safeWidth = static_cast<float>(safe.width);
+        const EndCardLinks links = endCardLinks(safe);
+        const float safeWidth = links.columnWidth;
 
         // Backdrop: the last picture of the edit, blurred and darkened, so the
         // card belongs to the footage instead of cutting to a blank slide.
@@ -1179,7 +1531,7 @@ private:
                                  toRgba(brand_.primary, 0.38f * t * t * appear));
         }
 
-        const float centerX = static_cast<float>(safe.x + safe.width / 2.0);
+        const float centerX = links.columnCenter;
         // --- the title: the logo if there is one, otherwise set in type ----
         // Measure the whole stack (title, rule, button, studio) first, shrink
         // the title if the frame is too short for it, and center the stack
@@ -1189,7 +1541,7 @@ private:
         const float studioHeight = studioMark ? 100.0f * unit_ : !brand_.studioName.empty() ? 34.0f * 0.85f * 1.3f * unit_ : 0.0f;
         const float studioGap = studioHeight > 0.0f ? 52.0f * unit_ : 0.0f;
         const float slabNominal = 34.0f * 1.55f * unit_ * (1.25f + 1.1f);
-        const float belowTitle = (26.0f + 6.0f + 44.0f) * unit_ + slabNominal + studioGap + studioHeight;
+        const float belowTitle = (26.0f + 6.0f + 44.0f) * unit_ + slabNominal + links.underButton + studioGap + studioHeight;
         const float available = static_cast<float>(safe.height);
         // A long title reads better on two lines: split at a colon, but only
         // where the frame is not wide (landscape has room for one line).
@@ -1203,7 +1555,7 @@ private:
             // picture itself and takes all the room there is.
             logoHeight = (keyArt ? 2000.0f : 360.0f) * unit_;
             logoWidth = logoHeight * static_cast<float>(gameLogo_.width) / static_cast<float>(gameLogo_.height);
-            const float fit = std::min({1.0f, (keyArt ? w : safeWidth) / logoWidth, (available - belowTitle) / logoHeight});
+            const float fit = std::min({1.0f, (keyArt && links.beside == 0.0f ? w : safeWidth) / logoWidth, (available - belowTitle) / logoHeight});
             logoHeight *= std::max(fit, 0.2f);
             logoWidth *= std::max(fit, 0.2f);
             titleHeight = logoHeight;
@@ -1251,7 +1603,8 @@ private:
         const float ruleWidth = std::min(titleWidth * 0.8f, safeWidth) * rule, ruleHeight = std::max(2.0f, std::round(6.0f * unit_));
         compositor_.drawFill({std::round(centerX - ruleWidth / 2), std::round(y), ruleWidth, ruleHeight}, toRgba(brand_.primary));
         y += ruleHeight + 44.0f * unit_;
-        const float studioTop = y + slabNominal + studioGap;
+        const float linksTop = y + slabNominal;
+        const float studioTop = linksTop + links.underButton + studioGap;
 
         // --- the call to action: dark type on a solid slab, like a button ----
         const int ctaIndex = cut_->endCard.callToAction >= 0 &&
@@ -1287,6 +1640,8 @@ private:
             }
         }
 
+        drawEndCardLinks(links, cardFrame, linksTop);
+
         // --- the studio, small and widely spaced, at the foot ----
         const float late = ease((static_cast<float>(cardFrame) - fps * 0.5f) / (fps * 0.4f));
         if (studioMark) {
@@ -1318,6 +1673,13 @@ private:
     std::map<std::string, SourcePlayer> players_;
     std::map<TextKey, TextEntry> texts_;
     std::unique_ptr<media::AudioReader> music_;
+    struct PieceReader {
+        std::unique_ptr<media::AudioReader> reader;
+        std::int64_t next = -1;  ///< The joined-music sample the reader is at; -1 if unknown.
+    };
+    std::vector<MusicPiece> planSeen_;
+    std::vector<PieceReader> pieces_;
+    std::vector<float> pieceScratch_;
     GpuImage studioLogo_, gameLogo_, endCardBackground_, studioCardBackground_;
     bool studioLogoTransparent_ = false, gameLogoTransparent_ = false;
     std::vector<float> scratch_;
@@ -1328,6 +1690,9 @@ private:
     std::int64_t nextAudioFrame_ = -1;
     std::vector<float> musicMix_, effectsMix_;
     std::map<std::filesystem::path, GpuImage> pictures_;
+    std::map<std::string, GpuImage> qrImages_;
+    std::set<std::string> warnedLinks_;
+    std::map<std::filesystem::path, GpuImage> softPictures_;  // portraits: whole pictures with faded edges
     struct ExtraSound {
         std::unique_ptr<media::AudioReader> reader;
         bool tried = false;

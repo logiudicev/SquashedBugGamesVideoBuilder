@@ -59,7 +59,7 @@ public:
     /// True while the picture changes without the user doing anything
     /// (playback, an edit being built, an export running). Otherwise the
     /// window only needs redrawing when something is clicked or typed.
-    [[nodiscard]] bool animating() const { return playing_ || autoEditWanted_ || choicesRemake_ || cardsRemake_ || autoEdit_.running.load() || exports_.busy(); }
+    [[nodiscard]] bool animating() const { return playing_ || markerPlaying_ || autoEditWanted_ || choicesRemake_ || cardsRemake_ || spotlightRemake_ || autoEdit_.running.load() || exports_.busy(); }
 
     [[nodiscard]] const BrandConfig* brand() const { return brand_.ok() ? &*brand_.config : nullptr; }
     [[nodiscard]] std::string windowTitle() const;
@@ -212,6 +212,8 @@ private:
         std::vector<ProjectSource> sourcesAtStart;
         std::filesystem::path musicAtStart;
         std::vector<Clip> clipsAtStart;
+        ProjectMode modeAtStart = ProjectMode::Trailer;
+        Spotlight spotlightAtStart;
         analysis::HudSuggestion hud;                    // what the worker found, if it looked
         std::vector<std::filesystem::path> hudLooked;   // the captures it looked through
     };
@@ -268,6 +270,28 @@ private:
     void makePanel();          // the simple screen's one panel: footage, the edit, export
     void exportBody();         // formats, the Export button and the list of exports
     std::map<std::string, media::ProbeResult> probes_;
+
+    // Character spotlight (SpotlightPanel.cpp)
+    void modePicker();          // what the project makes: a trailer or a spotlight
+    void spotlightSetup();      // the character, the moves and their clips, the rhythm
+    void linksEditor();         // the end card's links: QR codes, or addresses in 9:16
+    void moreMusicEditor();     // songs that follow the first; the last loops
+    void keepEndCardForSpotlight(float seconds);  // a spotlight's next build keeps this length
+    void spotlightPanel();      // the full editor's window for the same
+    void changeSpotlight(const Spotlight& spotlight, bool coalesce);
+    [[nodiscard]] bool spotlightReady() const;  // not a spotlight, or one with a clip to show
+    void openMarker(const std::string& moveId, const std::string& sourceId);
+    void markerWindow();        // play a capture, mark a move's clip with I and O
+    bool spotlightRemake_ = false;  // the spotlight changed: make it again once typing stops
+    bool showMarker_ = false, markerFocused_ = false, markerPlaying_ = false;
+    std::string markerMove_, markerSource_;
+    std::optional<Time> markIn_, markOut_, markerSeekTo_;
+    Project markerProject_;     // the capture alone, for the marking window's renderer
+    std::unique_ptr<CutRenderer> markerRenderer_;
+    std::string markerRendererSource_, markerError_;
+    ProjectSource markerShownSource_;
+    std::int64_t markerFrame_ = 0, markerTotal_ = 0, markerPlayFrom_ = 0;
+    std::uint64_t markerPlayTicks_ = 0;
 };
 
 }  // namespace tbr

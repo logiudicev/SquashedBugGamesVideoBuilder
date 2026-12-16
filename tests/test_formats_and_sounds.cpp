@@ -224,7 +224,7 @@ TEST_CASE("any sound can be put on the timeline and travels with the project", "
     // The automatic editor replaces the shots but leaves the user's sounds alone.
     Cut rolled = session.cut();
     rolled.audioClips.clear();
-    REQUIRE(session.applyAutoEdit(rolled, Time{}, 7));
+    REQUIRE(session.applyAutoEdit(rolled, Time{}, 7, {}));
     REQUIRE(session.cut().audioClips.size() == 1);
     CHECK(session.cut().audioClips.front().timelineFrame == 60);
 
@@ -264,7 +264,7 @@ TEST_CASE("sound effects are placed, moved and removed by hand", "[project][soun
     // An automatic effect that is moved becomes the user's.
     Cut cut = session.cut();
     cut.soundEffects.push_back({"auto1", SfxKind::Whoosh, 40, 0.0, false});
-    REQUIRE(session.applyAutoEdit(cut, Time{}, 3));
+    REQUIRE(session.applyAutoEdit(cut, Time{}, 3, {}));
     SoundEffect moved = session.cut().soundEffects.back();
     REQUIRE_FALSE(moved.locked);
     moved.timelineFrame = 55;
@@ -350,7 +350,7 @@ TEST_CASE("a crop can follow its subject through a shot", "[project][framing]") 
     clip.durationFrames = 12;
     clip.framing["9:16"] = framing;
     cut.clips.push_back(clip);
-    REQUIRE(session.applyAutoEdit(cut, Time{}, 1));
+    REQUIRE(session.applyAutoEdit(cut, Time{}, 1, {}));
     REQUIRE_FALSE(session.saveAs(folder / "p.tbrproj"));
     const ProjectLoadResult loaded = loadProject(folder / "p.tbrproj");
     REQUIRE(loaded.ok());

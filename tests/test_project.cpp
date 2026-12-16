@@ -219,6 +219,10 @@ TEST_CASE("a character spotlight survives saving and loading unchanged", "[proje
     project.spotlight.beatSync = false;
     project.spotlight.cutSpeed = 2.0;
     project.spotlight.coldOpen = false;
+    project.spotlight.intensity = Intensity::Wild;
+    project.spotlight.look = SpotlightLook::Arcade;
+    project.spotlight.endCardSeconds = 10.5;
+    project.cuts.front().chapters = {{"Intro", 0}, {"Rising Slash", 720}, {"Finisher", 2400}};
     Move slash{"m1", "Rising Slash", 4.0, {}};
     slash.instances.push_back({"boss", Time{kTicksPerSecond * 3}, Time{kTicksPerSecond * 5 + 11}});
     slash.instances.push_back({"intro", Time{0}, Time{kTicksPerSecond}});
@@ -260,10 +264,53 @@ TEST_CASE("spotlight mistakes are reported", "[project][spotlight]") {
     CHECK_THAT(errorOf(R"({"schema_version":2,"spotlight":{"cut_speed":3}})"), ContainsSubstring("cut_speed"));
     CHECK_THAT(errorOf(R"({"schema_version":2,"spotlight":{"portrait_opacity":0.05}})"), ContainsSubstring("portrait_opacity"));
     CHECK_THAT(errorOf(R"({"schema_version":2,"spotlight":{"reveal":"spin"}})"), ContainsSubstring("reveal"));
+    CHECK_THAT(errorOf(R"({"schema_version":2,"spotlight":{"intensity":"mild"}})"), ContainsSubstring("intensity"));
+    CHECK_THAT(errorOf(R"({"schema_version":2,"spotlight":{"look":"sepia"}})"), ContainsSubstring("look"));
+    CHECK_THAT(errorOf(R"({"schema_version":2,"spotlight":{"end_card_seconds":45}})"), ContainsSubstring("end_card_seconds"));
+    CHECK_THAT(errorOf(R"({"schema_version":2,"cuts":[{"id":"c","chapters":[{"title":"A","frame":50},{"title":"B","frame":10}]}]})"),
+               ContainsSubstring("before the chapter before it"));
     CHECK_THAT(errorOf(R"({"schema_version":2,)" + sources + R"(,"spotlight":{"moves":[{"id":"m","instances":[{"source":"b","in_ticks":0,"out_ticks":10}]}]}})"),
                ContainsSubstring("source"));
     CHECK_THAT(errorOf(R"({"schema_version":2,)" + sources + R"(,"spotlight":{"moves":[{"id":"m","instances":[{"source":"a","in_ticks":10,"out_ticks":10}]}]}})"),
                ContainsSubstring("ends before it starts"));
     CHECK_THAT(errorOf(R"({"schema_version":2,"spotlight":{"moves":[{"id":"m"},{"id":"m"}]}})"), ContainsSubstring("m"));
-    CHECK_THAT(errorOf(R"({"schema_version":2,"links":[{"label":"x","url":""}]})"), ContainsSubstring("url"));
+}
+
+TEST_CASE("songs after the first, the crossfade and the music plan round trip", "[project][music]") {
+    const fs::path dir = fs::temp_directory_path() / "tbr_music_plan";
+    Project project = sample(dir);
+    project.music = dir / "music" / "one.mp3";
+    project.moreMusic = {dir / "music" / "two.mp3", dir / "three.wav"};
+    project.musicCrossfadeSeconds = 1.25;
+    project.musicPlan = {{0, Time{}, Time{}, Time::fromSeconds(60)},
+                         {1, Time::fromSecondsRounded(0.9), Time::fromSeconds(60), Time::fromSeconds(88)},
+                         {2, Time{}, Time::fromSeconds(148), Time::fromSeconds(30)}};
+    REQUIRE(validateProject(project).empty());
+    const std::string text = projectToJson(project, dir);
+    CHECK(text.find("music/two.mp3") != std::string::npos);
+    const ProjectLoadResult loaded = parseProject(text, dir);
+    REQUIRE(loaded.project);
+    CHECK(loaded.project->moreMusic == project.moreMusic);
+    CHECK(loaded.project->musicCrossfadeSeconds == 1.25);
+    CHECK(loaded.project->musicPlan == project.musicPlan);
+}
+
+TEST_CASE("a broken music plan is refused", "[project][music]") {
+    const std::string music = R"("music":{"file":"a.mp3")";
+    CHECK_THAT(errorOf(R"({"schema_version":2,)" + music + R"(,"plan":[{"track":1,"at_ticks":0,"length_ticks":10}]}})"), ContainsSubstring("track"));
+    CHECK_THAT(errorOf(R"({"schema_version":2,)" + music + R"(,"plan":[{"track":0,"at_ticks":5,"length_ticks":10}]}})"), ContainsSubstring("start at zero"));
+    CHECK_THAT(errorOf(R"({"schema_version":2,)" + music +
+                       R"(,"plan":[{"track":0,"at_ticks":0,"length_ticks":10},{"track":0,"at_ticks":11,"length_ticks":10}]}})"),
+               ContainsSubstring("where the piece before it ends"));
+    CHECK_THAT(errorOf(R"({"schema_version":2,)" + music + R"(,"crossfade_seconds":9}})"), ContainsSubstring("crossfade_seconds"));
+    CHECK_THAT(errorOf(R"({"schema_version":2,"music":{"file":"","then":[{"file":"b.mp3"}]}})"), ContainsSubstring("first song"));
+}
+
+TEST_CASE("a link still being typed is kept", "[project][spotlight]") {
+    // The editor adds a link before its address is typed; the project keeps it.
+    auto result = parseProject(R"({"schema_version":2,"links":[{"label":"Wishlist","url":""}]})", fs::temp_directory_path());
+    REQUIRE(result.project);
+    REQUIRE(result.project->links.size() == 1);
+    CHECK(result.project->links[0].url.empty());
+    CHECK(validateProject(*result.project).empty());
 }

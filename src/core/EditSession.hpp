@@ -112,7 +112,7 @@ public:
 
     /// Replaces the current cut with an automatically made one, and sets where
     /// the music starts and the seed that made it. One undo step.
-    bool applyAutoEdit(const Cut& cut, Time musicIn, std::uint64_t seed);
+    bool applyAutoEdit(const Cut& cut, Time musicIn, std::uint64_t seed, const std::vector<MusicPiece>& musicPlan);
 
     bool setEndCard(const EndCard& endCard, bool coalesce = false);
     bool setMusic(const std::filesystem::path& file, double gainDb, Time musicIn, bool coalesce = false);
@@ -127,6 +127,9 @@ public:
     /// Which parts of the sound track are silenced.
     bool setMuted(const MixMutes& muted);
     bool setMusicCredit(const MusicCredit& credit, bool coalesce = false);
+    /// The songs after the first; the last loops. Clears the music plan (the next automatic edit makes a new one).
+    bool setMoreMusic(const std::vector<std::filesystem::path>& files);
+    bool setMusicCrossfade(double seconds, bool coalesce = false);
     /// Hides a HUD that was found automatically: every capture without a
     /// trim or blur patch of its own gets these. One undo step. Returns how
     /// many captures changed.

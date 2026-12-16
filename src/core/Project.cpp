@@ -41,6 +41,8 @@ constexpr Name<OverlayKind> kOverlayKinds[] = {
 constexpr Name<ProjectMode> kModes[] = {{ProjectMode::Trailer, "trailer"}, {ProjectMode::Spotlight, "spotlight"}, {ProjectMode::DevLog, "devlog"}};
 constexpr Name<RevealStyle> kReveals[] = {
     {RevealStyle::Slash, "slash"}, {RevealStyle::Strip, "strip"}, {RevealStyle::Freeze, "freeze"}, {RevealStyle::Torn, "torn"}};
+constexpr Name<Intensity> kIntensities[] = {{Intensity::Calm, "calm"}, {Intensity::Punchy, "punchy"}, {Intensity::Wild, "wild"}};
+constexpr Name<SpotlightLook> kLooks[] = {{SpotlightLook::Clean, "clean"}, {SpotlightLook::Metal, "metal"}, {SpotlightLook::Arcade, "arcade"}};
 constexpr Name<Anchor> kAnchors[] = {
     {Anchor::TopLeft, "top_left"},       {Anchor::Top, "top"},       {Anchor::TopRight, "top_right"},
     {Anchor::Left, "left"},              {Anchor::Center, "center"}, {Anchor::Right, "right"},
@@ -48,7 +50,9 @@ constexpr Name<Anchor> kAnchors[] = {
 constexpr Name<TransitionType> kTransitions[] = {
     {TransitionType::Cut, "cut"},           {TransitionType::WhipLeft, "whip_left"},   {TransitionType::WhipRight, "whip_right"},
     {TransitionType::WhipUp, "whip_up"},    {TransitionType::WhipDown, "whip_down"},   {TransitionType::ZoomPunch, "zoom_punch"},
-    {TransitionType::Flash, "flash"},       {TransitionType::Glitch, "glitch"},        {TransitionType::DipToBlack, "dip_to_black"}};
+    {TransitionType::Flash, "flash"},       {TransitionType::Glitch, "glitch"},        {TransitionType::DipToBlack, "dip_to_black"},
+    {TransitionType::SlashWipe, "slash_wipe"}, {TransitionType::Shake, "shake"},       {TransitionType::RgbSplit, "rgb_split"},
+    {TransitionType::HitStop, "hit_stop"}};
 constexpr Name<SfxKind> kSfxKinds[] = {{SfxKind::Whoosh, "whoosh"}, {SfxKind::Impact, "impact"}, {SfxKind::Riser, "riser"}};
 constexpr Name<TextAnimation> kTextAnimations[] = {
     {TextAnimation::Auto, "auto"}, {TextAnimation::Fade, "fade"}, {TextAnimation::Slam, "slam"}, {TextAnimation::Rise, "rise"},
@@ -210,6 +214,10 @@ Cut readCut(const Node& node, const fs::path& baseDir) {
         cut.endCard.durationFrames = card.integer("duration_frames", 1, kMaxFrames, 210);
         cut.endCard.callToAction = static_cast<int>(card.integer("call_to_action", -1, 1000, -1));
     }
+    node.each("chapters", [&](const Node& item) {
+        item.requireObject();
+        cut.chapters.push_back({item.string("title"), item.integer("frame", 0, kMaxFrames)});
+    });
     return cut;
 }
 
@@ -257,6 +265,20 @@ Project readProject(const Node& root, const fs::path& baseDir) {
         project.music = resolvePath(music.string("file", ""), baseDir);
         project.musicGainDb = music.number("gain_db", -96.0, 24.0, 0.0);
         project.musicIn = Time{music.integer("in_ticks", 0, kMaxTicks, 0)};
+        music.each("then", [&](const Node& item) {
+            item.requireObject();
+            project.moreMusic.push_back(resolvePath(item.string("file"), baseDir));
+        });
+        project.musicCrossfadeSeconds = music.number("crossfade_seconds", 0.0, 4.0, 0.5);
+        music.each("plan", [&](const Node& item) {
+            item.requireObject();
+            MusicPiece piece;
+            piece.track = static_cast<std::size_t>(item.integer("track", 0, static_cast<std::int64_t>(kMaxMoreMusic), 0));
+            piece.sourceIn = Time{item.integer("source_in_ticks", 0, kMaxTicks, 0)};
+            piece.at = Time{item.integer("at_ticks", 0, kMaxTicks)};
+            piece.length = Time{item.integer("length_ticks", 1, kMaxTicks)};
+            project.musicPlan.push_back(piece);
+        });
         if (music.has("credit")) {
             const Node credit = music.at("credit");
             credit.requireObject();
@@ -317,8 +339,7 @@ Project readProject(const Node& root, const fs::path& baseDir) {
         item.requireObject();
         Link link;
         link.label = item.string("label", "");
-        link.url = item.string("url");
-        if (link.url.empty()) item.at("url").fail("must not be empty");
+        link.url = item.string("url", "");
         link.qr = item.boolean("qr", true);
         project.links.push_back(std::move(link));
     });
@@ -330,11 +351,14 @@ Project readProject(const Node& root, const fs::path& baseDir) {
         spot.subtitle = node.string("subtitle", "");
         if (const std::string file = node.string("portrait", ""); !file.empty()) spot.portrait = resolvePath(file, baseDir);
         spot.portraitOpacity = node.number("portrait_opacity", 0.2, 1.0, 0.85);
+        spot.endCardSeconds = node.number("end_card_seconds", 1.0, 30.0, 8.0);
         spot.reveal = readEnum(node, "reveal", kReveals, RevealStyle::Slash);
         spot.beatSync = node.boolean("beat_sync", true);
         spot.cutSpeed = node.number("cut_speed", 0.5, 4.0, 1.0);
         if (!validCutSpeed(spot.cutSpeed)) node.at("cut_speed").fail("must be 0.5, 1, 2 or 4");
         spot.coldOpen = node.boolean("cold_open", true);
+        spot.intensity = readEnum(node, "intensity", kIntensities, Intensity::Punchy);
+        spot.look = readEnum(node, "look", kLooks, SpotlightLook::Clean);
         node.each("moves", [&](const Node& item) {
             item.requireObject();
             Move move;
@@ -383,6 +407,10 @@ double defaultTransitionSeconds(TransitionType type) {
         case TransitionType::Flash: return 0.17;
         case TransitionType::Glitch: return 0.20;
         case TransitionType::DipToBlack: return 0.40;
+        case TransitionType::SlashWipe: return 0.30;
+        case TransitionType::Shake: return 0.40;
+        case TransitionType::RgbSplit: return 0.25;
+        case TransitionType::HitStop: return 0.20;
     }
     return 0.0;
 }
@@ -421,6 +449,10 @@ const char* transitionLabel(TransitionType type) {
         case TransitionType::Flash: return "Flash";
         case TransitionType::Glitch: return "Glitch";
         case TransitionType::DipToBlack: return "Dip to black";
+        case TransitionType::SlashWipe: return "Slash wipe";
+        case TransitionType::Shake: return "Screen shake";
+        case TransitionType::RgbSplit: return "RGB split";
+        case TransitionType::HitStop: return "Hit-stop";
     }
     return "?";
 }
@@ -533,13 +565,29 @@ std::string validateProject(const Project& project) {
             }
         }
     }
-    if (project.links.size() > kMaxLinks) return "there may be at most " + std::to_string(kMaxLinks) + " links";
-    for (std::size_t i = 0; i < project.links.size(); ++i) {
-        if (project.links[i].url.empty()) return "links[" + std::to_string(i) + "].url must not be empty";
+    if (project.moreMusic.size() > kMaxMoreMusic) return "there may be at most " + std::to_string(kMaxMoreMusic) + " songs after the first";
+    if (!project.moreMusic.empty() && project.music.empty()) return "music.then needs a first song in music.file";
+    for (std::size_t i = 0; i < project.moreMusic.size(); ++i) {
+        if (project.moreMusic[i].empty()) return "music.then[" + std::to_string(i) + "].file must not be empty";
     }
+    if (!(project.musicCrossfadeSeconds >= 0.0 && project.musicCrossfadeSeconds <= 4.0)) return "music.crossfade_seconds must be between 0 and 4";
+    if (project.musicPlan.size() > kMaxMusicPieces) return "the music plan may have at most " + std::to_string(kMaxMusicPieces) + " pieces";
+    if (!project.musicPlan.empty() && project.music.empty()) return "music.plan needs music.file";
+    for (std::size_t i = 0; i < project.musicPlan.size(); ++i) {
+        const MusicPiece& piece = project.musicPlan[i];
+        const std::string where = "music.plan[" + std::to_string(i) + "]";
+        if (piece.track > project.moreMusic.size()) return where + ".track names a song that is not in the list";
+        if (piece.length <= Time{}) return where + ".length_ticks must be positive";
+        if (piece.at < Time{} || piece.sourceIn < Time{}) return where + " must not start before zero";
+        if (i == 0 && piece.at != Time{}) return where + " must start at zero";
+        if (i > 0 && piece.at != project.musicPlan[i - 1].end()) return where + " must start where the piece before it ends";
+    }
+    if (project.links.size() > kMaxLinks) return "there may be at most " + std::to_string(kMaxLinks) + " links";
+    // A link without an address is one still being typed: kept, not shown.
     {
         const Spotlight& spot = project.spotlight;
         if (!(spot.portraitOpacity >= 0.2 && spot.portraitOpacity <= 1.0)) return "spotlight.portrait_opacity must be between 0.2 and 1";
+        if (!(spot.endCardSeconds >= 1.0 && spot.endCardSeconds <= 30.0)) return "spotlight.end_card_seconds must be between 1 and 30";
         if (!validCutSpeed(spot.cutSpeed)) return "spotlight.cut_speed must be 0.5, 1, 2 or 4";
         if (spot.moves.size() > kMaxMoves) return "a spotlight may hold at most " + std::to_string(kMaxMoves) + " moves";
         std::set<std::string> moveIds;
@@ -564,6 +612,13 @@ std::string validateProject(const Project& project) {
         const std::string cutWhere = "cuts[" + std::to_string(c) + "]";
         if (cut.id.empty()) return cutWhere + ".id must not be empty";
         if (!cutIds.insert(cut.id).second) return cutWhere + ".id \"" + cut.id + "\" is used twice";
+        if (cut.chapters.size() > kMaxChapters) return cutWhere + " may have at most " + std::to_string(kMaxChapters) + " chapters";
+        for (std::size_t i = 0; i < cut.chapters.size(); ++i) {
+            if (cut.chapters[i].frame < 0) return cutWhere + ".chapters[" + std::to_string(i) + "].frame must not be negative";
+            if (i > 0 && cut.chapters[i].frame < cut.chapters[i - 1].frame) {
+                return cutWhere + ".chapters[" + std::to_string(i) + "] starts before the chapter before it";
+            }
+        }
 
         std::set<std::string> itemIds;
         std::int64_t previousEnd = 0;
@@ -698,11 +753,25 @@ std::string projectToJson(const Project& project, const fs::path& baseDir) {
     root["music"] = {{"file", relativeTo(project.music, baseDir)},
                      {"gain_db", project.musicGainDb},
                      {"in_ticks", project.musicIn.ticks()},
+                     {"crossfade_seconds", project.musicCrossfadeSeconds},
                      {"credit",
                       {{"show", project.musicCredit.show},
                        {"title", project.musicCredit.title},
                        {"artist", project.musicCredit.artist},
                        {"album", project.musicCredit.album}}}};
+    if (!project.moreMusic.empty()) {
+        root["music"]["then"] = OrderedJson::array();
+        for (const auto& file : project.moreMusic) root["music"]["then"].push_back({{"file", relativeTo(file, baseDir)}});
+    }
+    if (!project.musicPlan.empty()) {
+        root["music"]["plan"] = OrderedJson::array();
+        for (const MusicPiece& piece : project.musicPlan) {
+            root["music"]["plan"].push_back({{"track", piece.track},
+                                             {"source_in_ticks", piece.sourceIn.ticks()},
+                                             {"at_ticks", piece.at.ticks()},
+                                             {"length_ticks", piece.length.ticks()}});
+        }
+    }
     // Written only when something was chosen, so ordinary files stay short.
     if (project.edit != EditChoices{}) {
         root["auto_edit"] = {{"kind", project.edit.kind},       {"seconds", project.edit.seconds},
@@ -795,6 +864,10 @@ std::string projectToJson(const Project& project, const fs::path& baseDir) {
         cutJson["end_card"] = {{"enabled", cut.endCard.enabled},
                                {"duration_frames", cut.endCard.durationFrames},
                                {"call_to_action", cut.endCard.callToAction}};
+        if (!cut.chapters.empty()) {
+            cutJson["chapters"] = OrderedJson::array();
+            for (const Chapter& chapter : cut.chapters) cutJson["chapters"].push_back({{"title", chapter.title}, {"frame", chapter.frame}});
+        }
         root["cuts"].push_back(std::move(cutJson));
     }
     // Written only when there is something, so ordinary trailer files stay as they were.
@@ -820,6 +893,9 @@ std::string projectToJson(const Project& project, const fs::path& baseDir) {
                              {"beat_sync", spot.beatSync},
                              {"cut_speed", spot.cutSpeed},
                              {"cold_open", spot.coldOpen},
+                             {"intensity", toText(kIntensities, spot.intensity)},
+                             {"look", toText(kLooks, spot.look)},
+                             {"end_card_seconds", spot.endCardSeconds},
                              {"moves", std::move(moves)}};
     }
     return root.dump(2) + "\n";

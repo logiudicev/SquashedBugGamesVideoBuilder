@@ -311,3 +311,19 @@ TEST_CASE("a HUD found automatically is hidden in every capture the user has not
     session.undo();
     CHECK(session.project().findSource(c)->covers == patches);
 }
+
+TEST_CASE("a project opened by a relative path knows its folder", "[edit]") {
+    // Started as "tbr_studio my.tbrproj": file windows and new files need the real folder.
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "tbr_relative_open";
+    std::filesystem::create_directories(dir);
+    const std::filesystem::path before = std::filesystem::current_path();
+    std::filesystem::current_path(dir);
+    EditSession session;
+    REQUIRE_FALSE(session.saveAs("relative.tbrproj"));
+    CHECK(session.file().is_absolute());
+    CHECK(std::filesystem::equivalent(session.file().parent_path(), dir));
+    EditSession reopened;
+    REQUIRE_FALSE(reopened.open("relative.tbrproj"));
+    CHECK(reopened.file() == session.file());
+    std::filesystem::current_path(before);
+}

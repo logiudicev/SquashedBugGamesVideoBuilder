@@ -35,6 +35,8 @@ std::string exportReportToJson(const ExportReport& report) {
         root["sound"] = nullptr;
     }
     root["warnings"] = report.warnings;
+    if (!report.youtubeChapters.empty()) root["youtube_chapters"] = report.youtubeChapters;
+    if (!report.description.empty()) root["description"] = report.description;
     return root.dump(2) + "\n";
 }
 

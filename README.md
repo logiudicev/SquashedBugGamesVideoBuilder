@@ -52,7 +52,7 @@ What you can run today:
 | `tbr_studio new <project.tbrproj> <captures...> <music>` | Creates a project from files |
 | `tbr_studio moments <capture.mp4>` | Shows what the automatic editor sees in a capture: its best moments, and for every quarter second the score, movement, camera travel, flashes and sound hits. Fights score high; running across the level (steady camera travel) is marked down. It also says where on screen the hero usually is, which is where vertical crops are kept |
 | `tbr_studio autoedit <project.tbrproj> --profile trailer` | Builds the edit automatically (`teaser`, `trailer` or `loop`; `--seed` for another version; `--hud bars` to ignore HUD areas) |
-| `tbr_studio spotlight <project.tbrproj> --character "Kara" --move "Rising Slash=gameplay01:2-6.5, gameplay02:10-13"` | Makes the project a character spotlight: the character, a portrait (`--portrait`), and each move with the clips that show it (`--cut-speed 0.5/1/2/4`, `@2` after a move's name for its own, `--link "Wishlist=https://..."`). Then `autoedit` builds it to the music and prints YouTube chapter times |
+| `tbr_studio spotlight <project.tbrproj> --character "Kara" --move "Rising Slash=gameplay01:2-6.5, gameplay02:10-13"` | Makes the project a character spotlight: the character, a portrait (`--portrait`), and each move with the clips that show it (`--cut-speed 0.5/1/2/4`, `@2` after a move's name for its own, `--link "Wishlist=https://..."` for a QR code on the end card, `--end-card 8` for how long it holds, `--then-music song2.mp3` for songs that follow the first, joined on bar lines, the last looping). Then `autoedit` builds it to the music and prints YouTube chapter times |
 | `tbr_studio --doctor` | Checks every library, encoder, decoder, bundled font and the brand profile |
 | `tbr_studio --doctor --gpu` | Also starts the GPU backend and renders a 3840x2160 16-bit frame offscreen, the path 4K export will use |
 | `tbr_studio --list-presets` | Prints the output formats |
@@ -459,7 +459,8 @@ That writes into `out/Launch trailer/`:
 
 - one movie per shape (16:9, 9:16, 1:1, 4:5) at 1080p; add `--4k` for 4K, or pick with `--presets 16x9-2160p,9x16-1080p`
 - the box-art thumbnail
-- a small `.json` report beside each movie: settings, length, and the measured loudness and peak
+- a small `.json` report beside each movie: settings, length, the measured loudness and peak, and YouTube chapter times
+- a `.txt` beside each movie when the project has links or chapters: the video's description, ready to paste
 - the project file, which you can open in the editor to adjust anything and export again
 
 The game's HUD is found automatically (interface that stays put while the game moves) and kept

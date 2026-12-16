@@ -35,9 +35,16 @@ TEST_CASE("the export report is valid JSON with rounded measurements", "[report]
     CHECK(parsed["sound"]["loudness_lufs"] == -14.0);
     CHECK(parsed["sound"]["true_peak_dbtp"] == -1.4);
     CHECK(parsed["warnings"].size() == 1);
+    CHECK_FALSE(parsed.contains("youtube_chapters"));
+    CHECK_FALSE(parsed.contains("description"));
 
     report.hasSound = false;
-    CHECK(nlohmann::json::parse(exportReportToJson(report))["sound"].is_null());
+    report.youtubeChapters = "0:00 Intro\n0:12 Slash\n0:40 End\n";
+    report.description = "Steam: https://x.io\n\n" + report.youtubeChapters;
+    const nlohmann::json second = nlohmann::json::parse(exportReportToJson(report));
+    CHECK(second["sound"].is_null());
+    CHECK(second["youtube_chapters"] == report.youtubeChapters);
+    CHECK(second["description"] == report.description);
 }
 
 TEST_CASE("the report's time stamp is UTC in ISO form", "[report]") {

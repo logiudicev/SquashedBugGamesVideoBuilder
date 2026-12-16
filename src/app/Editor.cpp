@@ -184,6 +184,7 @@ Editor::~Editor() {
 void Editor::releaseGpu() {
     pause();
     renderer_.reset();
+    markerRenderer_.reset();
 }
 
 std::string Editor::windowTitle() const {
@@ -402,6 +403,14 @@ void Editor::forgetProjectState() {
     autoEditWanted_ = false;
     cardsRemake_ = false;
     choicesRemake_ = false;
+    spotlightRemake_ = false;
+    showMarker_ = markerPlaying_ = false;
+    markerMove_.clear();
+    markerSource_.clear();
+    markIn_.reset();
+    markOut_.reset();
+    markerRenderer_.reset();
+    markerRendererSource_.clear();
     autoNotes_.clear();
     hudNote_.clear();
     hudLookedIn_.clear();
@@ -1290,7 +1299,8 @@ void Editor::clipInspector(const Clip& clip) {
     }
     int transition = static_cast<int>(clip.transition.type);
     if (ImGui::Combo("Arrives with", &transition,
-                     "Cut\0Whip pan left\0Whip pan right\0Whip pan up\0Whip pan down\0Zoom punch\0Flash\0Glitch\0Dip to black\0")) {
+                     "Cut\0Whip pan left\0Whip pan right\0Whip pan up\0Whip pan down\0Zoom punch\0Flash\0Glitch\0Dip to black\0"
+                     "Slash wipe\0Screen shake\0RGB split\0Hit-stop\0")) {
         session_.setClipTransition(clip.id, static_cast<TransitionType>(transition));
     }
 
@@ -1495,6 +1505,7 @@ void Editor::projectInspector() {
         if (ImGui::SliderFloat("Starts at##music", &start, 0.0f, 600.0f, "%.1f s into the track")) {
             session_.setMusic(project.music, project.musicGainDb, Time::fromSecondsRounded(start), true);
         }
+        moreMusicEditor();
     }
     {
         // The other two faders of the mix; the music's own is above.
@@ -1552,8 +1563,9 @@ void Editor::projectInspector() {
     bool changed = ImGui::Checkbox("Show the end card", &card.enabled);
     const double fps = project.frameRate.perSecond();
     float seconds = static_cast<float>(static_cast<double>(card.durationFrames) / fps);
-    if (ImGui::SliderFloat("Holds for", &seconds, 1.0f, 8.0f, "%.1f s")) {
+    if (ImGui::SliderFloat("Holds for", &seconds, 1.0f, 15.0f, "%.1f s")) {
         card.durationFrames = std::max<std::int64_t>(1, std::llround(static_cast<double>(seconds) * fps));
+        keepEndCardForSpotlight(seconds);
         changed = true;
     }
     if (const BrandConfig* b = brand()) {
@@ -1571,6 +1583,7 @@ void Editor::projectInspector() {
         }
     }
     if (changed) session_.setEndCard(card, true);
+    linksEditor();
 
     ImGui::SeparatorText("Brand");
     if (const BrandConfig* b = brand()) {
@@ -1989,8 +2002,9 @@ void Editor::cardsWindow() {
     EndCard card = session_.cut().endCard;
     bool cardChanged = ImGui::Checkbox("Show the end card", &card.enabled);
     float seconds = static_cast<float>(static_cast<double>(card.durationFrames) / fps);
-    if (ImGui::SliderFloat("Holds for", &seconds, 1.0f, 8.0f, "%.1f s")) {
+    if (ImGui::SliderFloat("Holds for", &seconds, 1.0f, 15.0f, "%.1f s")) {
         card.durationFrames = std::max<std::int64_t>(1, std::llround(static_cast<double>(seconds) * fps));
+        keepEndCardForSpotlight(seconds);
         cardChanged = true;
     }
     if (BrandConfig* b = brand_.ok() ? &*brand_.config : nullptr) {
@@ -2036,6 +2050,7 @@ void Editor::cardsWindow() {
         changed |= ImGui::InputText("Legal line", &b->legalLine);
     }
     if (cardChanged) session_.setEndCard(card, true);
+    linksEditor();
 
     if (!brand_.ok()) {
         ImGui::PushStyleColor(ImGuiCol_Text, kErrorColor);
@@ -2248,9 +2263,11 @@ void Editor::exportBody() {
 // --- automatic edit -----------------------------------------------------------------
 
 void Editor::makePanel() {
-    ImGui::Begin("Trailer");
     const Project& project = session_.project();
+    const bool spotlight = project.mode == ProjectMode::Spotlight;
+    ImGui::Begin(spotlight ? "Character spotlight###Make" : "Trailer###Make");
     const bool running = autoEdit_.running;
+    modePicker();
 
     ImGui::SeparatorText("1. Footage and music");
     if (project.sources.empty()) {
@@ -2262,12 +2279,18 @@ void Editor::makePanel() {
     if (ImGui::Button("Add footage...")) showDialog(DialogKind::AddFootage);
     ImGui::SameLine();
     if (ImGui::Button("Choose music...")) showDialog(DialogKind::ChooseMusic);
+    if (!project.music.empty()) moreMusicEditor();
 
-    ImGui::SeparatorText("2. The edit");
-    ImGui::BeginDisabled(running);
-    ImGui::SetNextItemWidth(-FLT_MIN);
-    ImGui::Combo("##kind", &autoProfile_, "Teaser (about 20 s)\0Trailer (about 60 s)\0Loop (about 12 s)\0");
-    ImGui::EndDisabled();
+    if (spotlight) {
+        spotlightSetup();
+        ImGui::SeparatorText("The spotlight");
+    } else {
+        ImGui::SeparatorText("2. The edit");
+        ImGui::BeginDisabled(running);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::Combo("##kind", &autoProfile_, "Teaser (about 20 s)\0Trailer (about 60 s)\0Loop (about 12 s)\0");
+        ImGui::EndDisabled();
+    }
     if (running) {
         std::string stage;
         {
@@ -2278,8 +2301,16 @@ void Editor::makePanel() {
         if (ImGui::Button("Cancel")) autoEdit_.cancel = true;
     } else if (!project.sources.empty()) {
         const Cut& cut = session_.cut();
-        if (cut.clips.empty()) {
-            if (ImGui::Button("Make the edit", ImVec2(-FLT_MIN, 0))) startAutoEdit(false);
+        if (spotlight && !spotlightReady()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            ImGui::TextWrapped("Add a move and mark a clip of it: the spotlight is made from those.");
+            ImGui::PopStyleColor();
+        } else if (cut.clips.empty()) {
+            if (ImGui::Button(spotlight ? "Make the spotlight" : "Make the edit", ImVec2(-FLT_MIN, 0))) startAutoEdit(false);
+        } else if (spotlight) {
+            ImGui::TextDisabled("%d shots, %s, cut to the music", static_cast<int>(cut.clips.size()), timecode(cut.totalFrames(), project.frameRate).c_str());
+            if (ImGui::Button("Make it again", ImVec2(-FLT_MIN, 0))) startAutoEdit(false);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("It is made again by itself when the moves change.");
         } else {
             ImGui::TextDisabled("%d shots, cut to the music", static_cast<int>(cut.clips.size()));
             if (ImGui::Button("Another version", ImVec2(-FLT_MIN, 0))) startAutoEdit(true);
@@ -2374,6 +2405,8 @@ void Editor::startAutoEdit(bool newSeed) {
     autoEdit_.sourcesAtStart = session_.project().sources;
     autoEdit_.musicAtStart = session_.project().music;
     autoEdit_.clipsAtStart = session_.cut().clips;
+    autoEdit_.modeAtStart = session_.project().mode;
+    autoEdit_.spotlightAtStart = session_.project().spotlight;
     // The game's own interface is found and hidden as part of the edit,
     // once for each set of captures. Captures the user trimmed are left alone.
     std::vector<fs::path> lookForHud;
@@ -2421,7 +2454,8 @@ void Editor::finishAutoEdit() {
         return;
     }
     if (session_.project().sources != autoEdit_.sourcesAtStart || session_.project().music != autoEdit_.musicAtStart ||
-        session_.cut().clips != autoEdit_.clipsAtStart) {
+        session_.cut().clips != autoEdit_.clipsAtStart || session_.project().mode != autoEdit_.modeAtStart ||
+        session_.project().spotlight != autoEdit_.spotlightAtStart) {
         // More footage or other music arrived meanwhile: make the edit again
         // with everything, without being asked. Hand-made timelines are not touched.
         if (cutIsAutomatic()) {
@@ -2433,7 +2467,7 @@ void Editor::finishAutoEdit() {
     }
     if (!autoEdit_.hudLooked.empty()) hudLookedIn_ = autoEdit_.hudLooked;
     const int hudHidden = autoEdit_.hud.any() ? session_.applyHudFix(autoEdit_.hud.trim, autoEdit_.hud.covers) : 0;
-    if (!session_.applyAutoEdit(result.cut, result.musicIn, autoEdit_.seed)) {
+    if (!session_.applyAutoEdit(result.cut, result.musicIn, autoEdit_.seed, result.musicPlan)) {
         status("The automatic edit could not be applied.", true);
         return;
     }
@@ -2444,18 +2478,28 @@ void Editor::finishAutoEdit() {
     selectedOverlay_.clear();
     selectedEndCard_ = false;
     frame_ = 0;
-    status("New edit made: " + std::to_string(result.cut.clips.size()) + " shots");
-    autoPlay_ = true;  // show the result straight away
+    if (session_.project().mode == ProjectMode::Spotlight) {
+        status(std::format("Spotlight made: {} shots, {}", result.cut.clips.size(), timecode(result.cut.totalFrames(), session_.project().frameRate)));
+    } else {
+        status("New edit made: " + std::to_string(result.cut.clips.size()) + " shots");
+    }
+    autoPlay_ = !showMarker_;  // show the result straight away, unless clips are being marked
 }
 
 void Editor::autoEditPanel() {
     ImGui::Begin("Auto Edit");
+    modePicker();
+    const bool spotlight = session_.project().mode == ProjectMode::Spotlight;
     ImGui::PushItemWidth(-ImGui::GetFontSize() * 6.5f);
     const bool running = autoEdit_.running;
     const bool noFootage = session_.project().sources.empty();
     ImGui::BeginDisabled(running);
-    ImGui::Combo("Kind", &autoProfile_, "Teaser (about 20 s)\0Trailer (about 60 s)\0Loop (about 12 s)\0");
-    ImGui::SliderFloat("Length", &autoLength_, 0.0f, 120.0f, autoLength_ <= 0.0f ? "usual for this kind" : "%.0f s");
+    if (spotlight) {
+        ImGui::TextDisabled("The character and moves are in the Spotlight tab.");
+    } else {
+        ImGui::Combo("Kind", &autoProfile_, "Teaser (about 20 s)\0Trailer (about 60 s)\0Loop (about 12 s)\0");
+        ImGui::SliderFloat("Length", &autoLength_, 0.0f, 120.0f, autoLength_ <= 0.0f ? "usual for this kind" : "%.0f s");
+    }
     ImGui::Combo("Not action", &autoMask_, "Nothing\0Bars at top and bottom\0The four corners\0");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Parts of the screen to disregard when judging how much is happening,\nso health bars and timers do not count as action.");
     hideHudCheckbox();
@@ -2680,6 +2724,7 @@ void Editor::shortcuts() {
     } else if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Z)) {
         session_.undo();
     }
+    if (markerFocused_) return;  // the marking window has Space, the arrows, I and O
     if (ImGui::IsKeyPressed(ImGuiKey_Space, false)) {
         if (playing_) {
             pause();
@@ -2828,7 +2873,7 @@ void Editor::frame(const char* rendererName, bool& quit) {
     finishAutoEdit();
     if (autoEditWanted_ && !autoEdit_.running) {
         autoEditWanted_ = false;
-        if (!session_.project().sources.empty()) {
+        if (!session_.project().sources.empty() && spotlightReady()) {
             startAutoEdit(false);
             status("Finding the action in your footage and cutting it to the music...");
         }
@@ -2862,6 +2907,7 @@ void Editor::frame(const char* rendererName, bool& quit) {
             ImGui::DockBuilderDockWindow("Preview", center);
             ImGui::DockBuilderDockWindow("Timeline", bottom);
             ImGui::DockBuilderDockWindow("Auto Edit", rightTop);
+            ImGui::DockBuilderDockWindow("Spotlight", rightTop);
             ImGui::DockBuilderDockWindow("Brand", rightTop);
             ImGui::DockBuilderDockWindow("Inspector", rightTop);
             ImGui::DockBuilderDockWindow("Export", rightBottom);
@@ -2869,7 +2915,7 @@ void Editor::frame(const char* rendererName, bool& quit) {
             // The simple screen: the picture, and one panel that makes the trailer.
             const ImGuiID right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.24f, nullptr, &center);
             ImGui::DockBuilderDockWindow("Preview", center);
-            ImGui::DockBuilderDockWindow("Trailer", right);
+            ImGui::DockBuilderDockWindow("###Make", right);
         }
         ImGui::DockBuilderFinish(dockspace);
     }
@@ -2878,6 +2924,7 @@ void Editor::frame(const char* rendererName, bool& quit) {
         timelinePanel();
         inspectorPanel();
         autoEditPanel();
+        if (session_.project().mode == ProjectMode::Spotlight) spotlightPanel();
         brandPanel();
         exportPanel();
     } else {
@@ -2911,6 +2958,12 @@ void Editor::frame(const char* rendererName, bool& quit) {
         cardsRemake_ = false;
         if (!session_.project().sources.empty() && cutIsAutomatic()) autoEditWanted_ = true;
     }
+    // A change to the spotlight's moves or character: made again once the typing stops.
+    if (spotlightRemake_ && !ImGui::IsAnyItemActive()) {
+        spotlightRemake_ = false;
+        if (!session_.project().sources.empty() && cutIsAutomatic() && spotlightReady()) autoEditWanted_ = true;
+    }
+    markerWindow();
     checksWindow();
     shortcutsWindow();
     popups(quit);

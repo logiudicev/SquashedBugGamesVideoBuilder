@@ -28,4 +28,13 @@ struct MoveParse {
 /// "LABEL=URL", or just a URL (labeled by its site).
 [[nodiscard]] std::optional<Link> parseLinkText(const std::string& text);
 
+/// An address as short as it can be typed: no "https://", no "www.", no
+/// trailing slash ("https://www.store.steampowered.com/app/1/" is
+/// "store.steampowered.com/app/1").
+[[nodiscard]] std::string shortAddress(const std::string& url);
+
+/// The address a QR code should hold: the link as given, with "https://"
+/// added when it has no scheme, so phones open it as a web page.
+[[nodiscard]] std::string fullAddress(const std::string& url);
+
 }  // namespace tbr

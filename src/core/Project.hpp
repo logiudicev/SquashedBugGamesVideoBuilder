@@ -78,7 +78,13 @@ struct ProjectSource {
 
 /// How a clip arrives. The effect plays across the cut: its first half on
 /// the end of the previous clip, its second half on the start of this one.
-enum class TransitionType { Cut, WhipLeft, WhipRight, WhipUp, WhipDown, ZoomPunch, Flash, Glitch, DipToBlack };
+enum class TransitionType {
+    Cut, WhipLeft, WhipRight, WhipUp, WhipDown, ZoomPunch, Flash, Glitch, DipToBlack,
+    SlashWipe,  ///< A slanted band in the accent color slashes across the cut.
+    Shake,      ///< The picture shakes as the new shot lands.
+    RgbSplit,   ///< The color channels pull apart and snap back.
+    HitStop,    ///< A white frame, then the new shot holds still for a moment before moving.
+};
 
 struct Transition {
     TransitionType type = TransitionType::Cut;
@@ -218,6 +224,14 @@ struct EndCard {
     bool operator==(const EndCard&) const = default;
 };
 
+/// A named point in the video, for YouTube's chapters ("0:42 Rising Slash").
+struct Chapter {
+    std::string title;
+    std::int64_t frame = 0;  ///< Where it starts on the timeline.
+    bool operator==(const Chapter&) const = default;
+};
+inline constexpr std::size_t kMaxChapters = 100;
+
 /// One edit. A project can hold several (a 60 s trailer, a 15 s loop, ...).
 struct Cut {
     std::string id;
@@ -227,6 +241,7 @@ struct Cut {
     std::vector<SoundEffect> soundEffects;
     std::vector<AudioClip> audioClips;  ///< The user's own sounds on the timeline; may overlap.
     EndCard endCard;
+    std::vector<Chapter> chapters;  ///< Ascending by frame; made with a spotlight; may be empty.
 
     /// Frames of clips, i.e. where the end card starts.
     [[nodiscard]] std::int64_t bodyFrames() const;
@@ -249,6 +264,22 @@ struct EditChoices {
     bool hideHud = true;     ///< Find the game's fixed interface and trim or blur it.
     bool operator==(const EditChoices&) const = default;
 };
+
+/// One stretch of one song in the joined music. Songs are joined on bar
+/// lines: each piece ends where a bar of its song ends, and the next piece
+/// starts there on a downbeat of its own song. Over Project::musicCrossfadeSeconds
+/// the incoming song fades in on what leads up to that downbeat, and the
+/// outgoing one fades out after it.
+struct MusicPiece {
+    std::size_t track = 0;  ///< 0 is Project::music, 1 the first of Project::moreMusic, ...
+    Time sourceIn{};        ///< Where in the song the piece starts.
+    Time at{};              ///< Where it starts in the joined music (Project::musicIn is in the same time).
+    Time length{};          ///< How long it plays before the next piece takes over (the crossfade is extra).
+    [[nodiscard]] Time end() const { return at + length; }
+    bool operator==(const MusicPiece&) const = default;
+};
+inline constexpr std::size_t kMaxMoreMusic = 16;
+inline constexpr std::size_t kMaxMusicPieces = 256;
 
 /// The "now playing" credit shown in a corner near the start, music-video style.
 struct MusicCredit {
@@ -286,6 +317,19 @@ enum class RevealStyle {
 };
 [[nodiscard]] const char* revealStyleLabel(RevealStyle style);
 
+/// How hard a spotlight hits: which effects it uses and how often.
+enum class Intensity {
+    Calm,    ///< Clean flashes and zooms between moves; nothing inside them.
+    Punchy,  ///< Slashes, whips, hit-stops between moves.
+    Wild,    ///< All of that, harder, and shakes and color splits on the bar lines inside moves too.
+};
+/// The overall look: a color grade, how the words arrive.
+enum class SpotlightLook {
+    Clean,   ///< The game's own colors; names rise into place.
+    Metal,   ///< Darker, colder, less color; names slam in.
+    Arcade,  ///< Stronger color; names glitch in.
+};
+
 /// One appearance of a move: a stretch of a source.
 struct MoveInstance {
     std::string source;  ///< A ProjectSource id.
@@ -322,6 +366,9 @@ struct Spotlight {
     bool beatSync = true;            ///< Cuts on the music's beats; off: cuts where instances begin and end.
     double cutSpeed = 1.0;           ///< See validCutSpeed.
     bool coldOpen = true;            ///< Open on the strongest moment, before the title.
+    Intensity intensity = Intensity::Punchy;
+    SpotlightLook look = SpotlightLook::Clean;
+    double endCardSeconds = 8.0;     ///< 1 to 30; 7 or more gives viewers time to scan a QR code.
     std::vector<Move> moves;
     bool operator==(const Spotlight&) const = default;
 };
@@ -334,6 +381,14 @@ struct Project {
     Rate frameRate = rates::fps60;
     std::uint64_t seed = 1;
     std::filesystem::path music;     ///< May be empty.
+    /// Songs that follow the first, in order; the last one loops for as long
+    /// as the video needs. Empty: the one song (which also loops if the
+    /// video is longer).
+    std::vector<std::filesystem::path> moreMusic;
+    double musicCrossfadeSeconds = 0.5;  ///< Where songs join, 0 to 4.
+    /// How the songs are joined, made by the automatic editor. Empty: the
+    /// first song plays from its start, as it is.
+    std::vector<MusicPiece> musicPlan;
     double musicGainDb = 0.0;
     /// Overall levels on top of each clip's and each effect's own: the game's
     /// sound from the captures, and the trailer effects (whooshes, impacts).

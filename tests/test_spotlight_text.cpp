@@ -1,4 +1,5 @@
 #include "core/SpotlightText.hpp"
+#include "core/VideoDescription.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -73,9 +74,33 @@ TEST_CASE("links are read with or without a label", "[spotlight]") {
     CHECK_FALSE(parseLinkText("not a link"));
 }
 
+TEST_CASE("addresses are shortened for typing and completed for scanning", "[spotlight]") {
+    CHECK(shortAddress("https://www.store.steampowered.com/app/1/") == "store.steampowered.com/app/1");
+    CHECK(shortAddress("http://linktr.ee/studio") == "linktr.ee/studio");
+    CHECK(shortAddress("  discord.gg/abc  ") == "discord.gg/abc");
+    CHECK(shortAddress("www.") == "www.");
+    CHECK(fullAddress("discord.gg/abc") == "https://discord.gg/abc");
+    CHECK(fullAddress("http://x.io") == "http://x.io");
+    CHECK(fullAddress("") == "");
+}
+
 TEST_CASE("reveal styles are found by name", "[spotlight]") {
     CHECK(parseRevealStyle("Slash") == RevealStyle::Slash);
     CHECK(parseRevealStyle("freeze frame") == RevealStyle::Freeze);
     CHECK(parseRevealStyle("torn") == RevealStyle::Torn);
     CHECK_FALSE(parseRevealStyle("spin"));
+}
+
+TEST_CASE("the video description has the links, then the chapters", "[spotlight]") {
+    Project project;
+    project.frameRate = rates::fps60;
+    Cut cut;
+    CHECK(videoDescription(project, cut).empty());
+    project.links = {{"Wishlist on Steam", "store.steampowered.com/app/1", true}, {"", "https://discord.gg/x", false}, {"Unfinished", "", true}};
+    CHECK(videoDescription(project, cut) == "Wishlist on Steam: https://store.steampowered.com/app/1\nhttps://discord.gg/x\n");
+    cut.chapters = {{"Intro", 0}, {"Rising Slash", 60 * 12}, {"Finisher", 60 * 40}};
+    CHECK(videoDescription(project, cut) ==
+          "Wishlist on Steam: https://store.steampowered.com/app/1\nhttps://discord.gg/x\n\n0:00 Intro\n0:12 Rising Slash\n0:40 Finisher\n");
+    project.links.clear();
+    CHECK(videoDescription(project, cut) == "0:00 Intro\n0:12 Rising Slash\n0:40 Finisher\n");
 }

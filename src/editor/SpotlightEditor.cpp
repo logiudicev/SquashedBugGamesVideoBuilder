@@ -1,5 +1,7 @@
 #include "editor/SpotlightEditor.hpp"
 
+#include "core/VideoDescription.hpp"
+
 #include "core/Random.hpp"
 
 #include <algorithm>
@@ -106,16 +108,6 @@ Highlight bestStretch(const MoveInstance& instance, const FootageAnalysis* foota
     return best;
 }
 
-std::string clockText(double seconds) {
-    const auto whole = static_cast<long long>(seconds);
-    char text[32];
-    if (whole >= 3600) {
-        std::snprintf(text, sizeof text, "%lld:%02lld:%02lld", whole / 3600, whole / 60 % 60, whole % 60);
-    } else {
-        std::snprintf(text, sizeof text, "%lld:%02lld", whole / 60, whole % 60);
-    }
-    return text;
-}
 
 }  // namespace
 
@@ -286,8 +278,16 @@ SpotlightResult spotlightEdit(const Spotlight& spotlight, const std::vector<Auto
                 });
                 ++fastest->beats;
             }
-            for (const Piece& piece : order) {
-                place(*piece.instance, piece.in, piece.length, frameAt(beat), frameAt(beat + piece.beats));
+            const std::int64_t moveBeat = beat;
+            for (std::size_t p = 0; p < order.size(); ++p) {
+                const Piece& piece = order[p];
+                Clip& clip = place(*piece.instance, piece.in, piece.length, frameAt(beat), frameAt(beat + piece.beats));
+                // Wild: a jolt on every other bar line inside the move as well.
+                if (spotlight.intensity == Intensity::Wild && p > 0 && (beat - moveBeat) % 8 == 0) {
+                    const TransitionType kick = random.below(2) == 0 ? TransitionType::Shake : TransitionType::RgbSplit;
+                    const auto frames = static_cast<std::int64_t>(std::llround(defaultTransitionSeconds(kick) * fps));
+                    if (frames >= 4 && frames <= 2 * clip.durationFrames) clip.transition = {kick, frames};
+                }
                 beat += piece.beats;
             }
             frame = frameAt(beat);
@@ -322,15 +322,28 @@ SpotlightResult spotlightEdit(const Spotlight& spotlight, const std::vector<Auto
         name.anchor = Anchor::BottomLeft;
         name.style = "callout";
         name.scale = (m == 0 || m + 1 == spotlight.moves.size()) ? 1.4 : 1.0;
+        switch (spotlight.look) {
+            case SpotlightLook::Clean: name.animation = TextAnimation::Rise; break;
+            case SpotlightLook::Metal: name.animation = TextAnimation::Slam; break;
+            case SpotlightLook::Arcade: name.animation = TextAnimation::Glitch; break;
+        }
         name.timelineFrame = result.cut.clips[firstClip].timelineFrame;
         const auto twoBars = static_cast<std::int64_t>(std::llround(2 * barSeconds * fps));
         name.durationFrames = std::max<std::int64_t>(1, std::min(twoBars, frame - name.timelineFrame));
         result.cut.overlays.push_back(name);
 
-        // An effect as the move begins; plain cuts inside it.
-        constexpr TransitionType kChoices[] = {TransitionType::WhipLeft, TransitionType::WhipRight, TransitionType::ZoomPunch,
-                                               TransitionType::Flash, TransitionType::Glitch};
-        const TransitionType choice = kChoices[random.below(std::size(kChoices))];
+        // An effect as the move begins; plain cuts inside it (unless Wild).
+        constexpr TransitionType kCalm[] = {TransitionType::Flash, TransitionType::ZoomPunch, TransitionType::SlashWipe};
+        constexpr TransitionType kPunchy[] = {TransitionType::SlashWipe, TransitionType::WhipLeft, TransitionType::WhipRight,
+                                              TransitionType::ZoomPunch, TransitionType::HitStop, TransitionType::RgbSplit};
+        constexpr TransitionType kWild[] = {TransitionType::HitStop, TransitionType::SlashWipe, TransitionType::Glitch,
+                                            TransitionType::Shake, TransitionType::RgbSplit, TransitionType::Flash};
+        TransitionType choice = TransitionType::Cut;
+        switch (spotlight.intensity) {
+            case Intensity::Calm: choice = kCalm[random.below(std::size(kCalm))]; break;
+            case Intensity::Punchy: choice = kPunchy[random.below(std::size(kPunchy))]; break;
+            case Intensity::Wild: choice = kWild[random.below(std::size(kWild))]; break;
+        }
         if (firstClip > 0) {
             Clip& clip = result.cut.clips[firstClip];
             const Clip& previous = result.cut.clips[firstClip - 1];
@@ -352,13 +365,18 @@ SpotlightResult spotlightEdit(const Spotlight& spotlight, const std::vector<Auto
         switch (clip.transition.type) {
             case TransitionType::WhipLeft:
             case TransitionType::WhipRight:
-            case TransitionType::ZoomPunch: addSound(SfxKind::Whoosh, clip.timelineFrame, -4.0); break;
+            case TransitionType::ZoomPunch:
+            case TransitionType::SlashWipe: addSound(SfxKind::Whoosh, clip.timelineFrame, -4.0); break;
+            case TransitionType::RgbSplit: addSound(SfxKind::Whoosh, clip.timelineFrame, -8.0); break;
             case TransitionType::Flash:
-            case TransitionType::Glitch: addSound(SfxKind::Impact, clip.timelineFrame, -6.0); break;
+            case TransitionType::Glitch:
+            case TransitionType::Shake: addSound(SfxKind::Impact, clip.timelineFrame, -6.0); break;
+            case TransitionType::HitStop: addSound(SfxKind::Impact, clip.timelineFrame, -3.0); break;
             default: break;
         }
     }
     result.cut.endCard.durationFrames = std::max<std::int64_t>(1, std::llround(options.endCardSeconds * fps));
+    result.cut.chapters = result.chapters;  // kept with the cut, for the export's description
     const std::int64_t bodyEnd = result.cut.bodyFrames();
     if (bodyEnd >= static_cast<std::int64_t>(3 * fps)) addSound(SfxKind::Riser, bodyEnd, -8.0);
     addSound(SfxKind::Impact, bodyEnd, -2.0);
@@ -370,19 +388,6 @@ SpotlightResult spotlightEdit(const Spotlight& spotlight, const std::vector<Auto
                                "). Add more music, or shorten the moves.");
     }
     return result;
-}
-
-std::string youtubeChapters(const std::vector<Chapter>& chapters, Rate rate) {
-    std::vector<const Chapter*> kept;
-    for (const Chapter& chapter : chapters) {
-        if (kept.empty() || static_cast<double>(chapter.frame - kept.back()->frame) / rate.perSecond() >= 10.0) kept.push_back(&chapter);
-    }
-    if (kept.size() < 3 || kept.front()->frame != 0) return {};
-    std::string text;
-    for (const Chapter* chapter : kept) {
-        text += clockText(static_cast<double>(chapter->frame) / rate.perSecond()) + " " + chapter->title + "\n";
-    }
-    return text;
 }
 
 }  // namespace tbr::editor

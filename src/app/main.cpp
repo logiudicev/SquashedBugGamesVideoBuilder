@@ -14,6 +14,7 @@
 #include "core/BrandConfig.hpp"
 #include "core/Project.hpp"
 #include "core/SpotlightText.hpp"
+#include "core/VideoDescription.hpp"
 #include "analysis/FootageAnalysis.hpp"
 
 #include <array>
@@ -151,9 +152,10 @@ int main(int argc, char** argv) {
     autoCommand->add_option("--hud", autoHud, "Screen areas to ignore: none, bars or corners")->capture_default_str();
 
     // tbr_studio spotlight <project> ...
-    std::string spotProject, spotCharacter, spotSubtitle, spotPortrait, spotReveal, spotBeatSync, spotColdOpen;
-    std::vector<std::string> spotMoves, spotLinks;
-    double spotCutSpeed = 0.0, spotOpacity = 0.0;
+    std::string spotProject, spotCharacter, spotSubtitle, spotPortrait, spotReveal, spotBeatSync, spotColdOpen, spotIntensity, spotLook;
+    std::vector<std::string> spotMoves, spotLinks, spotThenMusic;
+    double spotCrossfade = -1.0;
+    double spotCutSpeed = 0.0, spotOpacity = 0.0, spotEndCard = 0.0;
     bool spotKeepMoves = false;
     CLI::App* spotCommand = cli.add_subcommand(
         "spotlight", "Make a project a character spotlight and set its character and moves; then run autoedit to build it");
@@ -162,7 +164,10 @@ int main(int argc, char** argv) {
     spotCommand->add_option("--subtitle", spotSubtitle, "A line under the name: a style, a role");
     spotCommand->add_option("--portrait", spotPortrait, "The character's picture: a PNG cut-out, or any picture");
     spotCommand->add_option("--opacity", spotOpacity, "How solid the portrait is, 0.2 to 1 (default 0.85)");
+    spotCommand->add_option("--end-card", spotEndCard, "Seconds the end card holds, 1 to 30 (default 8; 7 or more to scan a QR code)");
     spotCommand->add_option("--reveal", spotReveal, "How the character is introduced: slash, strip, freeze or torn");
+    spotCommand->add_option("--intensity", spotIntensity, "calm, punchy or wild: which effects, and how often");
+    spotCommand->add_option("--look", spotLook, "clean (the game's colors), metal (dark and cold) or arcade (strong color)");
     spotCommand->add_option("--cut-speed", spotCutSpeed, "Cuts per bar: 0.5, 1, 2 or 4 (default 1)");
     spotCommand->add_option("--beat-sync", spotBeatSync, "on: cut on the music's beats; off: cut where clips begin and end");
     spotCommand->add_option("--cold-open", spotColdOpen, "on: open on the strongest moment, before the title");
@@ -170,6 +175,8 @@ int main(int argc, char** argv) {
                             "A move, in order: \"NAME[@SPEED]=VIDEO:IN-OUT[, VIDEO:IN-OUT...]\", times like 12.5 or 1:02.5. "
                             "Replaces the moves already set (repeat for each move)");
     spotCommand->add_flag("--add-moves", spotKeepMoves, "Add the --move moves after those already set, instead of replacing them");
+    spotCommand->add_option("--then-music", spotThenMusic, "A song to follow the first (repeat for each, in order; the last loops; replaces those set)");
+    spotCommand->add_option("--crossfade", spotCrossfade, "Seconds the songs crossfade where they join, 0 to 4 (default 0.5)");
     spotCommand->add_option("--link", spotLinks, "A link for the end card: \"LABEL=URL\" or a URL (repeat for each; replaces those set)");
 
     // tbr_studio render <project> <output> ...
@@ -405,7 +412,7 @@ int main(int argc, char** argv) {
             return 1;
         }
         for (const std::string& note : result.notes) std::fprintf(stderr, "note: %s\n", note.c_str());
-        session.applyAutoEdit(result.cut, result.musicIn, job.seed);
+        session.applyAutoEdit(result.cut, result.musicIn, job.seed, result.musicPlan);
         const auto error = autoOutput.empty() ? session.save() : session.saveAs(tbr::pathFromUtf8(autoOutput));
         if (error) {
             std::fprintf(stderr, "%s\n", error->c_str());
@@ -415,7 +422,7 @@ int main(int argc, char** argv) {
                     static_cast<double>(result.cut.bodyFrames()) / session.project().frameRate.perSecond());
         if (result.bpm > 0.0) std::printf(", music at %.1f BPM", result.bpm);
         std::printf("\nSaved %s\n", autoOutput.empty() ? autoProject.c_str() : autoOutput.c_str());
-        if (const std::string chapters = tbr::editor::youtubeChapters(result.chapters, session.project().frameRate); !chapters.empty()) {
+        if (const std::string chapters = tbr::youtubeChapters(result.chapters, session.project().frameRate); !chapters.empty()) {
             std::printf("YouTube chapters:\n%s", chapters.c_str());
         }
         return 0;
@@ -457,6 +464,13 @@ int main(int argc, char** argv) {
             }
             spot.portraitOpacity = spotOpacity;
         }
+        if (spotEndCard != 0.0) {
+            if (!(spotEndCard >= 1.0 && spotEndCard <= 30.0)) {
+                std::fprintf(stderr, "--end-card must be between 1 and 30 seconds\n");
+                return 2;
+            }
+            spot.endCardSeconds = spotEndCard;
+        }
         if (!spotReveal.empty()) {
             const auto reveal = tbr::parseRevealStyle(spotReveal);
             if (!reveal) {
@@ -464,6 +478,24 @@ int main(int argc, char** argv) {
                 return 2;
             }
             spot.reveal = *reveal;
+        }
+        if (!spotIntensity.empty()) {
+            if (spotIntensity == "calm") spot.intensity = tbr::Intensity::Calm;
+            else if (spotIntensity == "punchy") spot.intensity = tbr::Intensity::Punchy;
+            else if (spotIntensity == "wild") spot.intensity = tbr::Intensity::Wild;
+            else {
+                std::fprintf(stderr, "--intensity must be calm, punchy or wild\n");
+                return 2;
+            }
+        }
+        if (!spotLook.empty()) {
+            if (spotLook == "clean") spot.look = tbr::SpotlightLook::Clean;
+            else if (spotLook == "metal") spot.look = tbr::SpotlightLook::Metal;
+            else if (spotLook == "arcade") spot.look = tbr::SpotlightLook::Arcade;
+            else {
+                std::fprintf(stderr, "--look must be clean, metal or arcade\n");
+                return 2;
+            }
         }
         if (spotCutSpeed != 0.0) {
             if (!tbr::validCutSpeed(spotCutSpeed)) {
@@ -491,6 +523,30 @@ int main(int argc, char** argv) {
                 }
                 spot.moves.push_back(*parsed.move);
             }
+        }
+        if (!spotThenMusic.empty()) {
+            std::vector<std::filesystem::path> songs;
+            for (const std::string& text : spotThenMusic) {
+                std::error_code ec;
+                const std::filesystem::path file = std::filesystem::absolute(tbr::pathFromUtf8(text), ec);
+                if (ec || !std::filesystem::is_regular_file(file, ec)) {
+                    std::fprintf(stderr, "--then-music: no file \"%s\"\n", text.c_str());
+                    return 2;
+                }
+                songs.push_back(file);
+            }
+            if (session.project().music.empty()) {
+                std::fprintf(stderr, "--then-music: the project has no first song\n");
+                return 2;
+            }
+            if (songs.size() > tbr::kMaxMoreMusic || !session.setMoreMusic(songs)) {
+                std::fprintf(stderr, "--then-music: at most %d songs after the first\n", static_cast<int>(tbr::kMaxMoreMusic));
+                return 2;
+            }
+        }
+        if (spotCrossfade != -1.0 && (!(spotCrossfade >= 0.0 && spotCrossfade <= 4.0) || !session.setMusicCrossfade(spotCrossfade))) {
+            std::fprintf(stderr, "--crossfade must be between 0 and 4 seconds\n");
+            return 2;
         }
         if (!spotLinks.empty()) {
             std::vector<tbr::Link> links;
@@ -702,10 +758,22 @@ int main(int argc, char** argv) {
             summary.loudnessLufs = report.loudnessLufs;
             summary.truePeakDb = report.truePeakDb;
             summary.warnings = report.warnings;
+            if (cut) {
+                summary.youtubeChapters = tbr::youtubeChapters(cut->chapters, loaded.project->frameRate);
+                summary.description = tbr::videoDescription(*loaded.project, *cut);
+            }
             std::filesystem::path reportPath = moviePath;
             reportPath.replace_extension(".json");
             if (std::ofstream stream(reportPath, std::ios::binary); !(stream << tbr::exportReportToJson(summary))) {
                 std::fprintf(stderr, "warning: could not write the report %s\n", tbr::pathToUtf8(reportPath).c_str());
+            }
+            // The description beside it, ready to paste into YouTube.
+            if (!summary.description.empty()) {
+                std::filesystem::path descriptionPath = moviePath;
+                descriptionPath.replace_extension(".txt");
+                if (std::ofstream stream(descriptionPath, std::ios::binary); !(stream << summary.description)) {
+                    std::fprintf(stderr, "warning: could not write the description %s\n", tbr::pathToUtf8(descriptionPath).c_str());
+                }
             }
         }
         return 0;

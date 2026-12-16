@@ -41,7 +41,10 @@ struct RgbaF {
 struct ImageEffect {
     float motionX = 0, motionY = 0;  ///< Motion blur, as a streak length in source pixels.
     float glitch = 0;                ///< 0 (none) to 1 (strongest).
+    float colorSplit = 0;            ///< 0 (none) to 1: the color channels pulled apart sideways, nothing else.
     float glitchSeed = 0;            ///< Changes the glitch pattern; vary it per frame.
+    float desaturate = 0;            ///< 0 (full color) to 1 (gray); below 0 makes colors stronger.
+    RgbaF tint{0, 0, 0, 0};          ///< A display color; `a` is how far the picture takes it on (its own alpha is kept).
 };
 
 class Compositor {
@@ -98,6 +101,9 @@ public:
 
     /// Fills a rectangle with a color (for bars, fades and the end card).
     void drawFill(RectF target, RgbaF color);
+    /// Fills a convex four-cornered shape, corners in order (x0, y0, x1, y1, ...):
+    /// slanted bands, torn edges.
+    void drawShape(const float (&corners)[8], RgbaF color);
 
     /// Finishes the frame and reads it back as 8-bit RGBA. `dither` should be
     /// on except in tests that compare exact values. `frameSeed` varies the
@@ -127,7 +133,7 @@ private:
                         copyProgram_ = BGFX_INVALID_HANDLE, textProgram_ = BGFX_INVALID_HANDLE,
                         outputProgram_ = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle sampler_ = BGFX_INVALID_HANDLE, imageSize_ = BGFX_INVALID_HANDLE,
-                        imageParams_ = BGFX_INVALID_HANDLE, imageEffect_ = BGFX_INVALID_HANDLE,
+                        imageParams_ = BGFX_INVALID_HANDLE, imageEffect_ = BGFX_INVALID_HANDLE, imageTint_ = BGFX_INVALID_HANDLE,
                         blurStep_ = BGFX_INVALID_HANDLE,
                         textFill_ = BGFX_INVALID_HANDLE, textOutline_ = BGFX_INVALID_HANDLE,
                         textShadow_ = BGFX_INVALID_HANDLE, outputParams_ = BGFX_INVALID_HANDLE,

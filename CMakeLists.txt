@@ -146,6 +146,8 @@ add_library(tbr_core STATIC
   src/core/SpeedRamp.hpp
   src/core/Project.cpp
   src/core/SpotlightText.cpp
+  src/core/VideoDescription.cpp
+  src/core/VideoDescription.hpp
   src/core/SpotlightText.hpp
   src/core/Project.hpp
   src/core/Time.hpp)
@@ -170,13 +172,15 @@ add_library(tbr_media STATIC
   src/media/MediaInfo.hpp
   src/media/MovieWriter.cpp
   src/media/MovieWriter.hpp
+  src/media/QrCode.cpp
+  src/media/QrCode.hpp
   src/media/TestPattern.cpp
   src/media/TestPattern.hpp
   src/media/Transcode.cpp
   src/media/Transcode.hpp
   src/media/VideoReader.cpp
   src/media/VideoReader.hpp)
-target_link_libraries(tbr_media PUBLIC tbr_core tbr_ffmpeg PRIVATE tbr_warnings)
+target_link_libraries(tbr_media PUBLIC tbr_core tbr_ffmpeg PRIVATE tbr_warnings tbr_qrcodegen)
 
 # ---------------------------------------------------------------------------
 # tbr_graphics: CPU-side drawing that feeds the compositor (text for now).
@@ -241,6 +245,16 @@ target_include_directories(tbr_imgui_sdl3 SYSTEM PUBLIC third_party/imgui_backen
 target_link_libraries(tbr_imgui_sdl3 PUBLIC imgui::imgui SDL3::SDL3)
 set_target_properties(tbr_imgui_sdl3 PROPERTIES FOLDER "third_party")
 
+# Project Nayuki's QR code generator (MIT license), for the end card's links.
+# Two files, v1.8.0, unchanged; kept here rather than in vcpkg so nothing has
+# to be downloaded from GitHub's archive service.
+add_library(tbr_qrcodegen STATIC
+  third_party/qrcodegen/qrcodegen.cpp
+  third_party/qrcodegen/qrcodegen.hpp)
+target_include_directories(tbr_qrcodegen SYSTEM PUBLIC third_party/qrcodegen)
+target_compile_features(tbr_qrcodegen PUBLIC cxx_std_20)
+set_target_properties(tbr_qrcodegen PROPERTIES FOLDER "third_party")
+
 add_library(tbr_miniaudio STATIC src/thirdparty/miniaudio_impl.cpp)
 target_include_directories(tbr_miniaudio SYSTEM PUBLIC "${MINIAUDIO_INCLUDE_DIR}")
 if(APPLE)
@@ -271,6 +285,8 @@ add_library(tbr_autoedit STATIC
   src/editor/AutoEditJob.cpp
   src/editor/AutoEditJob.hpp
   src/editor/AutoEditor.cpp
+  src/editor/MusicPlan.cpp
+  src/editor/MusicPlan.hpp
   src/editor/SpotlightEditor.cpp
   src/editor/SpotlightEditor.hpp
   src/editor/AutoEditor.hpp)
@@ -283,6 +299,7 @@ add_executable(tbr_studio
   src/app/Doctor.cpp
   src/app/Doctor.hpp
   src/app/Editor.cpp
+  src/app/SpotlightPanel.cpp
   src/app/Editor.hpp
   src/app/ExportQueue.cpp
   src/app/FileBrowser.cpp
@@ -347,6 +364,8 @@ if(TBR_BUILD_TESTS)
     tests/test_framing.cpp
     tests/test_hud_detect.cpp
     tests/test_media.cpp
+    tests/test_qrcode.cpp
+    tests/test_music_plan.cpp
     tests/test_output_preset.cpp
     tests/test_project.cpp
     tests/test_spotlight_editor.cpp
