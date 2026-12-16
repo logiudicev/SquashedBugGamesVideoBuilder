@@ -34,6 +34,14 @@ struct Image {
     void clearBlack();
 };
 
+/// True if any pixel is noticeably see-through: a cut-out rather than a
+/// whole picture.
+[[nodiscard]] bool hasTransparency(const Image& image);
+
+/// Fades the picture out toward its edges over `fraction` of its shorter
+/// side, smoothly, so a whole picture (not a cut-out) sits softly over footage.
+void featherEdges(Image& image, double fraction);
+
 enum class ScaleFilter {
     Smooth,      ///< Lanczos: for ordinary footage.
     PixelSharp,  ///< Nearest neighbor: for pixel art.

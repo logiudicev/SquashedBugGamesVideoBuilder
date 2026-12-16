@@ -476,3 +476,19 @@ TEST_CASE("failures leave no file behind and say why", "[media]") {
     options.progress = nullptr;
     CHECK_THAT(transcode(options, report), ContainsSubstring("is the input file"));
 }
+
+TEST_CASE("a whole picture gets soft edges; a cut-out is recognized", "[media]") {
+    media::Image image(100, 60);
+    for (std::size_t i = 0; i < image.pixels.size(); ++i) image.pixels[i] = 255;
+    CHECK_FALSE(media::hasTransparency(image));
+    media::featherEdges(image, 0.1);  // a six-pixel band
+    CHECK(media::hasTransparency(image));
+    CHECK(image.at(0, 30)[3] < 20);         // the edge fades out
+    CHECK(image.at(99, 30)[3] < 20);
+    CHECK(image.at(50, 0)[3] < 20);
+    CHECK(image.at(3, 30)[3] > 60);         // part way in
+    CHECK(image.at(3, 30)[3] < 200);
+    CHECK(image.at(50, 30)[3] == 255);      // the middle is untouched
+    CHECK(image.at(10, 10)[3] == 255);
+    CHECK(image.at(50, 30)[0] == 255);      // color is kept
+}

@@ -1,6 +1,7 @@
 #include "media/Image.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <thread>
 
@@ -89,6 +90,33 @@ std::string FrameConverter::convert(AVFrame* frame, ColorInterpretation color, S
                     static_cast<std::size_t>(width) * 4);
     }
     return {};
+}
+
+bool hasTransparency(const Image& image) {
+    for (std::size_t i = 3; i < image.pixels.size(); i += 4) {
+        if (image.pixels[i] < 250) return true;
+    }
+    return false;
+}
+
+void featherEdges(Image& image, double fraction) {
+    if (image.empty() || fraction <= 0.0) return;
+    const double band = std::max(1.0, fraction * std::min(image.width, image.height));
+    // Smoothstep of the distance to the nearest edge, measured from pixel centers.
+    const auto ramp = [band](double distance) {
+        const double t = std::clamp(distance / band, 0.0, 1.0);
+        return t * t * (3.0 - 2.0 * t);
+    };
+    std::vector<double> across(static_cast<std::size_t>(image.width)), down(static_cast<std::size_t>(image.height));
+    for (int x = 0; x < image.width; ++x) across[static_cast<std::size_t>(x)] = ramp(std::min(x + 0.5, image.width - x - 0.5));
+    for (int y = 0; y < image.height; ++y) down[static_cast<std::size_t>(y)] = ramp(std::min(y + 0.5, image.height - y - 0.5));
+    for (int y = 0; y < image.height; ++y) {
+        std::uint8_t* p = image.row(y);
+        for (int x = 0; x < image.width; ++x, p += 4) {
+            const double keep = across[static_cast<std::size_t>(x)] * down[static_cast<std::size_t>(y)];
+            p[3] = static_cast<std::uint8_t>(std::lround(p[3] * keep));
+        }
+    }
 }
 
 }  // namespace tbr::media

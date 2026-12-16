@@ -99,6 +99,7 @@ std::string Compositor::init() {
     imageSize_ = bgfx::createUniform("u_imageSize", bgfx::UniformType::Vec4);
     imageParams_ = bgfx::createUniform("u_imageParams", bgfx::UniformType::Vec4);
     imageEffect_ = bgfx::createUniform("u_imageEffect", bgfx::UniformType::Vec4);
+    imageTint_ = bgfx::createUniform("u_imageTint", bgfx::UniformType::Vec4);
     blurStep_ = bgfx::createUniform("u_blurStep", bgfx::UniformType::Vec4);
     textFill_ = bgfx::createUniform("u_textFill", bgfx::UniformType::Vec4);
     textOutline_ = bgfx::createUniform("u_textOutline", bgfx::UniformType::Vec4);
@@ -135,6 +136,7 @@ void Compositor::shutdown() {
     release(imageSize_);
     release(imageParams_);
     release(imageEffect_);
+    release(imageTint_);
     release(blurStep_);
     release(textFill_);
     release(textOutline_);
@@ -280,11 +282,12 @@ void Compositor::drawImage(const GpuImage& image, RectF source, RectF target, Im
     const float iw = static_cast<float>(image.width), ih = static_cast<float>(image.height);
     quad(target, source.x / iw, source.y / ih, (source.x + source.width) / iw, (source.y + source.height) / ih);
     const float size[4] = {iw, ih, 1.0f / iw, 1.0f / ih};
-    const float params[4] = {opacity, brightness, filter == ImageFilter::PixelSharp ? 1.0f : 0.0f, 0.0f};
+    const float params[4] = {opacity, brightness, filter == ImageFilter::PixelSharp ? 1.0f : 0.0f, std::clamp(effect.desaturate, 0.0f, 1.0f)};
     const float effects[4] = {effect.motionX / iw, effect.motionY / ih, effect.glitch, effect.glitchSeed};
     bgfx::setUniform(imageSize_, size);
     bgfx::setUniform(imageParams_, params);
     bgfx::setUniform(imageEffect_, effects);
+    bgfx::setUniform(imageTint_, &effect.tint.r);
     bgfx::setTexture(0, sampler_, image.texture, kClamp);  // bilinear; the shader builds the filter from it
     bgfx::setState(kBlendOver);
     bgfx::submit(kViewScene, imageProgram_);
@@ -311,6 +314,7 @@ void Compositor::drawBlurredBackground(const GpuImage& image, RectF source, floa
         bgfx::setUniform(imageSize_, size);
         bgfx::setUniform(imageParams_, params);
         bgfx::setUniform(imageEffect_, noEffect);
+        bgfx::setUniform(imageTint_, noEffect);
         bgfx::setTexture(0, sampler_, image.texture, kClamp);
         bgfx::setState(kBlendReplace);
         bgfx::submit(view, imageProgram_);
@@ -383,6 +387,29 @@ void Compositor::drawFill(RectF target, RgbaF color) {
     const float params[4] = {1.0f, 1.0f, 0.0f, 0.0f};
     bgfx::setUniform(imageParams_, params);
     // The 1x1 white texture reads as full coverage of the "fill" mask.
+    bgfx::setUniform(textFill_, &color.r);
+    bgfx::setUniform(textOutline_, &none.r);
+    bgfx::setUniform(textShadow_, &none.r);
+    bgfx::setTexture(0, sampler_, white_, kClamp | BGFX_SAMPLER_POINT);
+    bgfx::setState(kBlendOver);
+    bgfx::submit(kViewScene, textProgram_);
+}
+
+void Compositor::drawShape(const float (&corners)[8], RgbaF color) {
+    bgfx::TransientVertexBuffer buffer;
+    bgfx::allocTransientVertexBuffer(&buffer, 6, layout_);
+    auto* v = reinterpret_cast<Vertex*>(buffer.data);
+    const Vertex a{corners[0], corners[1], 0, 0}, b{corners[2], corners[3], 1, 0}, c{corners[4], corners[5], 1, 1}, d{corners[6], corners[7], 0, 1};
+    v[0] = a;
+    v[1] = b;
+    v[2] = c;
+    v[3] = a;
+    v[4] = c;
+    v[5] = d;
+    bgfx::setVertexBuffer(0, &buffer);
+    const RgbaF none{0, 0, 0, 0};
+    const float params[4] = {1.0f, 1.0f, 0.0f, 0.0f};
+    bgfx::setUniform(imageParams_, params);
     bgfx::setUniform(textFill_, &color.r);
     bgfx::setUniform(textOutline_, &none.r);
     bgfx::setUniform(textShadow_, &none.r);

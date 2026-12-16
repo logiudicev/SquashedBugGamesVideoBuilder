@@ -9,7 +9,8 @@ $input v_texcoord0
 SAMPLER2D(s_tex, 0);
 
 uniform vec4 u_imageSize;   // xy: texture size in pixels, zw: 1 / size
-uniform vec4 u_imageParams; // x: opacity, y: brightness, z: filter (0 smooth, 1 pixel-sharp), w: unused
+uniform vec4 u_imageParams; // x: opacity, y: brightness, z: filter (0 smooth, 1 pixel-sharp), w: desaturate 0 to 1
+uniform vec4 u_imageTint;   // rgb: a display color, a: how far the picture becomes that color (0 to 1); alpha is kept
 uniform vec4 u_imageEffect; // xy: motion blur vector in texture coordinates, z: glitch amount 0 to 1, w: glitch seed
 
 float hash11(float n)
@@ -107,6 +108,10 @@ void main()
 	{
 		texel = sampleCatmullRom(v_texcoord0);
 	}
+	vec3 color = texel.rgb;
+	float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+	color = mix(color, vec3_splat(luma), u_imageParams.w);
+	color = mix(color, u_imageTint.rgb, u_imageTint.a);
 	float alpha = texel.a * u_imageParams.x;
-	gl_FragColor = vec4(toLinear(texel.rgb) * u_imageParams.y * alpha, alpha);
+	gl_FragColor = vec4(toLinear(color) * u_imageParams.y * alpha, alpha);
 }
