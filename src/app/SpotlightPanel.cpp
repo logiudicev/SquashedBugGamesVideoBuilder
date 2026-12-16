@@ -206,6 +206,20 @@ void Editor::spotlightSetup() {
         changeSpotlight(spot, false);
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("How often the picture cuts to the move's next clip.\nEach move can have its own.");
+    int intensity = static_cast<int>(spot.intensity);
+    if (ImGui::Combo("Intensity", &intensity, "Calm\0Punchy\0Wild\0")) {
+        spot.intensity = static_cast<Intensity>(intensity);
+        changeSpotlight(spot, false);
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Calm: flashes and zooms between moves.\nPunchy: slashes, whips and hit-stops between moves.\n"
+                          "Wild: harder still, with shakes and color splits inside the moves too.");
+    }
+    int look = static_cast<int>(spot.look);
+    if (ImGui::Combo("Look", &look, "Clean: the game's own colors\0Metal: dark and cold\0Arcade: strong color\0")) {
+        spot.look = static_cast<SpotlightLook>(look);
+        changeSpotlight(spot, false);
+    }
     if (ImGui::Checkbox("Cut on the beat", &spot.beatSync)) changeSpotlight(spot, false);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Off: every clip plays whole at normal speed, one after another.");
     if (ImGui::Checkbox("Open on the best moment", &spot.coldOpen)) changeSpotlight(spot, false);

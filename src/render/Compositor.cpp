@@ -282,8 +282,10 @@ void Compositor::drawImage(const GpuImage& image, RectF source, RectF target, Im
     const float iw = static_cast<float>(image.width), ih = static_cast<float>(image.height);
     quad(target, source.x / iw, source.y / ih, (source.x + source.width) / iw, (source.y + source.height) / ih);
     const float size[4] = {iw, ih, 1.0f / iw, 1.0f / ih};
-    const float params[4] = {opacity, brightness, filter == ImageFilter::PixelSharp ? 1.0f : 0.0f, std::clamp(effect.desaturate, 0.0f, 1.0f)};
-    const float effects[4] = {effect.motionX / iw, effect.motionY / ih, effect.glitch, effect.glitchSeed};
+    const float params[4] = {opacity, brightness, filter == ImageFilter::PixelSharp ? 1.0f : 0.0f, std::clamp(effect.desaturate, -1.0f, 1.0f)};
+    // A glitch wins over a plain color split; the shader tells them apart by sign.
+    const float glitch = effect.glitch > 0.0f ? effect.glitch : -std::max(effect.colorSplit, 0.0f);
+    const float effects[4] = {effect.motionX / iw, effect.motionY / ih, glitch, effect.glitchSeed};
     bgfx::setUniform(imageSize_, size);
     bgfx::setUniform(imageParams_, params);
     bgfx::setUniform(imageEffect_, effects);

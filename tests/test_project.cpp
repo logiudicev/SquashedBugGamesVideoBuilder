@@ -219,6 +219,8 @@ TEST_CASE("a character spotlight survives saving and loading unchanged", "[proje
     project.spotlight.beatSync = false;
     project.spotlight.cutSpeed = 2.0;
     project.spotlight.coldOpen = false;
+    project.spotlight.intensity = Intensity::Wild;
+    project.spotlight.look = SpotlightLook::Arcade;
     Move slash{"m1", "Rising Slash", 4.0, {}};
     slash.instances.push_back({"boss", Time{kTicksPerSecond * 3}, Time{kTicksPerSecond * 5 + 11}});
     slash.instances.push_back({"intro", Time{0}, Time{kTicksPerSecond}});
@@ -260,6 +262,8 @@ TEST_CASE("spotlight mistakes are reported", "[project][spotlight]") {
     CHECK_THAT(errorOf(R"({"schema_version":2,"spotlight":{"cut_speed":3}})"), ContainsSubstring("cut_speed"));
     CHECK_THAT(errorOf(R"({"schema_version":2,"spotlight":{"portrait_opacity":0.05}})"), ContainsSubstring("portrait_opacity"));
     CHECK_THAT(errorOf(R"({"schema_version":2,"spotlight":{"reveal":"spin"}})"), ContainsSubstring("reveal"));
+    CHECK_THAT(errorOf(R"({"schema_version":2,"spotlight":{"intensity":"mild"}})"), ContainsSubstring("intensity"));
+    CHECK_THAT(errorOf(R"({"schema_version":2,"spotlight":{"look":"sepia"}})"), ContainsSubstring("look"));
     CHECK_THAT(errorOf(R"({"schema_version":2,)" + sources + R"(,"spotlight":{"moves":[{"id":"m","instances":[{"source":"b","in_ticks":0,"out_ticks":10}]}]}})"),
                ContainsSubstring("source"));
     CHECK_THAT(errorOf(R"({"schema_version":2,)" + sources + R"(,"spotlight":{"moves":[{"id":"m","instances":[{"source":"a","in_ticks":10,"out_ticks":10}]}]}})"),

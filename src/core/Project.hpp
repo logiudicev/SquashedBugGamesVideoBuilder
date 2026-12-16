@@ -78,7 +78,13 @@ struct ProjectSource {
 
 /// How a clip arrives. The effect plays across the cut: its first half on
 /// the end of the previous clip, its second half on the start of this one.
-enum class TransitionType { Cut, WhipLeft, WhipRight, WhipUp, WhipDown, ZoomPunch, Flash, Glitch, DipToBlack };
+enum class TransitionType {
+    Cut, WhipLeft, WhipRight, WhipUp, WhipDown, ZoomPunch, Flash, Glitch, DipToBlack,
+    SlashWipe,  ///< A slanted band in the accent color slashes across the cut.
+    Shake,      ///< The picture shakes as the new shot lands.
+    RgbSplit,   ///< The color channels pull apart and snap back.
+    HitStop,    ///< A white frame, then the new shot holds still for a moment before moving.
+};
 
 struct Transition {
     TransitionType type = TransitionType::Cut;
@@ -286,6 +292,19 @@ enum class RevealStyle {
 };
 [[nodiscard]] const char* revealStyleLabel(RevealStyle style);
 
+/// How hard a spotlight hits: which effects it uses and how often.
+enum class Intensity {
+    Calm,    ///< Clean flashes and zooms between moves; nothing inside them.
+    Punchy,  ///< Slashes, whips, hit-stops between moves.
+    Wild,    ///< All of that, harder, and shakes and color splits on the bar lines inside moves too.
+};
+/// The overall look: a color grade, how the words arrive.
+enum class SpotlightLook {
+    Clean,   ///< The game's own colors; names rise into place.
+    Metal,   ///< Darker, colder, less color; names slam in.
+    Arcade,  ///< Stronger color; names glitch in.
+};
+
 /// One appearance of a move: a stretch of a source.
 struct MoveInstance {
     std::string source;  ///< A ProjectSource id.
@@ -322,6 +341,8 @@ struct Spotlight {
     bool beatSync = true;            ///< Cuts on the music's beats; off: cuts where instances begin and end.
     double cutSpeed = 1.0;           ///< See validCutSpeed.
     bool coldOpen = true;            ///< Open on the strongest moment, before the title.
+    Intensity intensity = Intensity::Punchy;
+    SpotlightLook look = SpotlightLook::Clean;
     std::vector<Move> moves;
     bool operator==(const Spotlight&) const = default;
 };

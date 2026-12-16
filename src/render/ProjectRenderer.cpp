@@ -541,7 +541,8 @@ private:
     }
 
     std::string drawClip(const Clip& clip, std::int64_t frame, float desaturate = 0.0f, float darken = 1.0f) {
-        if (std::string error = uploadClipFrame(clip, frame); !error.empty()) return error;
+        const TransitionLook look = transitionLook(clip, frame);
+        if (std::string error = uploadClipFrame(clip, look.hold ? clip.timelineFrame : frame); !error.empty()) return error;
         SourcePlayer& player = players_.at(clip.source);
 
         // A crop that follows its subject is somewhere else on every frame.
@@ -554,7 +555,6 @@ private:
                          static_cast<float>(b.height)};
         };
         RectF source = rect(framing.source);
-        const TransitionLook look = transitionLook(clip, frame);
         // Slide and zoom by moving the sampled area; the picture's own edge
         // pixels fill whatever would otherwise be empty.
         const float cx = source.x + source.width / 2, cy = source.y + source.height / 2;
@@ -566,8 +566,16 @@ private:
         effect.motionX = look.blurX * source.width;
         effect.motionY = look.blurY * source.height;
         effect.glitch = look.glitch;
+        effect.colorSplit = look.colorSplit;
         effect.glitchSeed = static_cast<float>(frame % 97);
-        effect.desaturate = desaturate;
+        // A spotlight's look grades every shot.
+        float lookDesaturate = 0.0f, lookDarken = 1.0f;
+        if (project_.mode == ProjectMode::Spotlight) {
+            if (project_.spotlight.look == SpotlightLook::Metal) lookDesaturate = 0.4f, lookDarken = 0.88f;
+            if (project_.spotlight.look == SpotlightLook::Arcade) lookDesaturate = -0.35f;
+        }
+        effect.desaturate = std::clamp(desaturate + lookDesaturate, -1.0f, 1.0f);
+        darken *= lookDarken;
 
         if (framing.background) {
             compositor_.drawBlurredBackground(player.gpu, rect(framing.backgroundSource), 0.35f * look.brightness * darken);
@@ -577,6 +585,18 @@ private:
                               look.brightness * darken, effect);
         if (look.flash > 0.0f) {
             compositor_.drawFill({0, 0, static_cast<float>(width_), static_cast<float>(height_)}, {1, 1, 1, look.flash});
+        }
+        if (look.slash >= 0.0f) {
+            // A slanted band in the accent color crosses the frame, widest at the cut.
+            const float w = static_cast<float>(width_), h = static_cast<float>(height_);
+            const float lean = h * 0.35f;
+            const float center = -0.3f * w + 1.6f * w * look.slash;
+            const float half = w * 0.18f * std::sin(std::clamp(look.slash, 0.0f, 1.0f) * 3.14159265f);
+            const float band[8] = {center - half + lean, 0, center + half + lean, 0, center + half - lean, h, center - half - lean, h};
+            compositor_.drawShape(band, toRgba(brand_.primary, 1.0f));
+            const float edge = std::max(3.0f, 6.0f * unit_);
+            const float line[8] = {center + half + lean, 0, center + half + lean + edge, 0, center + half - lean + edge, h, center + half - lean, h};
+            compositor_.drawShape(line, {1, 1, 1, 1});
         }
         return {};
     }
@@ -588,7 +608,10 @@ private:
         float zoom = 1.0f;
         float flash = 0;               ///< White over the picture, 0 to 1.
         float glitch = 0;
+        float colorSplit = 0;
         float brightness = 1.0f;
+        bool hold = false;             ///< Show the incoming shot's first picture (hit-stop).
+        float slash = -1.0f;           ///< Where a slash wipe's band is, 0 to 1 across the frame; negative: none.
     };
 
     /// Where `frame` is within a transition: 0 at its start, 0.5 at the cut,
@@ -643,6 +666,24 @@ private:
             case TransitionType::Flash: look.flash = outgoing ? eased * 0.85f : nearCut * nearCut * nearCut; break;
             case TransitionType::Glitch: look.glitch = nearCut; break;
             case TransitionType::DipToBlack: look.brightness = 1.0f - nearCut; break;
+            case TransitionType::SlashWipe: look.slash = p; break;
+            case TransitionType::Shake:
+                if (!outgoing) {
+                    // A hard jolt that dies away, never the same twice in a row.
+                    const float strength = 0.035f * (1.0f - p) * 2.0f;
+                    const auto offset = static_cast<float>(frame - cutFrame);
+                    look.slideX = strength * std::sin(offset * 2.7f + 0.5f);
+                    look.slideY = strength * 0.7f * std::sin(offset * 3.9f + 1.7f);
+                    look.zoom = 1.0f + strength;
+                }
+                break;
+            case TransitionType::RgbSplit: look.colorSplit = nearCut; break;
+            case TransitionType::HitStop:
+                if (!outgoing) {
+                    look.hold = true;
+                    if (frame == cutFrame) look.flash = 1.0f;
+                }
+                break;
             case TransitionType::Cut: break;
         }
         return look;

@@ -110,7 +110,7 @@ Clips must be in timeline order and must not overlap. Gaps are black.
 | `game_audio_gain_db` | Level of the capture's own sound | `-12` |
 | `game_audio_muted` | | `false` |
 | `locked` | Kept when the automatic editor re-rolls | `false` |
-| `transition` | `{"type": ..., "frames": ...}`: how the clip arrives. Types: `cut`, `whip_left`, `whip_right`, `whip_up`, `whip_down`, `zoom_punch`, `flash`, `glitch`, `dip_to_black`. `frames` is the whole length across the cut and must be 0 for `cut` | cut |
+| `transition` | `{"type": ..., "frames": ...}`: how the clip arrives. Types: `cut`, `whip_left`, `whip_right`, `whip_up`, `whip_down`, `zoom_punch`, `flash`, `glitch`, `dip_to_black`, `slash_wipe`, `shake`, `rgb_split`, `hit_stop`. `frames` is the whole length across the cut and must be 0 for `cut` | cut |
 | `ramp` | `{"enabled", "slow_at_frame", "slow_frames", "slow_speed", "lead_speed"}`: runs at `lead_speed` (default 1.5) up to a slow section of `slow_frames` centered on `slow_at_frame` (frames from the clip's start) at `slow_speed` (default 0.4), then at normal speed. Speeds blend over six frames | off |
 | `framing` | Per output shape: keys `"16:9"`, `"9:16"`, `"1:1"`, `"4:5"` | fill, centered |
 
@@ -199,6 +199,8 @@ or the Automatic edit button.
 | `beat_sync` | `true`: cut on the beats; `false`: each clip plays whole, at normal speed, and cuts fall where clips begin and end | `true` |
 | `cut_speed` | `0.5`, `1`, `2` or `4` cuts per bar | `1` |
 | `cold_open` | Open on the strongest moment, before the title | `true` |
+| `intensity` | `calm` (flashes and zooms between moves), `punchy` (slashes, whips, hit-stops between moves), `wild` (harder, with shakes and color splits on bar lines inside moves too) | `punchy` |
+| `look` | `clean` (the game's own colors, names rise), `metal` (darker, colder, names slam), `arcade` (stronger color, names glitch) | `clean` |
 | `moves` | In order: `{"id", "name", "cut_speed", "instances"}`. `cut_speed` `0` uses the spotlight's. `instances` are the clips that show the move: `{"source", "in_ticks", "out_ticks"}`, a source id and a stretch of it. At most 64 moves of 200 clips each | none |
 
 ### End card

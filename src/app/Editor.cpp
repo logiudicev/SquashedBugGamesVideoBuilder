@@ -1300,7 +1300,8 @@ void Editor::clipInspector(const Clip& clip) {
     }
     int transition = static_cast<int>(clip.transition.type);
     if (ImGui::Combo("Arrives with", &transition,
-                     "Cut\0Whip pan left\0Whip pan right\0Whip pan up\0Whip pan down\0Zoom punch\0Flash\0Glitch\0Dip to black\0")) {
+                     "Cut\0Whip pan left\0Whip pan right\0Whip pan up\0Whip pan down\0Zoom punch\0Flash\0Glitch\0Dip to black\0"
+                     "Slash wipe\0Screen shake\0RGB split\0Hit-stop\0")) {
         session_.setClipTransition(clip.id, static_cast<TransitionType>(transition));
     }
 

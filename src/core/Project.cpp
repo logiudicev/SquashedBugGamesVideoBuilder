@@ -41,6 +41,8 @@ constexpr Name<OverlayKind> kOverlayKinds[] = {
 constexpr Name<ProjectMode> kModes[] = {{ProjectMode::Trailer, "trailer"}, {ProjectMode::Spotlight, "spotlight"}, {ProjectMode::DevLog, "devlog"}};
 constexpr Name<RevealStyle> kReveals[] = {
     {RevealStyle::Slash, "slash"}, {RevealStyle::Strip, "strip"}, {RevealStyle::Freeze, "freeze"}, {RevealStyle::Torn, "torn"}};
+constexpr Name<Intensity> kIntensities[] = {{Intensity::Calm, "calm"}, {Intensity::Punchy, "punchy"}, {Intensity::Wild, "wild"}};
+constexpr Name<SpotlightLook> kLooks[] = {{SpotlightLook::Clean, "clean"}, {SpotlightLook::Metal, "metal"}, {SpotlightLook::Arcade, "arcade"}};
 constexpr Name<Anchor> kAnchors[] = {
     {Anchor::TopLeft, "top_left"},       {Anchor::Top, "top"},       {Anchor::TopRight, "top_right"},
     {Anchor::Left, "left"},              {Anchor::Center, "center"}, {Anchor::Right, "right"},
@@ -48,7 +50,9 @@ constexpr Name<Anchor> kAnchors[] = {
 constexpr Name<TransitionType> kTransitions[] = {
     {TransitionType::Cut, "cut"},           {TransitionType::WhipLeft, "whip_left"},   {TransitionType::WhipRight, "whip_right"},
     {TransitionType::WhipUp, "whip_up"},    {TransitionType::WhipDown, "whip_down"},   {TransitionType::ZoomPunch, "zoom_punch"},
-    {TransitionType::Flash, "flash"},       {TransitionType::Glitch, "glitch"},        {TransitionType::DipToBlack, "dip_to_black"}};
+    {TransitionType::Flash, "flash"},       {TransitionType::Glitch, "glitch"},        {TransitionType::DipToBlack, "dip_to_black"},
+    {TransitionType::SlashWipe, "slash_wipe"}, {TransitionType::Shake, "shake"},       {TransitionType::RgbSplit, "rgb_split"},
+    {TransitionType::HitStop, "hit_stop"}};
 constexpr Name<SfxKind> kSfxKinds[] = {{SfxKind::Whoosh, "whoosh"}, {SfxKind::Impact, "impact"}, {SfxKind::Riser, "riser"}};
 constexpr Name<TextAnimation> kTextAnimations[] = {
     {TextAnimation::Auto, "auto"}, {TextAnimation::Fade, "fade"}, {TextAnimation::Slam, "slam"}, {TextAnimation::Rise, "rise"},
@@ -335,6 +339,8 @@ Project readProject(const Node& root, const fs::path& baseDir) {
         spot.cutSpeed = node.number("cut_speed", 0.5, 4.0, 1.0);
         if (!validCutSpeed(spot.cutSpeed)) node.at("cut_speed").fail("must be 0.5, 1, 2 or 4");
         spot.coldOpen = node.boolean("cold_open", true);
+        spot.intensity = readEnum(node, "intensity", kIntensities, Intensity::Punchy);
+        spot.look = readEnum(node, "look", kLooks, SpotlightLook::Clean);
         node.each("moves", [&](const Node& item) {
             item.requireObject();
             Move move;
@@ -383,6 +389,10 @@ double defaultTransitionSeconds(TransitionType type) {
         case TransitionType::Flash: return 0.17;
         case TransitionType::Glitch: return 0.20;
         case TransitionType::DipToBlack: return 0.40;
+        case TransitionType::SlashWipe: return 0.30;
+        case TransitionType::Shake: return 0.40;
+        case TransitionType::RgbSplit: return 0.25;
+        case TransitionType::HitStop: return 0.20;
     }
     return 0.0;
 }
@@ -421,6 +431,10 @@ const char* transitionLabel(TransitionType type) {
         case TransitionType::Flash: return "Flash";
         case TransitionType::Glitch: return "Glitch";
         case TransitionType::DipToBlack: return "Dip to black";
+        case TransitionType::SlashWipe: return "Slash wipe";
+        case TransitionType::Shake: return "Screen shake";
+        case TransitionType::RgbSplit: return "RGB split";
+        case TransitionType::HitStop: return "Hit-stop";
     }
     return "?";
 }
@@ -820,6 +834,8 @@ std::string projectToJson(const Project& project, const fs::path& baseDir) {
                              {"beat_sync", spot.beatSync},
                              {"cut_speed", spot.cutSpeed},
                              {"cold_open", spot.coldOpen},
+                             {"intensity", toText(kIntensities, spot.intensity)},
+                             {"look", toText(kLooks, spot.look)},
                              {"moves", std::move(moves)}};
     }
     return root.dump(2) + "\n";

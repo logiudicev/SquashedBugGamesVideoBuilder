@@ -151,7 +151,7 @@ int main(int argc, char** argv) {
     autoCommand->add_option("--hud", autoHud, "Screen areas to ignore: none, bars or corners")->capture_default_str();
 
     // tbr_studio spotlight <project> ...
-    std::string spotProject, spotCharacter, spotSubtitle, spotPortrait, spotReveal, spotBeatSync, spotColdOpen;
+    std::string spotProject, spotCharacter, spotSubtitle, spotPortrait, spotReveal, spotBeatSync, spotColdOpen, spotIntensity, spotLook;
     std::vector<std::string> spotMoves, spotLinks;
     double spotCutSpeed = 0.0, spotOpacity = 0.0;
     bool spotKeepMoves = false;
@@ -163,6 +163,8 @@ int main(int argc, char** argv) {
     spotCommand->add_option("--portrait", spotPortrait, "The character's picture: a PNG cut-out, or any picture");
     spotCommand->add_option("--opacity", spotOpacity, "How solid the portrait is, 0.2 to 1 (default 0.85)");
     spotCommand->add_option("--reveal", spotReveal, "How the character is introduced: slash, strip, freeze or torn");
+    spotCommand->add_option("--intensity", spotIntensity, "calm, punchy or wild: which effects, and how often");
+    spotCommand->add_option("--look", spotLook, "clean (the game's colors), metal (dark and cold) or arcade (strong color)");
     spotCommand->add_option("--cut-speed", spotCutSpeed, "Cuts per bar: 0.5, 1, 2 or 4 (default 1)");
     spotCommand->add_option("--beat-sync", spotBeatSync, "on: cut on the music's beats; off: cut where clips begin and end");
     spotCommand->add_option("--cold-open", spotColdOpen, "on: open on the strongest moment, before the title");
@@ -464,6 +466,24 @@ int main(int argc, char** argv) {
                 return 2;
             }
             spot.reveal = *reveal;
+        }
+        if (!spotIntensity.empty()) {
+            if (spotIntensity == "calm") spot.intensity = tbr::Intensity::Calm;
+            else if (spotIntensity == "punchy") spot.intensity = tbr::Intensity::Punchy;
+            else if (spotIntensity == "wild") spot.intensity = tbr::Intensity::Wild;
+            else {
+                std::fprintf(stderr, "--intensity must be calm, punchy or wild\n");
+                return 2;
+            }
+        }
+        if (!spotLook.empty()) {
+            if (spotLook == "clean") spot.look = tbr::SpotlightLook::Clean;
+            else if (spotLook == "metal") spot.look = tbr::SpotlightLook::Metal;
+            else if (spotLook == "arcade") spot.look = tbr::SpotlightLook::Arcade;
+            else {
+                std::fprintf(stderr, "--look must be clean, metal or arcade\n");
+                return 2;
+            }
         }
         if (spotCutSpeed != 0.0) {
             if (!tbr::validCutSpeed(spotCutSpeed)) {

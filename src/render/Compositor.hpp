@@ -41,8 +41,9 @@ struct RgbaF {
 struct ImageEffect {
     float motionX = 0, motionY = 0;  ///< Motion blur, as a streak length in source pixels.
     float glitch = 0;                ///< 0 (none) to 1 (strongest).
+    float colorSplit = 0;            ///< 0 (none) to 1: the color channels pulled apart sideways, nothing else.
     float glitchSeed = 0;            ///< Changes the glitch pattern; vary it per frame.
-    float desaturate = 0;            ///< 0 (full color) to 1 (gray).
+    float desaturate = 0;            ///< 0 (full color) to 1 (gray); below 0 makes colors stronger.
     RgbaF tint{0, 0, 0, 0};          ///< A display color; `a` is how far the picture takes it on (its own alpha is kept).
 };
 

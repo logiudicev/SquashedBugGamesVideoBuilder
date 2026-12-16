@@ -11,7 +11,7 @@ SAMPLER2D(s_tex, 0);
 uniform vec4 u_imageSize;   // xy: texture size in pixels, zw: 1 / size
 uniform vec4 u_imageParams; // x: opacity, y: brightness, z: filter (0 smooth, 1 pixel-sharp), w: desaturate 0 to 1
 uniform vec4 u_imageTint;   // rgb: a display color, a: how far the picture becomes that color (0 to 1); alpha is kept
-uniform vec4 u_imageEffect; // xy: motion blur vector in texture coordinates, z: glitch amount 0 to 1, w: glitch seed
+uniform vec4 u_imageEffect; // xy: motion blur vector in texture coordinates, z: glitch amount 0 to 1 (negative: color split only), w: glitch seed
 
 float hash11(float n)
 {
@@ -33,11 +33,11 @@ vec4 sampleMotion(vec2 uv)
 // Digital glitch: horizontal bands jump sideways and the color channels separate.
 vec4 sampleGlitch(vec2 uv)
 {
-	float amount = u_imageEffect.z;
+	float amount = abs(u_imageEffect.z);
 	float band = floor(uv.y * 18.0) + u_imageEffect.w * 7.0;
-	float jump = hash11(band) > 0.55 ? (hash11(band + 31.0) - 0.5) * 0.25 * amount : 0.0;
+	float jump = (u_imageEffect.z > 0.0 && hash11(band) > 0.55) ? (hash11(band + 31.0) - 0.5) * 0.25 * amount : 0.0;
 	vec2 p = vec2(uv.x + jump, uv.y);
-	float split = 0.012 * amount;
+	float split = (u_imageEffect.z > 0.0 ? 0.012 : 0.03) * amount;
 	vec4 center = texture2DLod(s_tex, p, 0.0);
 	float red  = texture2DLod(s_tex, p + vec2(split, 0.0), 0.0).r;
 	float blue = texture2DLod(s_tex, p - vec2(split, 0.0), 0.0).b;
@@ -92,7 +92,7 @@ vec4 samplePixelSharp(vec2 uv)
 void main()
 {
 	vec4 texel;
-	if (u_imageEffect.z > 0.0)
+	if (u_imageEffect.z != 0.0)
 	{
 		texel = sampleGlitch(v_texcoord0);
 	}
@@ -110,7 +110,7 @@ void main()
 	}
 	vec3 color = texel.rgb;
 	float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
-	color = mix(color, vec3_splat(luma), u_imageParams.w);
+	color = clamp(mix(color, vec3_splat(luma), u_imageParams.w), 0.0, 1.0);
 	color = mix(color, u_imageTint.rgb, u_imageTint.a);
 	float alpha = texel.a * u_imageParams.x;
 	gl_FragColor = vec4(toLinear(color) * u_imageParams.y * alpha, alpha);

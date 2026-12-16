@@ -7,6 +7,7 @@
 
 #include <cmath>
 #include <map>
+#include <set>
 
 using namespace tbr;
 using namespace tbr::editor;
@@ -256,4 +257,38 @@ TEST_CASE("chapters are written the way YouTube reads them", "[spotlight]") {
           "0:00 Intro\n0:12 Slash\n1:15 Finisher\n");
     CHECK(youtubeChapters({{"Intro", 0}, {"Slash", 60 * 12}}, rate).empty());
     CHECK(youtubeChapters({{"Intro", 0}, {"A", 60 * 600}, {"B", 60 * 3725}}, rate) == "0:00 Intro\n10:00 A\n1:02:05 B\n");
+}
+
+TEST_CASE("intensity picks the effects; the look picks how names arrive", "[spotlight]") {
+    Spotlight spotlight;
+    for (int i = 0; i < 12; ++i) spotlight.moves.push_back({"m" + std::to_string(i), "", 0.0, {{"a", sec(i * 20), sec(i * 20 + 10)}}});
+    const auto transitions = [&](Intensity intensity, bool insideMoves) {
+        spotlight.intensity = intensity;
+        const SpotlightResult result = spotlightEdit(spotlight, kSources, options120());
+        std::set<std::int64_t> starts;
+        for (const Chapter& c : result.chapters) starts.insert(c.frame);
+        std::set<TransitionType> seen;
+        for (const Clip& clip : result.cut.clips) {
+            if (clip.transition.type == TransitionType::Cut) continue;
+            if (insideMoves != (starts.count(clip.timelineFrame) == 0)) continue;
+            seen.insert(clip.transition.type);
+        }
+        return seen;
+    };
+    for (const TransitionType t : transitions(Intensity::Calm, false)) {
+        CHECK((t == TransitionType::Flash || t == TransitionType::ZoomPunch || t == TransitionType::SlashWipe));
+    }
+    CHECK(transitions(Intensity::Calm, true).empty());
+    CHECK(transitions(Intensity::Punchy, true).empty());
+    const auto wildInside = transitions(Intensity::Wild, true);
+    CHECK_FALSE(wildInside.empty());
+    for (const TransitionType t : wildInside) CHECK((t == TransitionType::Shake || t == TransitionType::RgbSplit));
+
+    for (const auto& [look, animation] : {std::pair{SpotlightLook::Clean, TextAnimation::Rise}, std::pair{SpotlightLook::Metal, TextAnimation::Slam},
+                                          std::pair{SpotlightLook::Arcade, TextAnimation::Glitch}}) {
+        spotlight.look = look;
+        for (const Overlay& o : spotlightEdit(spotlight, kSources, options120()).cut.overlays) {
+            if (o.kind == OverlayKind::MoveName) CHECK(o.animation == animation);
+        }
+    }
 }
