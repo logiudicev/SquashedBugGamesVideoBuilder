@@ -288,6 +288,7 @@ add_library(tbr_autoedit STATIC
   src/editor/MusicPlan.cpp
   src/editor/MusicPlan.hpp
   src/editor/SpotlightEditor.cpp
+  src/editor/DevLogEditor.cpp
   src/editor/SpotlightEditor.hpp
   src/editor/AutoEditor.hpp)
 target_link_libraries(tbr_autoedit PUBLIC tbr_core tbr_analysis tbr_media PRIVATE tbr_warnings)
@@ -300,6 +301,7 @@ add_executable(tbr_studio
   src/app/Doctor.hpp
   src/app/Editor.cpp
   src/app/SpotlightPanel.cpp
+  src/app/DevLogPanel.cpp
   src/app/Editor.hpp
   src/app/ExportQueue.cpp
   src/app/FileBrowser.cpp
@@ -369,6 +371,7 @@ if(TBR_BUILD_TESTS)
     tests/test_output_preset.cpp
     tests/test_project.cpp
     tests/test_spotlight_editor.cpp
+    tests/test_devlog_editor.cpp
     tests/test_spotlight_text.cpp
     tests/test_preferences.cpp
     tests/test_folder_listing.cpp

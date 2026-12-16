@@ -59,7 +59,7 @@ public:
     /// True while the picture changes without the user doing anything
     /// (playback, an edit being built, an export running). Otherwise the
     /// window only needs redrawing when something is clicked or typed.
-    [[nodiscard]] bool animating() const { return playing_ || markerPlaying_ || autoEditWanted_ || choicesRemake_ || cardsRemake_ || spotlightRemake_ || autoEdit_.running.load() || exports_.busy(); }
+    [[nodiscard]] bool animating() const { return playing_ || markerPlaying_ || suggestion_ || autoEditWanted_ || choicesRemake_ || cardsRemake_ || spotlightRemake_ || autoEdit_.running.load() || exports_.busy(); }
 
     [[nodiscard]] const BrandConfig* brand() const { return brand_.ok() ? &*brand_.config : nullptr; }
     [[nodiscard]] std::string windowTitle() const;
@@ -214,6 +214,8 @@ private:
         std::vector<Clip> clipsAtStart;
         ProjectMode modeAtStart = ProjectMode::Trailer;
         Spotlight spotlightAtStart;
+        DevLog devlogAtStart;
+        std::string hudExcept;  // the source the HUD is not looked for in
         analysis::HudSuggestion hud;                    // what the worker found, if it looked
         std::vector<std::filesystem::path> hudLooked;   // the captures it looked through
     };
@@ -290,8 +292,32 @@ private:
     std::unique_ptr<CutRenderer> markerRenderer_;
     std::string markerRendererSource_, markerError_;
     ProjectSource markerShownSource_;
-    std::int64_t markerFrame_ = 0, markerTotal_ = 0, markerPlayFrom_ = 0;
+    std::int64_t markerFrame_ = 0, markerTotal_ = 0, markerPlayFrom_ = 0, markerQueued_ = 0;
+    std::vector<float> markerMix_;
     std::uint64_t markerPlayTicks_ = 0;
+    void stopMarkerPlayback();
+
+    // Dev log (DevLogPanel.cpp)
+    void devlogSetup();         // the recording, chapters, hook, cut-aways and polish
+    void devlogPanel();         // the full editor's window for the same
+    void changeDevLog(const DevLog& devlog, bool coalesce);
+    void openDevLogMarker();    // the marking window on the recording: C adds a chapter, I and O mark the hook
+    void startChapterSuggestion();
+    void finishChapterSuggestion();
+    [[nodiscard]] bool devlogMarking() const { return markerMove_ == kDevLogMarker; }
+    static constexpr const char* kDevLogMarker = "@devlog";
+    struct ChapterSuggestion {
+        std::thread worker;
+        std::atomic<bool> done{false};
+        std::vector<DevLogChapter> chapters;
+        std::string error;
+        ~ChapterSuggestion() {
+            if (worker.joinable()) worker.join();
+        }
+    };
+    std::unique_ptr<ChapterSuggestion> suggestion_;
+    int newChapter_ = -1;           // the chapter just added with C, whose title is typed next
+    bool focusChapterTitle_ = false;
 };
 
 }  // namespace tbr

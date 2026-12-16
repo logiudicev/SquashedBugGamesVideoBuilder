@@ -3,6 +3,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cmath>
+#include <cstdio>
 #include <ctime>
 
 namespace tbr {
@@ -35,6 +36,16 @@ std::string exportReportToJson(const ExportReport& report) {
         root["sound"] = nullptr;
     }
     root["warnings"] = report.warnings;
+    if (!report.chapters.empty()) {
+        nlohmann::ordered_json chapters = nlohmann::ordered_json::array();
+        for (const ExportReport::ChapterTime& chapter : report.chapters) {
+            const auto whole = static_cast<long long>(std::floor(chapter.seconds));
+            char clock[32];
+            std::snprintf(clock, sizeof clock, "%lld:%02lld", whole / 60, whole % 60);
+            chapters.push_back({{"title", chapter.title}, {"seconds", rounded(chapter.seconds, 1000.0)}, {"time", clock}});
+        }
+        root["chapters"] = std::move(chapters);
+    }
     if (!report.youtubeChapters.empty()) root["youtube_chapters"] = report.youtubeChapters;
     if (!report.description.empty()) root["description"] = report.description;
     return root.dump(2) + "\n";

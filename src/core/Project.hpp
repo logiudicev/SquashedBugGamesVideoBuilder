@@ -137,6 +137,8 @@ enum class OverlayKind {
     TitleCard,   ///< The game's logo (or title) slamming in large: opens a spotlight.
     CharacterCard,  ///< The spotlight's character reveal: portrait, name and subtitle.
     MoveName,    ///< A move's name as a lower third; `text` is the name. Scale above 1 for the big ones.
+    ChapterCard, ///< A dev log chapter's title across the frame; `text` is the title.
+    ProgressBar, ///< A thin bar along the bottom filling as the overlay runs, marked at the cut's chapters.
 };
 
 /// Where an overlay is pinned inside the title-safe area.
@@ -204,18 +206,21 @@ struct MixMutes {
 };
 
 /// Any sound file placed on the timeline: a voice-over, a stinger, a one-off
-/// effect. It plays at normal speed from its start.
+/// effect, or (in a dev log) a stretch of the recording's voice. It plays at
+/// normal speed from `sourceIn`.
 struct AudioClip {
     std::string id;
     std::filesystem::path file;      ///< Absolute after loading.
     std::int64_t timelineFrame = 0;
     std::int64_t durationFrames = 0; ///< How much of the file is played.
+    Time sourceIn{};                 ///< Where in the file it starts.
     double gainDb = 0.0;
     bool duckMusic = true;           ///< Lower the music while it plays (for speech).
+    double duckDb = 6.0;             ///< How far the music drops while it is heard, 0 to 40.
     [[nodiscard]] std::int64_t endFrame() const { return timelineFrame + durationFrames; }
     bool operator==(const AudioClip&) const = default;
 };
-inline constexpr std::size_t kMaxAudioClips = 64;
+inline constexpr std::size_t kMaxAudioClips = 4000;
 
 struct EndCard {
     bool enabled = true;
@@ -373,6 +378,40 @@ struct Spotlight {
     bool operator==(const Spotlight&) const = default;
 };
 
+/// A chapter of a dev log, in the recording's own time.
+struct DevLogChapter {
+    std::string title;
+    Time at{};
+    bool operator==(const DevLogChapter&) const = default;
+};
+
+/// A dev log: a narrated recording made more engaging. The voice stays the
+/// main sound; the builder adds a hook, chapter cards, gameplay cut-aways,
+/// zooms, a music bed under the voice, a progress bar and the end card. Every
+/// option can be turned off, which gives back the recording as it was.
+struct DevLog {
+    std::string recording;               ///< A source id: the talking or narrated video.
+    std::vector<std::string> cutaways;   ///< Source ids for cut-aways; empty uses every other source.
+    std::vector<DevLogChapter> chapters; ///< Ascending; a first one at 0 is added if missing.
+    Time hookIn{}, hookOut{};            ///< The opening moment; both 0 picks the liveliest few seconds.
+    std::string episode;                 ///< "Devlog #12": on the title card and as a lower third.
+    bool hook = true;
+    bool titleCard = true;
+    bool trimSilences = true;
+    double silenceSeconds = 0.8;         ///< Pauses longer than this are cut, 0.3 to 5.
+    bool zoomPunches = true;
+    bool useCutaways = true;
+    bool musicBed = true;
+    double musicDuckDb = 18.0;           ///< How far the music sits under the voice, 6 to 40.
+    bool chapterCards = true;
+    bool progressBar = true;
+    bool episodeLowerThird = true;
+    bool captions = false;               ///< Word-by-word captions (needs the speech model).
+    double endCardSeconds = 8.0;         ///< 1 to 30.
+    bool operator==(const DevLog&) const = default;
+};
+inline constexpr std::size_t kMaxDevLogChapters = 100;
+
 struct Project {
     static constexpr int kSchemaVersion = 2;
 
@@ -404,6 +443,7 @@ struct Project {
     std::vector<Cut> cuts;
     std::vector<Link> links;           ///< For the end card; any mode.
     Spotlight spotlight;               ///< Used when mode is Spotlight.
+    DevLog devlog;                     ///< Used when mode is DevLog.
 
     [[nodiscard]] const ProjectSource* findSource(const std::string& id) const;
     [[nodiscard]] const Cut* findCut(const std::string& id) const;

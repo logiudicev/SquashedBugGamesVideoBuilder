@@ -179,6 +179,27 @@ int main(int argc, char** argv) {
     spotCommand->add_option("--crossfade", spotCrossfade, "Seconds the songs crossfade where they join, 0 to 4 (default 0.5)");
     spotCommand->add_option("--link", spotLinks, "A link for the end card: \"LABEL=URL\" or a URL (repeat for each; replaces those set)");
 
+    // tbr_studio devlog <project> ...
+    std::string logProject, logRecording, logEpisode, logHook;
+    std::vector<std::string> logCutaways, logChapters, logOff, logOn, logLinks, logThenMusic;
+    double logSilence = 0.0, logDuck = 0.0, logEndCard = 0.0;
+    CLI::App* logCommand = cli.add_subcommand("devlog", "Make a project a dev log and set its recording, chapters and polish; then run autoedit to build it");
+    logCommand->add_option("project", logProject, "The .tbrproj file")->required();
+    logCommand->add_option("--recording", logRecording, "The narrated video: one of the project's videos, by file name or id");
+    logCommand->add_option("--cutaway", logCutaways, "A video to cut away to, by file name or id (repeat; default: every other video)");
+    logCommand->add_option("--episode", logEpisode, "The episode's name, like \"Devlog #12\": on the title card and as a lower third");
+    logCommand->add_option("--chapter", logChapters, "A chapter: \"TITLE@TIME\", the time in the recording like 1:02.5 (repeat; replaces those set)");
+    logCommand->add_option("--hook", logHook, "The opening hook in the recording: IN-OUT like 2:10-2:14, or auto");
+    logCommand->add_option("--silence", logSilence, "Cut pauses longer than this many seconds, 0.3 to 5 (default 0.8)");
+    logCommand->add_option("--duck", logDuck, "How far the music sits under the voice in dB, 6 to 40 (default 18)");
+    logCommand->add_option("--end-card", logEndCard, "Seconds the end card holds, 1 to 30 (default 8)");
+    logCommand->add_option("--off", logOff,
+                           "Turn polish off: hook, title, trim, zoom, cutaways, music, chapters, bar, lowerthird (repeat or separate with commas)")
+        ->delimiter(',');
+    logCommand->add_option("--on", logOn, "Turn polish back on (the same names)")->delimiter(',');
+    logCommand->add_option("--then-music", logThenMusic, "A song to follow the first (repeat for each, in order; the last loops; replaces those set)");
+    logCommand->add_option("--link", logLinks, "A link for the end card: \"LABEL=URL\" or a URL (repeat for each; replaces those set)");
+
     // tbr_studio render <project> <output> ...
     std::string renderProject, renderOutput, renderPreset = "16x9-1080p", renderCutId, renderEncoder;
     long long renderStill = -1, renderFirst = 0, renderCount = 0;
@@ -578,6 +599,142 @@ int main(int argc, char** argv) {
         return 0;
     }
 
+    if (*logCommand) {
+        tbr::EditSession session;
+        if (const auto error = session.open(tbr::pathFromUtf8(logProject))) {
+            std::fprintf(stderr, "%s\n", error->c_str());
+            return 1;
+        }
+        tbr::DevLog log = session.project().devlog;
+        // A video by its id, its file name or its whole path.
+        const auto sourceId = [&](const std::string& text) -> std::string {
+            for (const tbr::ProjectSource& source : session.project().sources) {
+                if (source.id == text || tbr::pathToUtf8(source.file.filename()) == text || tbr::pathToUtf8(source.file) == text) return source.id;
+            }
+            std::error_code ec;
+            const std::filesystem::path wanted = std::filesystem::absolute(tbr::pathFromUtf8(text), ec);
+            for (const tbr::ProjectSource& source : session.project().sources) {
+                if (!ec && std::filesystem::equivalent(source.file, wanted, ec)) return source.id;
+            }
+            return {};
+        };
+        if (!logRecording.empty()) {
+            log.recording = sourceId(logRecording);
+            if (log.recording.empty()) {
+                std::fprintf(stderr, "--recording: \"%s\" is not one of the project's videos (add it with new, or in the app)\n", logRecording.c_str());
+                return 2;
+            }
+        }
+        if (log.recording.empty() && !session.project().sources.empty()) log.recording = session.project().sources.front().id;
+        if (!logCutaways.empty()) {
+            log.cutaways.clear();
+            for (const std::string& text : logCutaways) {
+                const std::string id = sourceId(text);
+                if (id.empty()) {
+                    std::fprintf(stderr, "--cutaway: \"%s\" is not one of the project's videos\n", text.c_str());
+                    return 2;
+                }
+                log.cutaways.push_back(id);
+            }
+        }
+        if (!logEpisode.empty()) log.episode = logEpisode;
+        if (!logChapters.empty()) {
+            log.chapters.clear();
+            for (const std::string& text : logChapters) {
+                const std::size_t at = text.rfind('@');
+                const auto time = at == std::string::npos ? std::nullopt : tbr::parseClockTime(text.substr(at + 1));
+                if (!time) {
+                    std::fprintf(stderr, "--chapter: \"%s\" should be TITLE@TIME, like \"Bosses@4:05\"\n", text.c_str());
+                    return 2;
+                }
+                log.chapters.push_back({text.substr(0, at), *time});
+            }
+            std::stable_sort(log.chapters.begin(), log.chapters.end(), [](const auto& a, const auto& b) { return a.at < b.at; });
+            if (log.chapters.size() > tbr::kMaxDevLogChapters) {
+                std::fprintf(stderr, "--chapter: at most %d chapters\n", static_cast<int>(tbr::kMaxDevLogChapters));
+                return 2;
+            }
+        }
+        if (logHook == "auto") {
+            log.hookIn = log.hookOut = tbr::Time{};
+        } else if (!logHook.empty()) {
+            const std::size_t dash = logHook.find('-');
+            const auto in = dash == std::string::npos ? std::nullopt : tbr::parseClockTime(logHook.substr(0, dash));
+            const auto out = dash == std::string::npos ? std::nullopt : tbr::parseClockTime(logHook.substr(dash + 1));
+            if (!in || !out || *out <= *in) {
+                std::fprintf(stderr, "--hook: \"%s\" should be IN-OUT, like 2:10-2:14, or auto\n", logHook.c_str());
+                return 2;
+            }
+            log.hookIn = *in;
+            log.hookOut = *out;
+        }
+        if (logSilence != 0.0) log.silenceSeconds = logSilence;
+        if (logDuck != 0.0) log.musicDuckDb = logDuck;
+        if (logEndCard != 0.0) log.endCardSeconds = logEndCard;
+        const auto setSwitch = [&](const std::string& name, bool value) {
+            bool* to = name == "hook" ? &log.hook : name == "title" ? &log.titleCard : name == "trim" ? &log.trimSilences
+                     : name == "zoom" ? &log.zoomPunches : name == "cutaways" ? &log.useCutaways : name == "music" ? &log.musicBed
+                     : name == "chapters" ? &log.chapterCards : name == "bar" ? &log.progressBar : name == "lowerthird" ? &log.episodeLowerThird
+                     : nullptr;
+            if (!to) {
+                std::fprintf(stderr, "--off/--on: no option \"%s\" (hook, title, trim, zoom, cutaways, music, chapters, bar, lowerthird)\n", name.c_str());
+                return false;
+            }
+            *to = value;
+            return true;
+        };
+        for (const std::string& name : logOff) {
+            if (!setSwitch(name, false)) return 2;
+        }
+        for (const std::string& name : logOn) {
+            if (!setSwitch(name, true)) return 2;
+        }
+        if (!logThenMusic.empty()) {
+            std::vector<std::filesystem::path> songs;
+            for (const std::string& text : logThenMusic) {
+                std::error_code ec;
+                const std::filesystem::path file = std::filesystem::absolute(tbr::pathFromUtf8(text), ec);
+                if (ec || !std::filesystem::is_regular_file(file, ec)) {
+                    std::fprintf(stderr, "--then-music: no file \"%s\"\n", text.c_str());
+                    return 2;
+                }
+                songs.push_back(file);
+            }
+            if (session.project().music.empty() || songs.size() > tbr::kMaxMoreMusic || !session.setMoreMusic(songs)) {
+                std::fprintf(stderr, "--then-music: needs a first song, and at most %d after it\n", static_cast<int>(tbr::kMaxMoreMusic));
+                return 2;
+            }
+        }
+        if (!logLinks.empty()) {
+            std::vector<tbr::Link> links;
+            for (const std::string& text : logLinks) {
+                const auto link = tbr::parseLinkText(text);
+                if (!link) {
+                    std::fprintf(stderr, "--link: \"%s\" is not a web address\n", text.c_str());
+                    return 2;
+                }
+                links.push_back(*link);
+            }
+            if (links.size() > tbr::kMaxLinks || !session.setLinks(links)) {
+                std::fprintf(stderr, "--link: at most %d links\n", static_cast<int>(tbr::kMaxLinks));
+                return 2;
+            }
+        }
+        if (!session.setDevLog(log) || !session.setMode(tbr::ProjectMode::DevLog)) {
+            std::fprintf(stderr, "%s\n", tbr::validateProject(session.project()).c_str());
+            return 1;
+        }
+        if (const auto error = session.save()) {
+            std::fprintf(stderr, "%s\n", error->c_str());
+            return 1;
+        }
+        const tbr::ProjectSource* recording = session.project().findSource(log.recording);
+        std::printf("Dev log%s%s from %s, %d chapters. Saved %s\n", log.episode.empty() ? "" : " ", log.episode.c_str(),
+                    recording ? tbr::pathToUtf8(recording->file.filename()).c_str() : "(no recording yet)", static_cast<int>(log.chapters.size()),
+                    logProject.c_str());
+        return 0;
+    }
+
     if (*makeCommand) {
         make.folder = tbr::pathFromUtf8(makeFolder);
         make.thumbnail = !makeNoThumbnail;
@@ -759,6 +916,9 @@ int main(int argc, char** argv) {
             summary.truePeakDb = report.truePeakDb;
             summary.warnings = report.warnings;
             if (cut) {
+                for (const tbr::Chapter& chapter : cut->chapters) {
+                    summary.chapters.push_back({chapter.title, static_cast<double>(chapter.frame) / loaded.project->frameRate.perSecond()});
+                }
                 summary.youtubeChapters = tbr::youtubeChapters(cut->chapters, loaded.project->frameRate);
                 summary.description = tbr::videoDescription(*loaded.project, *cut);
             }

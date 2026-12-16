@@ -53,6 +53,7 @@ What you can run today:
 | `tbr_studio moments <capture.mp4>` | Shows what the automatic editor sees in a capture: its best moments, and for every quarter second the score, movement, camera travel, flashes and sound hits. Fights score high; running across the level (steady camera travel) is marked down. It also says where on screen the hero usually is, which is where vertical crops are kept |
 | `tbr_studio autoedit <project.tbrproj> --profile trailer` | Builds the edit automatically (`teaser`, `trailer` or `loop`; `--seed` for another version; `--hud bars` to ignore HUD areas) |
 | `tbr_studio spotlight <project.tbrproj> --character "Kara" --move "Rising Slash=gameplay01:2-6.5, gameplay02:10-13"` | Makes the project a character spotlight: the character, a portrait (`--portrait`), and each move with the clips that show it (`--cut-speed 0.5/1/2/4`, `@2` after a move's name for its own, `--link "Wishlist=https://..."` for a QR code on the end card, `--end-card 8` for how long it holds, `--then-music song2.mp3` for songs that follow the first, joined on bar lines, the last looping). Then `autoedit` builds it to the music and prints YouTube chapter times |
+| `tbr_studio devlog <project.tbrproj> --recording talk.mp4 --episode "Devlog #12" --chapter "Combat@1:05" --chapter "Bosses@4:30"` | Makes the project a dev log: your narrated recording stays the main sound, with a hook up front, the title card, pauses cut (`--silence 0.8`), zoom punches, gameplay cut-aways (`--cutaway gameplay01.mp4`, default every other video), chapter cards, a progress bar, the episode as a lower third, and a music bed (`--duck 18` dB under the voice). `--hook 2:10-2:14` picks the opening; `--off zoom,music` turns polish off (`hook`, `title`, `trim`, `zoom`, `cutaways`, `music`, `chapters`, `bar`, `lowerthird`), `--on` back on. `--link` and `--end-card` as for spotlights. Then `autoedit` builds it; the export report lists the chapter times |
 | `tbr_studio --doctor` | Checks every library, encoder, decoder, bundled font and the brand profile |
 | `tbr_studio --doctor --gpu` | Also starts the GPU backend and renders a 3840x2160 16-bit frame offscreen, the path 4K export will use |
 | `tbr_studio --list-presets` | Prints the output formats |
@@ -325,6 +326,15 @@ The short way:
 4. In **Export**, tick the formats and press **Export**. Files are written in the
    background as `<prefix>_<project>_<cut>_<format>_<fps>fps_v01.mp4` and never overwrite
    each other.
+
+**A dev log** instead: choose *Dev log* at the top of the panel. Drop your narrated
+recording (a talking head or a narrated screen recording), any gameplay to cut away
+to, and a song for the bed. Pick which video is the recording, type the episode
+("Devlog #12"), and press **Mark chapters...**: play the recording (with its sound),
+press **C** where each chapter starts and type its title; **I** and **O** mark the
+opening hook if you want your own. **Suggest chapters** adds them at your long
+pauses. Every piece of polish has its own switch, and the dev log is made again
+whenever one changes.
 
 Seeing better:
 

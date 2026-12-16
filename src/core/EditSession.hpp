@@ -129,11 +129,13 @@ public:
     bool setMusicCredit(const MusicCredit& credit, bool coalesce = false);
     /// The songs after the first; the last loops. Clears the music plan (the next automatic edit makes a new one).
     bool setMoreMusic(const std::vector<std::filesystem::path>& files);
+    bool setDevLog(const DevLog& devlog, bool coalesce = false);
     bool setMusicCrossfade(double seconds, bool coalesce = false);
     /// Hides a HUD that was found automatically: every capture without a
     /// trim or blur patch of its own gets these. One undo step. Returns how
     /// many captures changed.
-    int applyHudFix(const EdgeTrim& trim, const std::vector<CoverRect>& covers);
+    /// `except` names a source left alone (a dev log's recording, which is no game).
+    int applyHudFix(const EdgeTrim& trim, const std::vector<CoverRect>& covers, const std::string& except = {});
     /// Removes every trim and blur patch, as one undo step.
     bool clearHudFix();
     /// How the automatic edit is made (kind, length, tempo...). Refuses values out of range.

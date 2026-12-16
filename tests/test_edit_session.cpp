@@ -277,6 +277,16 @@ TEST_CASE("the automatic edit's settings belong to the project: a new project st
     fs::remove_all(dir);
 }
 
+TEST_CASE("a dev log's recording gets no HUD patches", "[session][devlog]") {
+    EditSession session;
+    const std::string recording = session.addSource("/captures/talk.mp4");
+    const std::string game = session.addSource("/captures/game.mp4");
+    const EdgeTrim found{0.16, 0.0, 0.0, 0.0};
+    CHECK(session.applyHudFix(found, {}, recording) == 1);
+    CHECK_FALSE(session.project().findSource(recording)->trim.any());
+    CHECK(session.project().findSource(game)->trim == found);
+}
+
 TEST_CASE("a HUD found automatically is hidden in every capture the user has not trimmed", "[session]") {
     EditSession session;
     const std::string a = session.addSource("/captures/a.mp4");

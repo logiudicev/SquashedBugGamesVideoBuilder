@@ -60,6 +60,8 @@ const char* overlayKindName(OverlayKind kind) {
         case OverlayKind::TitleCard: return "Title card";
         case OverlayKind::CharacterCard: return "Character reveal";
         case OverlayKind::MoveName: return "Move name";
+        case OverlayKind::ChapterCard: return "Chapter card";
+        case OverlayKind::ProgressBar: return "Progress bar";
     }
     return "Overlay";
 }
@@ -71,6 +73,7 @@ std::string overlayLabel(const Overlay& overlay) {
         case OverlayKind::MoveName: return overlay.text;
         case OverlayKind::Picture: return fileLabel(overlay.file);
         case OverlayKind::CharacterCard: return overlay.text.empty() ? "Character reveal" : overlay.text;
+        case OverlayKind::ChapterCard: return overlay.text.empty() ? "Chapter card" : overlay.text;
         default: return overlayKindName(overlay.kind);
     }
 }
@@ -572,6 +575,7 @@ void Editor::ensureRenderer() {
 
 void Editor::play() {
     if (!renderer_ || totalFrames_ <= 0) return;
+    stopMarkerPlayback();  // one sound at a time
     if (frame_ >= totalFrames_ - 1) frame_ = 0;
     audio_.clear();
     playing_ = true;
@@ -2265,16 +2269,20 @@ void Editor::exportBody() {
 void Editor::makePanel() {
     const Project& project = session_.project();
     const bool spotlight = project.mode == ProjectMode::Spotlight;
-    ImGui::Begin(spotlight ? "Character spotlight###Make" : "Trailer###Make");
+    const bool devlog = project.mode == ProjectMode::DevLog;
+    ImGui::Begin(spotlight ? "Character spotlight###Make" : devlog ? "Dev log###Make" : "Trailer###Make");
     const bool running = autoEdit_.running;
     modePicker();
 
     ImGui::SeparatorText("1. Footage and music");
     if (project.sources.empty()) {
-        ImGui::TextWrapped("Drop your gameplay captures and a song on the window.");
+        ImGui::TextWrapped(devlog ? "Drop your narrated recording, any gameplay, and a song on the window."
+                                  : "Drop your gameplay captures and a song on the window.");
     } else {
-        ImGui::Text("%d capture%s", static_cast<int>(project.sources.size()), project.sources.size() == 1 ? "" : "s");
-        ImGui::TextWrapped("%s", project.music.empty() ? "No music yet: drop a song for cuts on the beat." : fileLabel(project.music).c_str());
+        ImGui::Text("%d %s%s", static_cast<int>(project.sources.size()), devlog ? "video" : "capture",
+                    project.sources.size() == 1 ? "" : "s");
+        const char* noMusic = devlog ? "No music yet: drop a song for a bed under your voice." : "No music yet: drop a song for cuts on the beat.";
+        ImGui::TextWrapped("%s", project.music.empty() ? noMusic : fileLabel(project.music).c_str());
     }
     if (ImGui::Button("Add footage...")) showDialog(DialogKind::AddFootage);
     ImGui::SameLine();
@@ -2284,6 +2292,9 @@ void Editor::makePanel() {
     if (spotlight) {
         spotlightSetup();
         ImGui::SeparatorText("The spotlight");
+    } else if (devlog) {
+        devlogSetup();
+        ImGui::SeparatorText("The dev log");
     } else {
         ImGui::SeparatorText("2. The edit");
         ImGui::BeginDisabled(running);
@@ -2306,7 +2317,12 @@ void Editor::makePanel() {
             ImGui::TextWrapped("Add a move and mark a clip of it: the spotlight is made from those.");
             ImGui::PopStyleColor();
         } else if (cut.clips.empty()) {
-            if (ImGui::Button(spotlight ? "Make the spotlight" : "Make the edit", ImVec2(-FLT_MIN, 0))) startAutoEdit(false);
+            if (ImGui::Button(spotlight ? "Make the spotlight" : devlog ? "Make the dev log" : "Make the edit", ImVec2(-FLT_MIN, 0))) startAutoEdit(false);
+        } else if (devlog) {
+            ImGui::TextDisabled("%s, %d chapter%s", timecode(cut.totalFrames(), project.frameRate).c_str(), static_cast<int>(cut.chapters.size()),
+                                cut.chapters.size() == 1 ? "" : "s");
+            if (ImGui::Button("Make it again", ImVec2(-FLT_MIN, 0))) startAutoEdit(false);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("It is made again by itself when the dev log's settings change.");
         } else if (spotlight) {
             ImGui::TextDisabled("%d shots, %s, cut to the music", static_cast<int>(cut.clips.size()), timecode(cut.totalFrames(), project.frameRate).c_str());
             if (ImGui::Button("Make it again", ImVec2(-FLT_MIN, 0))) startAutoEdit(false);
@@ -2370,6 +2386,22 @@ void Editor::startAutoEdit(bool newSeed) {
     if (autoEdit_.running) return;
     if (autoEdit_.worker.joinable()) autoEdit_.worker.join();
     pause();
+    // A dev log's recording is no game: it has no HUD to hide. Patches that
+    // an earlier trailer build put on every capture come off it.
+    std::string recording;
+    if (session_.project().mode == ProjectMode::DevLog && !session_.project().sources.empty()) {
+        recording = session_.project().findSource(session_.project().devlog.recording) ? session_.project().devlog.recording
+                                                                                        : session_.project().sources.front().id;
+        const ProjectSource* own = session_.project().findSource(recording);
+        const bool automatic = std::any_of(session_.project().sources.begin(), session_.project().sources.end(), [&](const ProjectSource& other) {
+            return other.id != recording && other.trim == own->trim && other.covers == own->covers;
+        });
+        if ((own->trim.any() || !own->covers.empty()) && automatic) {
+            session_.setSourceTrim(recording, {});
+            session_.setSourceCovers(recording, {});
+        }
+    }
+    autoEdit_.hudExcept = recording;
     editor::AutoEditJobOptions options;
     options.project = session_.project();
     options.cutIndex = session_.cutIndex();
@@ -2407,6 +2439,7 @@ void Editor::startAutoEdit(bool newSeed) {
     autoEdit_.clipsAtStart = session_.cut().clips;
     autoEdit_.modeAtStart = session_.project().mode;
     autoEdit_.spotlightAtStart = session_.project().spotlight;
+    autoEdit_.devlogAtStart = session_.project().devlog;
     // The game's own interface is found and hidden as part of the edit,
     // once for each set of captures. Captures the user trimmed are left alone.
     std::vector<fs::path> lookForHud;
@@ -2416,6 +2449,7 @@ void Editor::startAutoEdit(bool newSeed) {
         std::vector<fs::path> files;
         bool untouched = false;
         for (const ProjectSource& source : session_.project().sources) {
+            if (source.id == recording) continue;
             files.push_back(source.file);
             untouched = untouched || (!source.trim.any() && source.covers.empty());
         }
@@ -2433,7 +2467,7 @@ void Editor::startAutoEdit(bool newSeed) {
             if (detected.error.empty() && detected.suggestion.any()) {
                 autoEdit_.hud = detected.suggestion;
                 for (ProjectSource& source : options.project.sources) {
-                    if (source.trim.any() || !source.covers.empty()) continue;
+                    if (source.id == autoEdit_.hudExcept || source.trim.any() || !source.covers.empty()) continue;
                     source.trim = detected.suggestion.trim;
                     source.covers = detected.suggestion.covers;
                 }
@@ -2455,7 +2489,7 @@ void Editor::finishAutoEdit() {
     }
     if (session_.project().sources != autoEdit_.sourcesAtStart || session_.project().music != autoEdit_.musicAtStart ||
         session_.cut().clips != autoEdit_.clipsAtStart || session_.project().mode != autoEdit_.modeAtStart ||
-        session_.project().spotlight != autoEdit_.spotlightAtStart) {
+        session_.project().spotlight != autoEdit_.spotlightAtStart || session_.project().devlog != autoEdit_.devlogAtStart) {
         // More footage or other music arrived meanwhile: make the edit again
         // with everything, without being asked. Hand-made timelines are not touched.
         if (cutIsAutomatic()) {
@@ -2466,7 +2500,7 @@ void Editor::finishAutoEdit() {
         return;
     }
     if (!autoEdit_.hudLooked.empty()) hudLookedIn_ = autoEdit_.hudLooked;
-    const int hudHidden = autoEdit_.hud.any() ? session_.applyHudFix(autoEdit_.hud.trim, autoEdit_.hud.covers) : 0;
+    const int hudHidden = autoEdit_.hud.any() ? session_.applyHudFix(autoEdit_.hud.trim, autoEdit_.hud.covers, autoEdit_.hudExcept) : 0;
     if (!session_.applyAutoEdit(result.cut, result.musicIn, autoEdit_.seed, result.musicPlan)) {
         status("The automatic edit could not be applied.", true);
         return;
@@ -2480,6 +2514,9 @@ void Editor::finishAutoEdit() {
     frame_ = 0;
     if (session_.project().mode == ProjectMode::Spotlight) {
         status(std::format("Spotlight made: {} shots, {}", result.cut.clips.size(), timecode(result.cut.totalFrames(), session_.project().frameRate)));
+    } else if (session_.project().mode == ProjectMode::DevLog) {
+        status(std::format("Dev log made: {}, {} chapter{}", timecode(result.cut.totalFrames(), session_.project().frameRate), result.cut.chapters.size(),
+                           result.cut.chapters.size() == 1 ? "" : "s"));
     } else {
         status("New edit made: " + std::to_string(result.cut.clips.size()) + " shots");
     }
@@ -2496,6 +2533,8 @@ void Editor::autoEditPanel() {
     ImGui::BeginDisabled(running);
     if (spotlight) {
         ImGui::TextDisabled("The character and moves are in the Spotlight tab.");
+    } else if (session_.project().mode == ProjectMode::DevLog) {
+        ImGui::TextDisabled("The recording, chapters and polish are in the Dev log tab.");
     } else {
         ImGui::Combo("Kind", &autoProfile_, "Teaser (about 20 s)\0Trailer (about 60 s)\0Loop (about 12 s)\0");
         ImGui::SliderFloat("Length", &autoLength_, 0.0f, 120.0f, autoLength_ <= 0.0f ? "usual for this kind" : "%.0f s");
@@ -2925,6 +2964,7 @@ void Editor::frame(const char* rendererName, bool& quit) {
         inspectorPanel();
         autoEditPanel();
         if (session_.project().mode == ProjectMode::Spotlight) spotlightPanel();
+        if (session_.project().mode == ProjectMode::DevLog) devlogPanel();
         brandPanel();
         exportPanel();
     } else {
