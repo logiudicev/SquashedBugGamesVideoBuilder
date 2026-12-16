@@ -146,6 +146,8 @@ add_library(tbr_core STATIC
   src/core/SpeedRamp.hpp
   src/core/Project.cpp
   src/core/SpotlightText.cpp
+  src/core/VideoDescription.cpp
+  src/core/VideoDescription.hpp
   src/core/SpotlightText.hpp
   src/core/Project.hpp
   src/core/Time.hpp)
@@ -283,6 +285,8 @@ add_library(tbr_autoedit STATIC
   src/editor/AutoEditJob.cpp
   src/editor/AutoEditJob.hpp
   src/editor/AutoEditor.cpp
+  src/editor/MusicPlan.cpp
+  src/editor/MusicPlan.hpp
   src/editor/SpotlightEditor.cpp
   src/editor/SpotlightEditor.hpp
   src/editor/AutoEditor.hpp)
@@ -361,6 +365,7 @@ if(TBR_BUILD_TESTS)
     tests/test_hud_detect.cpp
     tests/test_media.cpp
     tests/test_qrcode.cpp
+    tests/test_music_plan.cpp
     tests/test_output_preset.cpp
     tests/test_project.cpp
     tests/test_spotlight_editor.cpp

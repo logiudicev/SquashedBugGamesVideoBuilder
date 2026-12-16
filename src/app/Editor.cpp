@@ -404,7 +404,6 @@ void Editor::forgetProjectState() {
     cardsRemake_ = false;
     choicesRemake_ = false;
     spotlightRemake_ = false;
-    spotlightChapters_.clear();
     showMarker_ = markerPlaying_ = false;
     markerMove_.clear();
     markerSource_.clear();
@@ -1506,6 +1505,7 @@ void Editor::projectInspector() {
         if (ImGui::SliderFloat("Starts at##music", &start, 0.0f, 600.0f, "%.1f s into the track")) {
             session_.setMusic(project.music, project.musicGainDb, Time::fromSecondsRounded(start), true);
         }
+        moreMusicEditor();
     }
     {
         // The other two faders of the mix; the music's own is above.
@@ -2279,6 +2279,7 @@ void Editor::makePanel() {
     if (ImGui::Button("Add footage...")) showDialog(DialogKind::AddFootage);
     ImGui::SameLine();
     if (ImGui::Button("Choose music...")) showDialog(DialogKind::ChooseMusic);
+    if (!project.music.empty()) moreMusicEditor();
 
     if (spotlight) {
         spotlightSetup();
@@ -2466,14 +2467,13 @@ void Editor::finishAutoEdit() {
     }
     if (!autoEdit_.hudLooked.empty()) hudLookedIn_ = autoEdit_.hudLooked;
     const int hudHidden = autoEdit_.hud.any() ? session_.applyHudFix(autoEdit_.hud.trim, autoEdit_.hud.covers) : 0;
-    if (!session_.applyAutoEdit(result.cut, result.musicIn, autoEdit_.seed)) {
+    if (!session_.applyAutoEdit(result.cut, result.musicIn, autoEdit_.seed, result.musicPlan)) {
         status("The automatic edit could not be applied.", true);
         return;
     }
     autoNotes_ = result.notes;
     if (hudHidden > 0) hudNote_ = "HUD hidden: " + autoEdit_.hud.describe() + ".";
     autoFoundBpm_ = result.bpm;
-    spotlightChapters_ = editor::youtubeChapters(result.chapters, session_.project().frameRate);
     selectedClip_.clear();
     selectedOverlay_.clear();
     selectedEndCard_ = false;

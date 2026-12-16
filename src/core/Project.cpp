@@ -214,6 +214,10 @@ Cut readCut(const Node& node, const fs::path& baseDir) {
         cut.endCard.durationFrames = card.integer("duration_frames", 1, kMaxFrames, 210);
         cut.endCard.callToAction = static_cast<int>(card.integer("call_to_action", -1, 1000, -1));
     }
+    node.each("chapters", [&](const Node& item) {
+        item.requireObject();
+        cut.chapters.push_back({item.string("title"), item.integer("frame", 0, kMaxFrames)});
+    });
     return cut;
 }
 
@@ -261,6 +265,20 @@ Project readProject(const Node& root, const fs::path& baseDir) {
         project.music = resolvePath(music.string("file", ""), baseDir);
         project.musicGainDb = music.number("gain_db", -96.0, 24.0, 0.0);
         project.musicIn = Time{music.integer("in_ticks", 0, kMaxTicks, 0)};
+        music.each("then", [&](const Node& item) {
+            item.requireObject();
+            project.moreMusic.push_back(resolvePath(item.string("file"), baseDir));
+        });
+        project.musicCrossfadeSeconds = music.number("crossfade_seconds", 0.0, 4.0, 0.5);
+        music.each("plan", [&](const Node& item) {
+            item.requireObject();
+            MusicPiece piece;
+            piece.track = static_cast<std::size_t>(item.integer("track", 0, static_cast<std::int64_t>(kMaxMoreMusic), 0));
+            piece.sourceIn = Time{item.integer("source_in_ticks", 0, kMaxTicks, 0)};
+            piece.at = Time{item.integer("at_ticks", 0, kMaxTicks)};
+            piece.length = Time{item.integer("length_ticks", 1, kMaxTicks)};
+            project.musicPlan.push_back(piece);
+        });
         if (music.has("credit")) {
             const Node credit = music.at("credit");
             credit.requireObject();
@@ -547,6 +565,23 @@ std::string validateProject(const Project& project) {
             }
         }
     }
+    if (project.moreMusic.size() > kMaxMoreMusic) return "there may be at most " + std::to_string(kMaxMoreMusic) + " songs after the first";
+    if (!project.moreMusic.empty() && project.music.empty()) return "music.then needs a first song in music.file";
+    for (std::size_t i = 0; i < project.moreMusic.size(); ++i) {
+        if (project.moreMusic[i].empty()) return "music.then[" + std::to_string(i) + "].file must not be empty";
+    }
+    if (!(project.musicCrossfadeSeconds >= 0.0 && project.musicCrossfadeSeconds <= 4.0)) return "music.crossfade_seconds must be between 0 and 4";
+    if (project.musicPlan.size() > kMaxMusicPieces) return "the music plan may have at most " + std::to_string(kMaxMusicPieces) + " pieces";
+    if (!project.musicPlan.empty() && project.music.empty()) return "music.plan needs music.file";
+    for (std::size_t i = 0; i < project.musicPlan.size(); ++i) {
+        const MusicPiece& piece = project.musicPlan[i];
+        const std::string where = "music.plan[" + std::to_string(i) + "]";
+        if (piece.track > project.moreMusic.size()) return where + ".track names a song that is not in the list";
+        if (piece.length <= Time{}) return where + ".length_ticks must be positive";
+        if (piece.at < Time{} || piece.sourceIn < Time{}) return where + " must not start before zero";
+        if (i == 0 && piece.at != Time{}) return where + " must start at zero";
+        if (i > 0 && piece.at != project.musicPlan[i - 1].end()) return where + " must start where the piece before it ends";
+    }
     if (project.links.size() > kMaxLinks) return "there may be at most " + std::to_string(kMaxLinks) + " links";
     // A link without an address is one still being typed: kept, not shown.
     {
@@ -577,6 +612,13 @@ std::string validateProject(const Project& project) {
         const std::string cutWhere = "cuts[" + std::to_string(c) + "]";
         if (cut.id.empty()) return cutWhere + ".id must not be empty";
         if (!cutIds.insert(cut.id).second) return cutWhere + ".id \"" + cut.id + "\" is used twice";
+        if (cut.chapters.size() > kMaxChapters) return cutWhere + " may have at most " + std::to_string(kMaxChapters) + " chapters";
+        for (std::size_t i = 0; i < cut.chapters.size(); ++i) {
+            if (cut.chapters[i].frame < 0) return cutWhere + ".chapters[" + std::to_string(i) + "].frame must not be negative";
+            if (i > 0 && cut.chapters[i].frame < cut.chapters[i - 1].frame) {
+                return cutWhere + ".chapters[" + std::to_string(i) + "] starts before the chapter before it";
+            }
+        }
 
         std::set<std::string> itemIds;
         std::int64_t previousEnd = 0;
@@ -711,11 +753,25 @@ std::string projectToJson(const Project& project, const fs::path& baseDir) {
     root["music"] = {{"file", relativeTo(project.music, baseDir)},
                      {"gain_db", project.musicGainDb},
                      {"in_ticks", project.musicIn.ticks()},
+                     {"crossfade_seconds", project.musicCrossfadeSeconds},
                      {"credit",
                       {{"show", project.musicCredit.show},
                        {"title", project.musicCredit.title},
                        {"artist", project.musicCredit.artist},
                        {"album", project.musicCredit.album}}}};
+    if (!project.moreMusic.empty()) {
+        root["music"]["then"] = OrderedJson::array();
+        for (const auto& file : project.moreMusic) root["music"]["then"].push_back({{"file", relativeTo(file, baseDir)}});
+    }
+    if (!project.musicPlan.empty()) {
+        root["music"]["plan"] = OrderedJson::array();
+        for (const MusicPiece& piece : project.musicPlan) {
+            root["music"]["plan"].push_back({{"track", piece.track},
+                                             {"source_in_ticks", piece.sourceIn.ticks()},
+                                             {"at_ticks", piece.at.ticks()},
+                                             {"length_ticks", piece.length.ticks()}});
+        }
+    }
     // Written only when something was chosen, so ordinary files stay short.
     if (project.edit != EditChoices{}) {
         root["auto_edit"] = {{"kind", project.edit.kind},       {"seconds", project.edit.seconds},
@@ -808,6 +864,10 @@ std::string projectToJson(const Project& project, const fs::path& baseDir) {
         cutJson["end_card"] = {{"enabled", cut.endCard.enabled},
                                {"duration_frames", cut.endCard.durationFrames},
                                {"call_to_action", cut.endCard.callToAction}};
+        if (!cut.chapters.empty()) {
+            cutJson["chapters"] = OrderedJson::array();
+            for (const Chapter& chapter : cut.chapters) cutJson["chapters"].push_back({{"title", chapter.title}, {"frame", chapter.frame}});
+        }
         root["cuts"].push_back(std::move(cutJson));
     }
     // Written only when there is something, so ordinary trailer files stay as they were.

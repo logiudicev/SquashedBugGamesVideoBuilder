@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <limits>
 #include <memory>
 #include <set>
 
@@ -278,6 +279,71 @@ public:
         return {};
     }
 
+    /// The file of song `track` of the joined music.
+    const std::filesystem::path& songFile(std::size_t track) const {
+        return track == 0 || track > project_.moreMusic.size() ? project_.music : project_.moreMusic[track - 1];
+    }
+
+    /// Reads `count` samples of the joined music for the timeline from audio
+    /// sample `begin` into scratch_, each piece as it is due. Where two join,
+    /// the incoming song fades in (equal power) over what leads up to its
+    /// downbeat, so the downbeat lands at full level on the bar line, and the
+    /// outgoing song fades out after it.
+    std::string readJoinedMusic(std::int64_t begin, std::size_t count) {
+        const std::vector<MusicPiece>& plan = project_.musicPlan;
+        if (plan != planSeen_) {
+            planSeen_ = plan;
+            pieces_.clear();
+            pieces_.resize(plan.size());
+        }
+        std::fill(scratch_.begin(), scratch_.begin() + static_cast<std::ptrdiff_t>(count * kAudioChannels), 0.0f);
+        const std::int64_t from = kAudioRate.indexAt(project_.musicIn) + begin;
+        const std::int64_t to = from + static_cast<std::int64_t>(count);
+        const std::int64_t fade = std::max<std::int64_t>(1, kAudioRate.indexAt(Time::fromSecondsRounded(project_.musicCrossfadeSeconds)));
+        for (std::size_t k = 0; k < plan.size(); ++k) {
+            const std::int64_t start = kAudioRate.indexAt(plan[k].at);
+            const std::int64_t join = kAudioRate.indexAt(plan[k].end());
+            // The lead-in: as much of the fade as the song has before the piece starts.
+            const std::int64_t leadIn = k > 0 ? std::min(fade, kAudioRate.indexAt(plan[k].sourceIn)) : 0;
+            const bool hasNext = k + 1 < plan.size();
+            const std::int64_t stop = hasNext ? join + fade : std::numeric_limits<std::int64_t>::max();
+            PieceReader& piece = pieces_[k];
+            if (stop <= from) {
+                piece.reader.reset();  // played: let the file go
+                continue;
+            }
+            if (start - leadIn >= to) continue;
+            const std::int64_t first = std::max(start - leadIn, from), last = std::min(stop, to);
+            if (!piece.reader) {
+                const media::ProbeResult probed = media::probe(songFile(plan[k].track));
+                if (!probed.ok()) return probed.error;
+                std::string error;
+                piece.reader = media::AudioReader::open(*probed.info, error);
+                if (!piece.reader) return error;
+                piece.next = -1;
+            }
+            if (piece.next != first) {
+                if (!piece.reader->seek(kAudioRate.indexAt(plan[k].sourceIn) + (first - start))) return piece.reader->error();
+            }
+            const auto wanted = static_cast<std::size_t>(last - first);
+            pieceScratch_.resize(wanted * kAudioChannels);
+            const std::size_t got = piece.reader->read(pieceScratch_.data(), wanted);
+            if (!piece.reader->error().empty()) return piece.reader->error();
+            piece.next = first + static_cast<std::int64_t>(got);
+            constexpr float kQuarterTurn = 1.5707963f;
+            for (std::size_t i = 0; i < got; ++i) {
+                const std::int64_t at = first + static_cast<std::int64_t>(i);
+                float gain = 1.0f;
+                if (at < start) gain *= std::sin(kQuarterTurn * static_cast<float>(at - (start - leadIn)) / static_cast<float>(leadIn));
+                if (hasNext && at >= join) gain *= std::cos(kQuarterTurn * static_cast<float>(at - join) / static_cast<float>(fade));
+                const auto out = static_cast<std::size_t>(at - from) * kAudioChannels;
+                scratch_[out] += pieceScratch_[i * 2] * gain;
+                scratch_[out + 1] += pieceScratch_[i * 2 + 1] * gain;
+            }
+        }
+        return {};
+    }
+
     /// Mixes the sound for timeline frame `frame` into `out` (interleaved
     /// stereo): music, the clips' own sound and the trailer effects, with the
     /// music dipping under the effects. Mastering is applied by renderCut.
@@ -297,9 +363,15 @@ public:
         }
         nextAudioFrame_ = frame + 1;
 
+        if (!project_.musicPlan.empty() && music_) {
+            if (std::string error = readJoinedMusic(begin, count); !error.empty()) return error;
+        }
         if (music_) {
-            const std::size_t got = music_->read(scratch_.data(), count);
-            if (!music_->error().empty()) return music_->error();
+            std::size_t got = count;
+            if (project_.musicPlan.empty()) {
+                got = music_->read(scratch_.data(), count);
+                if (!music_->error().empty()) return music_->error();
+            }
             const float gain = project_.muted.music ? 0.0f : decibelsToGain(project_.musicGainDb);
             // The music fades over the last second and a half rather than stopping dead.
             const std::int64_t last = audioIndexOfFrame(cut_->totalFrames());
@@ -1601,6 +1673,13 @@ private:
     std::map<std::string, SourcePlayer> players_;
     std::map<TextKey, TextEntry> texts_;
     std::unique_ptr<media::AudioReader> music_;
+    struct PieceReader {
+        std::unique_ptr<media::AudioReader> reader;
+        std::int64_t next = -1;  ///< The joined-music sample the reader is at; -1 if unknown.
+    };
+    std::vector<MusicPiece> planSeen_;
+    std::vector<PieceReader> pieces_;
+    std::vector<float> pieceScratch_;
     GpuImage studioLogo_, gameLogo_, endCardBackground_, studioCardBackground_;
     bool studioLogoTransparent_ = false, gameLogoTransparent_ = false;
     std::vector<float> scratch_;

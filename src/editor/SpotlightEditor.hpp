@@ -34,11 +34,6 @@ struct SpotlightOptions {
 };
 
 /// A point worth a YouTube chapter: the intro, then each move.
-struct Chapter {
-    std::string title;
-    std::int64_t frame = 0;
-};
-
 struct SpotlightResult {
     Cut cut;          ///< Valid when `error` is empty.
     Time musicIn{};   ///< Where in the music the video starts (a bar line).
@@ -52,9 +47,5 @@ struct SpotlightResult {
 [[nodiscard]] SpotlightResult spotlightEdit(const Spotlight& spotlight, const std::vector<AutoEditSource>& sources,
                                             const SpotlightOptions& options);
 
-/// The chapters as YouTube wants them in a description: "0:00 Intro", one
-/// per line, at least ten seconds apart (closer ones are left out). Empty if
-/// fewer than three remain, which YouTube would not accept.
-[[nodiscard]] std::string youtubeChapters(const std::vector<Chapter>& chapters, Rate rate);
 
 }  // namespace tbr::editor

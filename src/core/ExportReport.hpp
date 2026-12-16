@@ -27,6 +27,8 @@ struct ExportReport {
     bool hasSound = false;
     double loudnessLufs = 0, truePeakDb = 0;
     std::vector<std::string> warnings;
+    std::string youtubeChapters;  ///< Chapter lines for YouTube; may be empty.
+    std::string description;      ///< Links and chapters, ready to paste; may be empty.
 };
 
 [[nodiscard]] std::string exportReportToJson(const ExportReport& report);

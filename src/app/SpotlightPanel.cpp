@@ -5,6 +5,7 @@
 
 #include "core/PathText.hpp"
 #include "core/SpotlightText.hpp"
+#include "core/VideoDescription.hpp"
 
 #include "ui/ImGuiBgfx.hpp"
 
@@ -56,7 +57,6 @@ void Editor::modePicker() {
         const ProjectMode wanted = choice == 1 ? ProjectMode::Spotlight : ProjectMode::Trailer;
         if (session_.setMode(wanted)) {
             autoNotes_.clear();  // they were about the other kind of video
-            spotlightChapters_.clear();
             // The other kind of video, from the same footage, made straight away when it can be.
             if (!session_.project().sources.empty() && cutIsAutomatic()) autoEditWanted_ = true;
         }
@@ -242,11 +242,12 @@ void Editor::spotlightSetup() {
     ImGui::PopItemWidth();
     linksEditor();
 
-    if (!spotlightChapters_.empty()) {
-        ImGui::SeparatorText("YouTube chapters");
-        ImGui::TextWrapped("%s", spotlightChapters_.c_str());
-        if (ImGui::SmallButton("Copy chapters")) ImGui::SetClipboardText(spotlightChapters_.c_str());
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Paste these into the video's description.");
+    // Chapters are kept with the spotlight, so they are here after reopening it too.
+    if (const std::string description = videoDescription(project, session_.cut()); !description.empty()) {
+        ImGui::SeparatorText("Video description");
+        ImGui::TextWrapped("%s", description.c_str());
+        if (ImGui::SmallButton("Copy")) ImGui::SetClipboardText(description.c_str());
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The links and YouTube chapters, for the video's description.\nExports also write it next to each movie as a .txt file.");
     }
 }
 
@@ -516,6 +517,48 @@ void Editor::markerWindow() {
         ImGui::TextDisabled("Space plays, the arrows step a frame (Shift: ten), I marks where the move starts, O where it ends.");
     }
     ImGui::End();
+}
+
+void Editor::moreMusicEditor() {
+    const Project& project = session_.project();
+    std::vector<fs::path> songs = project.moreMusic;
+    std::optional<std::size_t> remove, raise;
+    for (std::size_t i = 0; i < songs.size(); ++i) {
+        ImGui::PushID(static_cast<int>(i + 3000));
+        if (ImGui::SmallButton("x")) remove = i;
+        ImGui::SameLine();
+        ImGui::BeginDisabled(i == 0);
+        if (ImGui::SmallButton("Up")) raise = i;
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::TextWrapped("then %s%s", pathToUtf8(songs[i].filename()).c_str(), i + 1 == songs.size() ? " (loops)" : "");
+        ImGui::PopID();
+    }
+    if (remove) songs.erase(songs.begin() + static_cast<std::ptrdiff_t>(*remove));
+    if (raise) std::swap(songs[*raise], songs[*raise - 1]);
+    if (remove || raise) session_.setMoreMusic(songs);
+    ImGui::BeginDisabled(songs.size() >= kMaxMoreMusic);
+    if (ImGui::Button("Add songs after it...")) {
+        pickFiles(PickKind::Audio, true, [this](const std::vector<fs::path>& files) {
+            std::vector<fs::path> list = session_.project().moreMusic;
+            for (const fs::path& file : files) {
+                if (list.size() < kMaxMoreMusic) list.push_back(file);
+            }
+            if (session_.setMoreMusic(list)) status("Make the edit again to join the new songs in.");
+        });
+    }
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("Songs join on bar lines, so the beat never stumbles.\nThe last one loops for as long as the video runs.");
+    }
+    if (!songs.empty() || project.mode == ProjectMode::Spotlight) {
+        float crossfade = static_cast<float>(project.musicCrossfadeSeconds);
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.6f);
+        if (ImGui::SliderFloat("Crossfade", &crossfade, 0.0f, 4.0f, "%.2f s")) {
+            session_.setMusicCrossfade(std::clamp(std::round(static_cast<double>(crossfade) * 100.0) / 100.0, 0.0, 4.0), true);
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("How long two songs overlap where they join (and where the last one loops).");
+    }
 }
 
 void Editor::keepEndCardForSpotlight(float seconds) {

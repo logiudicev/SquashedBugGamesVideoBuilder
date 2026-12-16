@@ -1,0 +1,109 @@
+// Joining songs on bar lines: where each piece starts and ends, that the beat
+// grid runs on without a stumble, and that the last song loops.
+
+#include "editor/MusicPlan.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <cmath>
+
+using namespace tbr;
+using namespace tbr::editor;
+
+namespace {
+
+/// A song at `bpm` lasting `seconds`, its first downbeat on beat `firstDownbeat`,
+/// the first beat at `offset` seconds.
+SongBeats song(double bpm, double seconds, int firstDownbeat = 0, double offset = 0.0) {
+    SongBeats out;
+    out.length = Time::fromSecondsRounded(seconds);
+    out.beats.bpm = bpm;
+    out.beats.confidence = 0.9;
+    out.beats.firstDownbeat = firstDownbeat;
+    for (double t = offset; t < seconds; t += 60.0 / bpm) {
+        out.beats.beats.push_back(Time::fromSecondsRounded(t));
+        out.beats.energy.push_back(0.5f);
+    }
+    return out;
+}
+
+double secs(Time t) { return t.seconds(); }
+
+}  // namespace
+
+TEST_CASE("two songs join on a bar line of the first and a downbeat of the second", "[music]") {
+    // 120 BPM: a bar is 2 s. The first song is 61 s long; with half a second
+    // kept for the crossfade its last usable bar line is at 60 s.
+    const std::vector<SongBeats> songs{song(120, 61.0), song(100, 90.0, 1, 0.3)};
+    const JoinedMusic joined = joinMusic(songs, Time::fromSecondsRounded(0.5), Time::fromSeconds(100));
+    REQUIRE(joined.pieces.size() == 2);
+    CHECK(joined.pieces[0].track == 0);
+    CHECK(joined.pieces[0].sourceIn == Time{});
+    CHECK(joined.pieces[0].at == Time{});
+    CHECK(std::fabs(secs(joined.pieces[0].length) - 60.0) < 0.01);
+    // The second song starts on its first downbeat: beat 1, at 0.3 + 0.6 s.
+    CHECK(joined.pieces[1].track == 1);
+    CHECK(std::fabs(secs(joined.pieces[1].sourceIn) - 0.9) < 0.01);
+    CHECK(joined.pieces[1].at == joined.pieces[0].end());
+    CHECK(joined.length >= Time::fromSeconds(100));
+
+    // The joined grid: 120 beats of the first song, then the second's from its downbeat.
+    REQUIRE(joined.beats.beats.size() > 120);
+    CHECK(std::fabs(secs(joined.beats.beats[119]) - 59.5) < 0.01);
+    CHECK(std::fabs(secs(joined.beats.beats[120]) - 60.0) < 0.01);
+    CHECK(joined.beats.isDownbeat(120));
+    CHECK(std::fabs(secs(joined.beats.beats[121]) - 60.6) < 0.01);
+    for (std::size_t i = 1; i < joined.beats.beats.size(); ++i) CHECK(joined.beats.beats[i] > joined.beats.beats[i - 1]);
+    CHECK(joined.beats.energy.size() == joined.beats.beats.size());
+}
+
+TEST_CASE("the last song loops from its first downbeat until the music is long enough", "[music]") {
+    // One 30 s song at 120 BPM, first downbeat on beat 2 (at 1 s); five minutes wanted.
+    const std::vector<SongBeats> songs{song(120, 30.0, 2)};
+    const JoinedMusic joined = joinMusic(songs, Time::fromSecondsRounded(0.5), Time::fromSeconds(300));
+    REQUIRE(joined.pieces.size() >= 10);
+    CHECK(joined.length >= Time::fromSeconds(300));
+    for (std::size_t i = 1; i < joined.pieces.size(); ++i) {
+        CHECK(joined.pieces[i].track == 0);
+        CHECK(std::fabs(secs(joined.pieces[i].sourceIn) - 1.0) < 0.01);
+        CHECK(joined.pieces[i].at == joined.pieces[i - 1].end());
+        // Each loop ends on a bar line and leaves room for the fade.
+        const double end = secs(joined.pieces[i].sourceIn + joined.pieces[i].length);
+        if (i + 1 < joined.pieces.size()) {
+            CHECK(end <= 29.5 + 1e-6);
+            CHECK(std::fabs(std::fmod(end - 1.0, 2.0)) < 0.01);
+        }
+    }
+    // Downbeats stay downbeats across every loop.
+    for (const MusicPiece& piece : joined.pieces) {
+        if (piece.at == Time{}) continue;
+        const auto found = std::find(joined.beats.beats.begin(), joined.beats.beats.end(), piece.at);
+        REQUIRE(found != joined.beats.beats.end());
+        CHECK(joined.beats.isDownbeat(static_cast<std::size_t>(found - joined.beats.beats.begin())));
+    }
+}
+
+TEST_CASE("a plan is trimmed to the video and recognized as plain", "[music]") {
+    const std::vector<SongBeats> songs{song(120, 30.0)};
+    JoinedMusic joined = joinMusic(songs, Time::fromSecondsRounded(0.5), Time::fromSeconds(120));
+    REQUIRE(joined.pieces.size() > 2);
+    std::vector<MusicPiece> plan = joined.pieces;
+    trimMusicPlan(plan, Time::fromSeconds(20));
+    REQUIRE(plan.size() == 1);
+    CHECK(isPlainPlan(plan));
+    plan = joined.pieces;
+    trimMusicPlan(plan, Time::fromSeconds(40));
+    CHECK(plan.size() == 2);
+    CHECK_FALSE(isPlainPlan(plan));
+    CHECK(isPlainPlan({}));
+}
+
+TEST_CASE("a song with no beat is joined in two-second steps", "[music]") {
+    SongBeats quiet;
+    quiet.length = Time::fromSeconds(9);
+    const JoinedMusic joined = joinMusic({quiet}, Time::fromSecondsRounded(0.5), Time::fromSeconds(30));
+    REQUIRE(joined.pieces.size() >= 2);
+    CHECK(joined.pieces[0].length == Time::fromSeconds(8));
+    CHECK(joined.length >= Time::fromSeconds(30));
+    CHECK(joinMusic({}, Time{}, Time::fromSeconds(10)).pieces.empty());
+}

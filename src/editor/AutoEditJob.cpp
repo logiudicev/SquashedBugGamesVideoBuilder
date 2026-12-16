@@ -1,7 +1,9 @@
 #include "editor/AutoEditJob.hpp"
 
 #include "core/PathText.hpp"
+#include "editor/MusicPlan.hpp"
 #include "media/AudioReader.hpp"
+#include "media/MediaInfo.hpp"
 
 #include <memory>
 
@@ -16,6 +18,49 @@ std::vector<analysis::MaskRect> maskPreset(MaskPreset preset) {
         default: return {};
     }
 }
+
+namespace {
+
+namespace fs = std::filesystem;
+
+/// Joined music is made this long, then trimmed to the edit: far more than
+/// any video here needs.
+constexpr std::int64_t kLongestJoinedSeconds = 30 * 60;
+
+/// Reads a song and finds its beats. Up to ten minutes of it are heard,
+/// which bounds the memory; a longer song is joined (or looped) sooner.
+std::string listenToSong(const fs::path& file, double forcedBpm, int downbeatShift, SongBeats& song) {
+    const media::ProbeResult probed = media::probe(file);
+    if (!probed.ok()) return probed.error;
+    std::string error;
+    std::unique_ptr<media::AudioReader> reader = media::AudioReader::open(*probed.info, error);
+    if (!reader) return error;
+    constexpr std::size_t kMaxFrames = 48000u * 600u;
+    std::vector<float> mono, chunk(8192 * 2);
+    for (;;) {
+        const std::size_t got = reader->read(chunk.data(), 8192);
+        for (std::size_t i = 0; i < got; ++i) mono.push_back(0.5f * (chunk[i * 2] + chunk[i * 2 + 1]));
+        if (got < 8192 || mono.size() >= kMaxFrames) break;
+    }
+    if (!reader->error().empty()) return reader->error();
+    analysis::BeatOptions beatOptions;
+    beatOptions.forcedBpm = forcedBpm;
+    song.beats = analysis::trackBeats(mono, beatOptions);
+    analysis::shiftDownbeat(song.beats, downbeatShift);
+    song.length = std::min(probed.info->duration, Time::fromSeconds(600));
+    return {};
+}
+
+/// The joined music, trimmed to the edit; empty when it is just the first song as it is.
+std::vector<MusicPiece> finishPlan(const JoinedMusic& joined, Time musicIn, const Cut& cut, Rate rate) {
+    std::vector<MusicPiece> plan = joined.pieces;
+    const Time videoEnd = musicIn + rate.timeOf(cut.totalFrames());
+    trimMusicPlan(plan, videoEnd);
+    if (isPlainPlan(plan)) plan.clear();
+    return plan;
+}
+
+}  // namespace
 
 AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
     AutoEditJobResult result;
@@ -81,45 +126,43 @@ AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
     if (options.keepLocked && options.cutIndex < project.cuts.size()) edit.keepLockedFrom = &project.cuts[options.cutIndex];
 
     Time musicLength{};
+    // Several songs, or a spotlight (which can outlast one song), are joined
+    // on bar lines into one long piece; the last song loops.
+    const bool joinSongs = !project.music.empty() && (!project.moreMusic.empty() || spotlight);
+    JoinedMusic joined;
     if (!project.music.empty()) {
-        if (!report(0.86, "Listening to the music")) {
-            result.error = "canceled";
-            return result;
+        std::vector<SongBeats> songs;
+        const std::size_t songCount = 1 + (joinSongs ? project.moreMusic.size() : 0);
+        for (std::size_t i = 0; i < songCount; ++i) {
+            const fs::path& file = i == 0 ? project.music : project.moreMusic[i - 1];
+            if (!report(0.86 + 0.08 * static_cast<double>(i) / static_cast<double>(songCount), "Listening to the music")) {
+                result.error = "canceled";
+                return result;
+            }
+            // The tempo typed by hand and the bar shift are the first song's.
+            SongBeats song;
+            if (std::string error = listenToSong(file, i == 0 ? options.forcedBpm : 0.0, i == 0 ? options.downbeatShift : 0, song);
+                !error.empty()) {
+                result.error = error;
+                return result;
+            }
+            songs.push_back(std::move(song));
         }
-        const media::ProbeResult probed = media::probe(project.music);
-        if (!probed.ok()) {
-            result.error = probed.error;
-            return result;
-        }
-        musicLength = probed.info->duration;
-        std::string error;
-        std::unique_ptr<media::AudioReader> reader = media::AudioReader::open(*probed.info, error);
-        if (!reader) {
-            result.error = error;
-            return result;
-        }
-        // Ten minutes is far more than any trailer needs and bounds the memory.
-        constexpr std::size_t kMaxFrames = 48000u * 600u;
-        std::vector<float> mono, chunk(8192 * 2);
-        for (;;) {
-            const std::size_t got = reader->read(chunk.data(), 8192);
-            for (std::size_t i = 0; i < got; ++i) mono.push_back(0.5f * (chunk[i * 2] + chunk[i * 2 + 1]));
-            if (got < 8192 || mono.size() >= kMaxFrames) break;
-        }
-        if (!reader->error().empty()) {
-            result.error = reader->error();
-            return result;
-        }
-        analysis::BeatOptions beatOptions;
-        beatOptions.forcedBpm = options.forcedBpm;
-        edit.beats = analysis::trackBeats(mono, beatOptions);
-        analysis::shiftDownbeat(edit.beats, options.downbeatShift);
-        result.bpm = edit.beats.bpm;
-        result.beatConfidence = edit.beats.confidence;
-        if (edit.beats.beats.size() < 8) {
+        const analysis::BeatGrid& first = songs.front().beats;
+        result.bpm = first.bpm;
+        result.beatConfidence = first.confidence;
+        if (first.beats.size() < 8) {
             result.notes.push_back("No steady beat was found in the music, so cuts follow an even 120 BPM pulse instead.");
-        } else if (edit.beats.confidence < 0.3 && options.forcedBpm <= 0.0) {
+        } else if (first.confidence < 0.3 && options.forcedBpm <= 0.0) {
             result.notes.push_back("The tempo of the music is uncertain. If cuts feel off the beat, enter the tempo by hand.");
+        }
+        if (joinSongs) {
+            joined = joinMusic(songs, Time::fromSecondsRounded(project.musicCrossfadeSeconds), Time::fromSeconds(kLongestJoinedSeconds));
+            edit.beats = joined.beats;
+            musicLength = joined.length;
+        } else {
+            edit.beats = first;
+            musicLength = songs.front().length;
         }
     }
     if (!report(0.95, "Cutting")) {
@@ -142,6 +185,7 @@ AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
         result.cut = std::move(made.cut);
         result.musicIn = made.musicIn;
         result.chapters = std::move(made.chapters);
+        result.musicPlan = finishPlan(joined, result.musicIn, result.cut, project.frameRate);
         result.notes.insert(result.notes.end(), made.notes.begin(), made.notes.end());
         (void)report(1.0, "Done");
         return result;
@@ -153,6 +197,7 @@ AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
     }
     result.cut = std::move(edited.cut);
     result.musicIn = edited.musicIn;
+    result.musicPlan = finishPlan(joined, result.musicIn, result.cut, project.frameRate);
     result.notes.insert(result.notes.end(), edited.notes.begin(), edited.notes.end());
     (void)report(1.0, "Done");
     return result;

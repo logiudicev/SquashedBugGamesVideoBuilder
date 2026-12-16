@@ -275,6 +275,7 @@ private:
     void modePicker();          // what the project makes: a trailer or a spotlight
     void spotlightSetup();      // the character, the moves and their clips, the rhythm
     void linksEditor();         // the end card's links: QR codes, or addresses in 9:16
+    void moreMusicEditor();     // songs that follow the first; the last loops
     void keepEndCardForSpotlight(float seconds);  // a spotlight's next build keeps this length
     void spotlightPanel();      // the full editor's window for the same
     void changeSpotlight(const Spotlight& spotlight, bool coalesce);
@@ -282,7 +283,6 @@ private:
     void openMarker(const std::string& moveId, const std::string& sourceId);
     void markerWindow();        // play a capture, mark a move's clip with I and O
     bool spotlightRemake_ = false;  // the spotlight changed: make it again once typing stops
-    std::string spotlightChapters_; // YouTube chapter times of the last spotlight made
     bool showMarker_ = false, markerFocused_ = false, markerPlaying_ = false;
     std::string markerMove_, markerSource_;
     std::optional<Time> markIn_, markOut_, markerSeekTo_;

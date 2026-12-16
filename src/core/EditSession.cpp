@@ -28,6 +28,15 @@ fs::path autosavePath(const fs::path& file) {
     return path;
 }
 
+/// The project's file as an absolute path, so "the project's folder" means
+/// something even when the program was started with a relative path.
+fs::path absoluteFile(const fs::path& file) {
+    if (file.empty()) return file;
+    std::error_code ec;
+    fs::path absolute = fs::absolute(file, ec);
+    return ec ? file : absolute.lexically_normal();
+}
+
 }  // namespace
 
 EditSession::EditSession() : project_(emptyProject()) {}
@@ -35,7 +44,7 @@ EditSession::EditSession() : project_(emptyProject()) {}
 void EditSession::reset(Project project, fs::path file) {
     project_ = std::move(project);
     if (project_.cuts.empty()) project_.cuts = emptyProject().cuts;
-    file_ = std::move(file);
+    file_ = absoluteFile(file);
     cutIndex_ = 0;
     undo_.clear();
     redo_.clear();
@@ -72,7 +81,7 @@ std::optional<std::string> EditSession::save() {
 
 std::optional<std::string> EditSession::saveAs(const fs::path& file) {
     const fs::path previous = file_;
-    file_ = file;
+    file_ = absoluteFile(file);
     if (auto error = save()) {
         file_ = previous;
         return error;
@@ -228,6 +237,7 @@ RelinkResult EditSession::relink(const std::vector<fs::path>& folders) {
         begin("Find missing files", false);
         project_.sources = updated.sources;
         project_.music = updated.music;
+        project_.moreMusic = updated.moreMusic;
         commit();
     }
     return result;
@@ -459,7 +469,7 @@ bool EditSession::removeOverlay(const std::string& overlayId) {
     return commit();
 }
 
-bool EditSession::applyAutoEdit(const Cut& cut, Time musicIn, std::uint64_t seed) {
+bool EditSession::applyAutoEdit(const Cut& cut, Time musicIn, std::uint64_t seed, const std::vector<MusicPiece>& musicPlan) {
     begin("Automatic edit", false);
     const std::string id = editCut().id, name = editCut().name;
     const EndCard endCard = editCut().endCard;
@@ -471,7 +481,10 @@ bool EditSession::applyAutoEdit(const Cut& cut, Time musicIn, std::uint64_t seed
     editCut().id = id;
     editCut().name = name;
     editCut().endCard = endCard;
+    // A spotlight's end card is as long as its settings say (long enough to scan a code).
+    if (project_.mode == ProjectMode::Spotlight) editCut().endCard.durationFrames = cut.endCard.durationFrames;
     project_.musicIn = musicIn;
+    project_.musicPlan = musicPlan;
     project_.seed = seed;
     return commit();
 }
@@ -522,9 +535,27 @@ bool EditSession::setMuted(const MixMutes& muted) {
 
 bool EditSession::setMusic(const fs::path& file, double gainDb, Time musicIn, bool coalesce) {
     begin("Change music", coalesce);
+    // A different song makes the joined music meaningless until the next automatic edit.
+    if (file != project_.music) project_.musicPlan.clear();
+    if (file.empty()) project_.moreMusic.clear();
     project_.music = file;
     project_.musicGainDb = gainDb;
     project_.musicIn = musicIn;
+    return commit();
+}
+
+bool EditSession::setMoreMusic(const std::vector<fs::path>& files) {
+    if (project_.moreMusic == files) return true;
+    begin("Change the songs", false);
+    project_.moreMusic = files;
+    project_.musicPlan.clear();
+    return commit();
+}
+
+bool EditSession::setMusicCrossfade(double seconds, bool coalesce) {
+    if (project_.musicCrossfadeSeconds == seconds) return true;
+    begin("Change the crossfade", coalesce);
+    project_.musicCrossfadeSeconds = seconds;
     return commit();
 }
 

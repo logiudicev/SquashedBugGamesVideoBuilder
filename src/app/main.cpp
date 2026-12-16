@@ -14,6 +14,7 @@
 #include "core/BrandConfig.hpp"
 #include "core/Project.hpp"
 #include "core/SpotlightText.hpp"
+#include "core/VideoDescription.hpp"
 #include "analysis/FootageAnalysis.hpp"
 
 #include <array>
@@ -152,7 +153,8 @@ int main(int argc, char** argv) {
 
     // tbr_studio spotlight <project> ...
     std::string spotProject, spotCharacter, spotSubtitle, spotPortrait, spotReveal, spotBeatSync, spotColdOpen, spotIntensity, spotLook;
-    std::vector<std::string> spotMoves, spotLinks;
+    std::vector<std::string> spotMoves, spotLinks, spotThenMusic;
+    double spotCrossfade = -1.0;
     double spotCutSpeed = 0.0, spotOpacity = 0.0, spotEndCard = 0.0;
     bool spotKeepMoves = false;
     CLI::App* spotCommand = cli.add_subcommand(
@@ -173,6 +175,8 @@ int main(int argc, char** argv) {
                             "A move, in order: \"NAME[@SPEED]=VIDEO:IN-OUT[, VIDEO:IN-OUT...]\", times like 12.5 or 1:02.5. "
                             "Replaces the moves already set (repeat for each move)");
     spotCommand->add_flag("--add-moves", spotKeepMoves, "Add the --move moves after those already set, instead of replacing them");
+    spotCommand->add_option("--then-music", spotThenMusic, "A song to follow the first (repeat for each, in order; the last loops; replaces those set)");
+    spotCommand->add_option("--crossfade", spotCrossfade, "Seconds the songs crossfade where they join, 0 to 4 (default 0.5)");
     spotCommand->add_option("--link", spotLinks, "A link for the end card: \"LABEL=URL\" or a URL (repeat for each; replaces those set)");
 
     // tbr_studio render <project> <output> ...
@@ -408,7 +412,7 @@ int main(int argc, char** argv) {
             return 1;
         }
         for (const std::string& note : result.notes) std::fprintf(stderr, "note: %s\n", note.c_str());
-        session.applyAutoEdit(result.cut, result.musicIn, job.seed);
+        session.applyAutoEdit(result.cut, result.musicIn, job.seed, result.musicPlan);
         const auto error = autoOutput.empty() ? session.save() : session.saveAs(tbr::pathFromUtf8(autoOutput));
         if (error) {
             std::fprintf(stderr, "%s\n", error->c_str());
@@ -418,7 +422,7 @@ int main(int argc, char** argv) {
                     static_cast<double>(result.cut.bodyFrames()) / session.project().frameRate.perSecond());
         if (result.bpm > 0.0) std::printf(", music at %.1f BPM", result.bpm);
         std::printf("\nSaved %s\n", autoOutput.empty() ? autoProject.c_str() : autoOutput.c_str());
-        if (const std::string chapters = tbr::editor::youtubeChapters(result.chapters, session.project().frameRate); !chapters.empty()) {
+        if (const std::string chapters = tbr::youtubeChapters(result.chapters, session.project().frameRate); !chapters.empty()) {
             std::printf("YouTube chapters:\n%s", chapters.c_str());
         }
         return 0;
@@ -519,6 +523,30 @@ int main(int argc, char** argv) {
                 }
                 spot.moves.push_back(*parsed.move);
             }
+        }
+        if (!spotThenMusic.empty()) {
+            std::vector<std::filesystem::path> songs;
+            for (const std::string& text : spotThenMusic) {
+                std::error_code ec;
+                const std::filesystem::path file = std::filesystem::absolute(tbr::pathFromUtf8(text), ec);
+                if (ec || !std::filesystem::is_regular_file(file, ec)) {
+                    std::fprintf(stderr, "--then-music: no file \"%s\"\n", text.c_str());
+                    return 2;
+                }
+                songs.push_back(file);
+            }
+            if (session.project().music.empty()) {
+                std::fprintf(stderr, "--then-music: the project has no first song\n");
+                return 2;
+            }
+            if (songs.size() > tbr::kMaxMoreMusic || !session.setMoreMusic(songs)) {
+                std::fprintf(stderr, "--then-music: at most %d songs after the first\n", static_cast<int>(tbr::kMaxMoreMusic));
+                return 2;
+            }
+        }
+        if (spotCrossfade != -1.0 && (!(spotCrossfade >= 0.0 && spotCrossfade <= 4.0) || !session.setMusicCrossfade(spotCrossfade))) {
+            std::fprintf(stderr, "--crossfade must be between 0 and 4 seconds\n");
+            return 2;
         }
         if (!spotLinks.empty()) {
             std::vector<tbr::Link> links;
@@ -730,10 +758,22 @@ int main(int argc, char** argv) {
             summary.loudnessLufs = report.loudnessLufs;
             summary.truePeakDb = report.truePeakDb;
             summary.warnings = report.warnings;
+            if (cut) {
+                summary.youtubeChapters = tbr::youtubeChapters(cut->chapters, loaded.project->frameRate);
+                summary.description = tbr::videoDescription(*loaded.project, *cut);
+            }
             std::filesystem::path reportPath = moviePath;
             reportPath.replace_extension(".json");
             if (std::ofstream stream(reportPath, std::ios::binary); !(stream << tbr::exportReportToJson(summary))) {
                 std::fprintf(stderr, "warning: could not write the report %s\n", tbr::pathToUtf8(reportPath).c_str());
+            }
+            // The description beside it, ready to paste into YouTube.
+            if (!summary.description.empty()) {
+                std::filesystem::path descriptionPath = moviePath;
+                descriptionPath.replace_extension(".txt");
+                if (std::ofstream stream(descriptionPath, std::ios::binary); !(stream << summary.description)) {
+                    std::fprintf(stderr, "warning: could not write the description %s\n", tbr::pathToUtf8(descriptionPath).c_str());
+                }
             }
         }
         return 0;

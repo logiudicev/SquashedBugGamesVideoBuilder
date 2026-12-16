@@ -37,6 +37,7 @@ struct AutoEditJobResult {
     std::string error;
     Cut cut;
     Time musicIn{};
+    std::vector<MusicPiece> musicPlan;  ///< How the songs are joined; empty for one song as it is.
     std::vector<std::string> notes;
     std::vector<Chapter> chapters;  ///< A spotlight's intro and moves; empty for trailers.
     double bpm = 0.0;          ///< 0 when the project has no music.

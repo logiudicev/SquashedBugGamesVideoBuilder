@@ -1,4 +1,5 @@
 #include "core/SpeedRamp.hpp"
+#include "core/VideoDescription.hpp"
 #include "editor/SpotlightEditor.hpp"
 
 #include <catch2/catch_approx.hpp>
@@ -74,6 +75,7 @@ TEST_CASE("a spotlight opens cold, then the title, then the character", "[spotli
     CHECK(result.chapters[0].title == "Intro");
     CHECK(result.chapters[1].title == "Rising Slash");
     CHECK(result.chapters[1].frame == 480);
+    CHECK(result.cut.chapters == result.chapters);  // saved with the cut for the export
     REQUIRE(overlays.count("move_name1"));
     CHECK(overlays["move_name1"].kind == OverlayKind::MoveName);
     CHECK(overlays["move_name1"].text == "Rising Slash");

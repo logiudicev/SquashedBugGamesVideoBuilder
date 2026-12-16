@@ -76,7 +76,7 @@ tbr_studio render trailer.tbrproj frame.png --preset 16x9-2160p --still 45
 | `frame_rate` | `[numerator, denominator]`: `[60, 1]`, `[30, 1]`, `[60000, 1001]`, ... | `[60, 1]` |
 | `seed` | Seed for the automatic editor | `1` |
 | `mix` | `game_sound_gain_db`, `effects_gain_db` and `sounds_gain_db` (-96 to 24): overall levels for the captures' own sound, for the trailer effects and for your own sounds on the timeline, on top of each item's own level. `mute_music`, `mute_game_sound`, `mute_effects`, `mute_sounds` (true or false) silence a part, in exports too | `0` each, nothing muted |
-| `music` | `file`, `gain_db`, `in_ticks` (where in the track the edit starts), and `credit`: `{"show", "title", "artist", "album"}`, shown in the bottom-left corner for five seconds near the start | none |
+| `music` | `file`, `gain_db`, `in_ticks` (where in the track the edit starts), and `credit`: `{"show", "title", "artist", "album"}`, shown in the bottom-left corner for five seconds near the start. Also `then`, `crossfade_seconds` and `plan`: see [Several songs](#several-songs) | none |
 | `auto_edit` | How the automatic edit is made for this project: `kind` (0 teaser, 1 trailer, 2 loop), `seconds` (length; 0 = usual for the kind), `ignore_hud` (parts of the screen not judged as action: 0 none, 1 bars at top and bottom, 2 corners), `bpm` (0 = found from the music), `bar_shift` (0 to 3 beats), `studio_card` (open with the studio card), `hide_hud` (find the game's fixed interface and trim or blur it). Written only when something differs from the defaults | kind 1, the rest 0, both switches on |
 | `sounds` | Your own effect sounds: a list of `{"kind": "whoosh" / "impact" / "riser", "file"}`. Several of a kind are rotated through; a kind with none uses the shared folder or the built-in sound | none |
 | `sources` | The capture files | |
@@ -162,6 +162,33 @@ its kind if there are any, and otherwise a sound synthesized by the program.
 On export the whole sound track (music, clip sound, effects) is normalized to
 -14 LUFS with a true-peak ceiling of -1 dBTP. Music dips by up to 6 dB under effects
 and fades over the last second and a half.
+
+### Several songs
+
+`music.then` lists songs that follow the first, as `{"file"}`, at most 16. The
+automatic editor joins them on bar lines: each song plays until a bar of it ends,
+and the next starts there on its first downbeat, so the beat carries on. The last
+song loops the same way for as long as the video runs; a spotlight loops even a
+single song when the video outlasts it. Where two songs join, the incoming one fades
+in over `music.crossfade_seconds` (0 to 4, default `0.5`) on what leads up to its
+downbeat, and the outgoing one fades out over the same time after it.
+
+How the songs were joined is written as `music.plan`: a list of pieces
+`{"track", "source_in_ticks", "at_ticks", "length_ticks"}`, end to end from zero.
+`track` is 0 for `music.file`, 1 for the first song in `then`, and so on;
+`source_in_ticks` is where in that song the piece starts, and `at_ticks` where in the
+joined music. `music.in_ticks` then counts in the joined music. Without a plan the
+first song plays as it is. Changing the songs clears the plan until the next
+automatic edit.
+
+### Chapters
+
+A cut may list `chapters`: `{"title", "frame"}` in timeline order, at most 100. A
+spotlight writes its intro and each move. Every export writes them as YouTube
+chapter times into its report (`youtube_chapters`), and writes a `.txt` beside the
+movie with the links and the chapters, ready to paste as the video's description.
+YouTube needs the first chapter at 0:00, at least three, each at least ten seconds
+long; closer ones are merged into the one before.
 
 ### Sound on the timeline
 

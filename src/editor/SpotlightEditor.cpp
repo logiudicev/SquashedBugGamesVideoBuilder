@@ -1,5 +1,7 @@
 #include "editor/SpotlightEditor.hpp"
 
+#include "core/VideoDescription.hpp"
+
 #include "core/Random.hpp"
 
 #include <algorithm>
@@ -106,16 +108,6 @@ Highlight bestStretch(const MoveInstance& instance, const FootageAnalysis* foota
     return best;
 }
 
-std::string clockText(double seconds) {
-    const auto whole = static_cast<long long>(seconds);
-    char text[32];
-    if (whole >= 3600) {
-        std::snprintf(text, sizeof text, "%lld:%02lld:%02lld", whole / 3600, whole / 60 % 60, whole % 60);
-    } else {
-        std::snprintf(text, sizeof text, "%lld:%02lld", whole / 60, whole % 60);
-    }
-    return text;
-}
 
 }  // namespace
 
@@ -384,6 +376,7 @@ SpotlightResult spotlightEdit(const Spotlight& spotlight, const std::vector<Auto
         }
     }
     result.cut.endCard.durationFrames = std::max<std::int64_t>(1, std::llround(options.endCardSeconds * fps));
+    result.cut.chapters = result.chapters;  // kept with the cut, for the export's description
     const std::int64_t bodyEnd = result.cut.bodyFrames();
     if (bodyEnd >= static_cast<std::int64_t>(3 * fps)) addSound(SfxKind::Riser, bodyEnd, -8.0);
     addSound(SfxKind::Impact, bodyEnd, -2.0);
@@ -395,19 +388,6 @@ SpotlightResult spotlightEdit(const Spotlight& spotlight, const std::vector<Auto
                                "). Add more music, or shorten the moves.");
     }
     return result;
-}
-
-std::string youtubeChapters(const std::vector<Chapter>& chapters, Rate rate) {
-    std::vector<const Chapter*> kept;
-    for (const Chapter& chapter : chapters) {
-        if (kept.empty() || static_cast<double>(chapter.frame - kept.back()->frame) / rate.perSecond() >= 10.0) kept.push_back(&chapter);
-    }
-    if (kept.size() < 3 || kept.front()->frame != 0) return {};
-    std::string text;
-    for (const Chapter* chapter : kept) {
-        text += clockText(static_cast<double>(chapter->frame) / rate.perSecond()) + " " + chapter->title + "\n";
-    }
-    return text;
 }
 
 }  // namespace tbr::editor

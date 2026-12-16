@@ -224,6 +224,14 @@ struct EndCard {
     bool operator==(const EndCard&) const = default;
 };
 
+/// A named point in the video, for YouTube's chapters ("0:42 Rising Slash").
+struct Chapter {
+    std::string title;
+    std::int64_t frame = 0;  ///< Where it starts on the timeline.
+    bool operator==(const Chapter&) const = default;
+};
+inline constexpr std::size_t kMaxChapters = 100;
+
 /// One edit. A project can hold several (a 60 s trailer, a 15 s loop, ...).
 struct Cut {
     std::string id;
@@ -233,6 +241,7 @@ struct Cut {
     std::vector<SoundEffect> soundEffects;
     std::vector<AudioClip> audioClips;  ///< The user's own sounds on the timeline; may overlap.
     EndCard endCard;
+    std::vector<Chapter> chapters;  ///< Ascending by frame; made with a spotlight; may be empty.
 
     /// Frames of clips, i.e. where the end card starts.
     [[nodiscard]] std::int64_t bodyFrames() const;
@@ -255,6 +264,22 @@ struct EditChoices {
     bool hideHud = true;     ///< Find the game's fixed interface and trim or blur it.
     bool operator==(const EditChoices&) const = default;
 };
+
+/// One stretch of one song in the joined music. Songs are joined on bar
+/// lines: each piece ends where a bar of its song ends, and the next piece
+/// starts there on a downbeat of its own song. Over Project::musicCrossfadeSeconds
+/// the incoming song fades in on what leads up to that downbeat, and the
+/// outgoing one fades out after it.
+struct MusicPiece {
+    std::size_t track = 0;  ///< 0 is Project::music, 1 the first of Project::moreMusic, ...
+    Time sourceIn{};        ///< Where in the song the piece starts.
+    Time at{};              ///< Where it starts in the joined music (Project::musicIn is in the same time).
+    Time length{};          ///< How long it plays before the next piece takes over (the crossfade is extra).
+    [[nodiscard]] Time end() const { return at + length; }
+    bool operator==(const MusicPiece&) const = default;
+};
+inline constexpr std::size_t kMaxMoreMusic = 16;
+inline constexpr std::size_t kMaxMusicPieces = 256;
 
 /// The "now playing" credit shown in a corner near the start, music-video style.
 struct MusicCredit {
@@ -356,6 +381,14 @@ struct Project {
     Rate frameRate = rates::fps60;
     std::uint64_t seed = 1;
     std::filesystem::path music;     ///< May be empty.
+    /// Songs that follow the first, in order; the last one loops for as long
+    /// as the video needs. Empty: the one song (which also loops if the
+    /// video is longer).
+    std::vector<std::filesystem::path> moreMusic;
+    double musicCrossfadeSeconds = 0.5;  ///< Where songs join, 0 to 4.
+    /// How the songs are joined, made by the automatic editor. Empty: the
+    /// first song plays from its start, as it is.
+    std::vector<MusicPiece> musicPlan;
     double musicGainDb = 0.0;
     /// Overall levels on top of each clip's and each effect's own: the game's
     /// sound from the captures, and the trailer effects (whooshes, impacts).
