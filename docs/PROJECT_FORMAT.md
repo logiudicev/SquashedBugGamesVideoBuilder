@@ -139,6 +139,7 @@ played frame for frame, so no frame is repeated.
 | `style` | `title` (display font, outlined), `callout`, `small` | `callout` |
 | `anchor` | `top_left`, `top`, `top_right`, `left`, `center`, `right`, `bottom_left`, `bottom`, `bottom_right` | `bottom` |
 | `scale` | Multiplier on the style's size | `1.0` |
+| `per_shape` | Its own place in some output shapes: `{"9:16": {"anchor": "top", "scale": 0.7}}`. Keys are `16:9`, `9:16`, `1:1`, `4:5`; a missing `anchor` or `scale` keeps the usual one. Written only when some shape has its own place | none |
 | `animation` | `auto` (titles slam, callouts rise, small text fades), `fade`, `slam`, `rise`, `glitch` (torn into place), `wipe` (uncovered left to right), `letters` (one letter after another, each rising into place) | `auto` |
 | `timeline_frame`, `duration_frames` | Required | |
 | `locked` | | `false` |

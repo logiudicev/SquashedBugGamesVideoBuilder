@@ -235,7 +235,7 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 | FR-1.4 | Tracked framing follows the center of on-screen activity, smoothed by a critically damped spring with a speed limit, so the crop never jitters and never whips. The path is stored in the project and can be overridden with keyframes. | M7 |
 | FR-1.5 | Scaling filter per source: **Smooth** (Lanczos-quality) or **Pixel-sharp** (nearest-neighbor to the nearest whole multiple, then a small smooth step to the final size, which avoids uneven pixel widths). | Done (Catmull-Rom; anti-aliased nearest neighbor) |
 | FR-1.6 | Safe-zone guides in the preview for each platform, loaded from `config/safe_zones.json`. Text layouts keep inside them automatically. | Done: text keeps inside the combined margins for the output shape; the preview shows that one guide (per-platform outlines: M7) |
-| FR-1.7 | Text and logo layouts are defined once with anchors and may be overridden per format, because a 16:9 layout does not survive a 9:16 crop. | Anchors and per-shape safe areas done; per-format overrides M3 |
+| FR-1.7 | Text and logo layouts are defined once with anchors and may be overridden per format, because a 16:9 layout does not survive a 9:16 crop. | Done: anchors and per-shape safe areas; a text or picture can have its own position and size in any output shape (Inspector: "Place it differently in 9:16"; `per_shape`) |
 
 ### FR-2 Brand profile, type and cards
 

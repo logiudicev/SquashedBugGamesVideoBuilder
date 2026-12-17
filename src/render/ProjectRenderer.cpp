@@ -267,7 +267,8 @@ public:
                 if (std::string error = drawClip(*clip, frame); !error.empty()) return error;
             }
             for (const Overlay& overlay : cut_->overlays) {
-                if (frame >= overlay.timelineFrame && frame < overlay.endFrame()) drawOverlay(overlay, frame);
+                // Each output shape may give a text or picture its own place and size.
+                if (frame >= overlay.timelineFrame && frame < overlay.endFrame()) drawOverlay(overlay.placedFor(options_.preset.aspect), frame);
             }
             drawMusicCredit(frame);
         } else if (cut_->endCard.enabled) {

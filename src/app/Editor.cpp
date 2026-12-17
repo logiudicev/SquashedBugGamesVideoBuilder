@@ -1477,15 +1477,42 @@ void Editor::overlayInspector(const Overlay& original) {
         overlay.animation = static_cast<TextAnimation>(animation);
         changed = true;
     }
-    int anchor = static_cast<int>(overlay.anchor);
-    if (ImGui::Combo("Position", &anchor, "Top left\0Top\0Top right\0Left\0Center\0Right\0Bottom left\0Bottom\0Bottom right\0")) {
-        overlay.anchor = static_cast<Anchor>(anchor);
+    // Position and size: the usual ones, or this output shape's own.
+    const std::string shape = aspectKey(preset().aspect);
+    bool ownPlace = overlay.perShape.contains(shape);
+    if (ImGui::Checkbox(("Place it differently in " + std::string(aspectLabel(preset().aspect))).c_str(), &ownPlace)) {
+        if (ownPlace) {
+            overlay.perShape[shape] = {overlay.anchor, overlay.scale};
+        } else {
+            overlay.perShape.erase(shape);
+        }
         changed = true;
     }
-    float scale = static_cast<float>(overlay.scale);
-    if (ImGui::SliderFloat("Size", &scale, 0.3f, 3.0f, "%.2fx")) {
-        overlay.scale = scale;
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Gives this %s its own position and size in this output shape only,\n"
+                          "for when the usual place does not suit a tall or square frame.\n"
+                          "Choose the shape above the preview.",
+                          overlay.kind == OverlayKind::Picture ? "picture" : "text");
+    }
+    Anchor& placeAnchor = ownPlace ? overlay.perShape[shape].anchor : overlay.anchor;
+    double& placeScale = ownPlace ? overlay.perShape[shape].scale : overlay.scale;
+    int anchor = static_cast<int>(placeAnchor);
+    if (ImGui::Combo(ownPlace ? ("Position in " + shape).c_str() : "Position", &anchor,
+                     "Top left\0Top\0Top right\0Left\0Center\0Right\0Bottom left\0Bottom\0Bottom right\0")) {
+        placeAnchor = static_cast<Anchor>(anchor);
         changed = true;
+    }
+    float scale = static_cast<float>(placeScale);
+    if (ImGui::SliderFloat(ownPlace ? ("Size in " + shape).c_str() : "Size", &scale, 0.3f, 3.0f, "%.2fx")) {
+        placeScale = scale;
+        changed = true;
+    }
+    if (!overlay.perShape.empty()) {
+        std::string others;
+        for (const auto& [key, place] : overlay.perShape) {
+            if (key != shape) others += (others.empty() ? "" : ", ") + key;
+        }
+        if (!others.empty()) ImGui::TextDisabled("Also placed differently in: %s", others.c_str());
     }
     float start = static_cast<float>(static_cast<double>(overlay.timelineFrame) / fps);
     float length = static_cast<float>(static_cast<double>(overlay.durationFrames) / fps);

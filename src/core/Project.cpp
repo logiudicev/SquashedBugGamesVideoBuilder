@@ -174,6 +174,13 @@ Overlay readOverlay(const Node& node, const fs::path& baseDir) {
     overlay.timelineFrame = node.integer("timeline_frame", 0, kMaxFrames);
     overlay.durationFrames = node.integer("duration_frames", 1, kMaxFrames);
     overlay.locked = node.boolean("locked", false);
+    node.members("per_shape", [&](const std::string& key, const Node& value) {
+        if (std::find(std::begin(kAspectKeys), std::end(kAspectKeys), key) == std::end(kAspectKeys)) {
+            value.fail("is not an output shape; expected one of: 16:9, 9:16, 1:1, 4:5");
+        }
+        value.requireObject();
+        overlay.perShape[key] = {readEnum(value, "anchor", kAnchors, overlay.anchor), value.number("scale", 0.1, 10.0, overlay.scale)};
+    });
     if (overlay.kind == OverlayKind::Text && overlay.text.empty()) node.fail("is a text overlay with no text");
     if (overlay.kind == OverlayKind::MoveName && overlay.text.empty()) node.fail("is a move name with no text");
     if (overlay.kind == OverlayKind::Picture && overlay.file.empty()) node.fail("is a picture overlay with no file");
@@ -528,6 +535,15 @@ double Framing::centerXAt(std::int64_t frameInClip) const {
     return follow[first] * (1.0 - blend) + follow[second] * blend;
 }
 
+Overlay Overlay::placedFor(AspectClass aspect) const {
+    Overlay placed = *this;
+    if (const auto it = perShape.find(aspectKey(aspect)); it != perShape.end()) {
+        placed.anchor = it->second.anchor;
+        placed.scale = it->second.scale;
+    }
+    return placed;
+}
+
 Framing Clip::framingFor(AspectClass aspect) const {
     const auto it = framing.find(aspectKey(aspect));
     return it != framing.end() ? it->second : Framing{};
@@ -759,6 +775,12 @@ std::string validateProject(const Project& project) {
             if (std::find(std::begin(kStyles), std::end(kStyles), overlay.style) == std::end(kStyles)) {
                 return where + ".style \"" + overlay.style + "\" is not one of: title, callout, small";
             }
+            for (const auto& [key, place] : overlay.perShape) {
+                if (std::find(std::begin(kAspectKeys), std::end(kAspectKeys), key) == std::end(kAspectKeys)) {
+                    return where + ".per_shape." + key + " is not an output shape";
+                }
+                if (!(place.scale >= 0.1 && place.scale <= 10.0)) return where + ".per_shape." + key + ".scale must be between 0.1 and 10";
+            }
         }
         for (std::size_t i = 0; i < cut.soundEffects.size(); ++i) {
             const SoundEffect& effect = cut.soundEffects[i];
@@ -931,6 +953,12 @@ std::string projectToJson(const Project& project, const fs::path& baseDir) {
                                            {"timeline_frame", overlay.timelineFrame},
                                            {"duration_frames", overlay.durationFrames},
                                            {"locked", overlay.locked}});
+            // Written only when some shape has its own place, so ordinary files stay short.
+            if (!overlay.perShape.empty()) {
+                OrderedJson shapes = OrderedJson::object();
+                for (const auto& [key, place] : overlay.perShape) shapes[key] = {{"anchor", toText(kAnchors, place.anchor)}, {"scale", place.scale}};
+                cutJson["overlays"].back()["per_shape"] = std::move(shapes);
+            }
         }
         cutJson["sound_effects"] = OrderedJson::array();
         for (const SoundEffect& effect : cut.soundEffects) {
