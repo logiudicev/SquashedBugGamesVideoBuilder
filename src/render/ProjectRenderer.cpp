@@ -10,6 +10,7 @@
 #include "core/PathText.hpp"
 #include "core/SpeedRamp.hpp"
 #include "core/SpotlightText.hpp"
+#include "core/TextMotion.hpp"
 #include "graphics/TextRaster.hpp"
 #include "media/AudioReader.hpp"
 #include "media/ImageFile.hpp"
@@ -965,6 +966,79 @@ private:
         lastBlockWidth_ = entry->metrics.blockWidth;
     }
 
+    /// Where each visible letter of a block sits, relative to the block's
+    /// top-left corner, and the letter itself.
+    struct LetterPlace {
+        std::string letter;
+        float x = 0, y = 0;
+    };
+
+    const std::vector<LetterPlace>& letterLayout(const std::string& content, const Style& style, const graphics::TextBitmap& block) {
+        TextKey key{content, pathToUtf8(style.text.font), static_cast<int>(std::lround(style.text.size * 1000.0f)),
+                    style.text.outline > 0.0f};
+        const auto found = letterLayouts_.find(key);
+        if (found != letterLayouts_.end()) return found->second;
+        std::vector<LetterPlace>& places = letterLayouts_[key];
+        std::string error;
+        const auto lineCount = static_cast<float>(std::count(content.begin(), content.end(), '\n') + 1);
+        const float lineHeight = block.blockHeight / lineCount;
+        std::size_t lineStart = 0;
+        int lineIndex = 0;
+        while (lineStart <= content.size()) {
+            const std::size_t lineEnd = std::min(content.find('\n', lineStart), content.size());
+            const std::string_view line = std::string_view(content).substr(lineStart, lineEnd - lineStart);
+            const float lineWidth = rasterizer_.measure(line, style.text, error);
+            float left = 0.0f;
+            if (style.text.align == graphics::TextAlign::Center) left = (block.blockWidth - lineWidth) / 2.0f;
+            if (style.text.align == graphics::TextAlign::Right) left = block.blockWidth - lineWidth;
+            std::size_t offset = 0;
+            for (const std::string_view letter : splitLetters(line)) {
+                if (letter != " " && letter != "\t") {
+                    // Where the letter starts in the whole line: the width up to and
+                    // including it, less its own width. That counts the letter
+                    // spacing and the kerning between it and the one before.
+                    const float before = offset == 0 ? 0.0f
+                                                     : rasterizer_.measure(line.substr(0, offset + letter.size()), style.text, error) -
+                                                           rasterizer_.measure(letter, style.text, error);
+                    places.push_back({std::string(letter), left + before, lineHeight * static_cast<float>(lineIndex)});
+                }
+                offset += letter.size();
+            }
+            lineStart = lineEnd + 1;
+            ++lineIndex;
+        }
+        return places;
+    }
+
+    /// A text block arriving one letter after another, each fading up and
+    /// rising into place, `seconds` after it appeared. Once every letter has
+    /// landed the block is drawn whole, exactly as it rests.
+    void drawTextLetters(const std::string& content, const Style& style, float centerX, float top, float opacity, float seconds) {
+        const TextEntry* entry = text(content, style);
+        if (!entry) return;
+        const graphics::TextBitmap& metrics = entry->metrics;
+        const std::vector<LetterPlace>& places = letterLayout(content, style, metrics);
+        lastBlockHeight_ = metrics.blockHeight;
+        lastBlockWidth_ = metrics.blockWidth;
+        if (places.empty() || seconds >= static_cast<float>(lettersLength(places.size()))) {
+            drawTextBlock(content, style, centerX, top, opacity, false);
+            return;
+        }
+        const float left = std::round(centerX - metrics.blockWidth / 2.0f), blockTop = std::round(top);
+        const float rise = style.text.size * 0.35f;
+        for (std::size_t i = 0; i < places.size(); ++i) {
+            const auto t = static_cast<float>(letterProgress(i, places.size(), seconds));
+            if (t <= 0.0f) continue;
+            const TextEntry* letter = text(places[i].letter, style);
+            if (!letter) continue;
+            const float lift = (1.0f - easeOut(t)) * rise;
+            const float x = left + std::round(places[i].x) + static_cast<float>(letter->metrics.offsetX);
+            const float y = blockTop + std::round(places[i].y + lift) + static_cast<float>(letter->metrics.offsetY);
+            compositor_.drawText(letter->gpu, x, y, style.fill, style.outline, style.shadow, opacity * std::min(1.0f, t * 1.6f),
+                                 1.0f + 0.25f * (1.0f - easeOut(t)));
+        }
+    }
+
     static float easeOut(float t) {
         t = std::clamp(t, 0.0f, 1.0f);
         const float inverse = 1.0f - t;
@@ -1163,7 +1237,9 @@ private:
             offsetY = (1.0f - easeOut(t)) * 40.0f * unit_;
             alpha = std::min(1.0f, t * 1.5f) * leaving;
         }
-        if (animation == TextAnimation::Glitch || animation == TextAnimation::Wipe) {
+        if (animation == TextAnimation::Letters) {
+            drawTextLetters(overlay.text, style, x + metrics->blockWidth / 2.0f, y, opacity * leaving, local / fps);
+        } else if (animation == TextAnimation::Glitch || animation == TextAnimation::Wipe) {
             const float t = local / (fps * (animation == TextAnimation::Glitch ? 0.40f : 0.32f));
             drawTextArriving(overlay.text, style, x + metrics->blockWidth / 2.0f, y, std::min(1.0f, t * 4.0f) * leaving, animation, t, frame);
         } else {
@@ -1890,6 +1966,7 @@ private:
     graphics::TextRasterizer rasterizer_;
     std::map<std::string, SourcePlayer> players_;
     std::map<TextKey, TextEntry> texts_;
+    std::map<TextKey, std::vector<LetterPlace>> letterLayouts_;
     std::unique_ptr<media::AudioReader> music_;
     struct PieceReader {
         std::unique_ptr<media::AudioReader> reader;
