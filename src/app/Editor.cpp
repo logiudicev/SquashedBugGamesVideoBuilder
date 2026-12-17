@@ -6,6 +6,7 @@
 #include "analysis/HudDetect.hpp"
 
 #include "core/Log.hpp"
+#include "platform/Resources.hpp"
 #include "core/PathText.hpp"
 #include "core/SpeedRamp.hpp"
 #include "media/AudioReader.hpp"
@@ -2704,6 +2705,17 @@ void Editor::menuBar(const char* rendererName, bool& quit) {
         if (ImGui::MenuItem("Save as...")) showDialog(DialogKind::SaveProject);
         ImGui::Separator();
         ImGui::MenuItem("Use the built-in file window", nullptr, &builtInFiles_);
+        if (ImGui::MenuItem("Show log files")) {
+            // Each run of the program and each export keeps a log here, which
+            // is what to send along when something went wrong.
+            const fs::path folder = logFolder();
+            if (folder.empty() || !SDL_OpenURL(fileUrl(folder).c_str())) {
+                status("The log files are in " + (folder.empty() ? std::string("no folder (the system has none for settings)")
+                                                                    : pathToUtf8(folder)), folder.empty());
+            } else {
+                status("Opened the log folder: " + pathToUtf8(folder), false);
+            }
+        }
         ImGui::Separator();
         if (ImGui::MenuItem("Quit", "Ctrl+Q")) wantQuit_ = true;
         ImGui::EndMenu();

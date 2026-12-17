@@ -2,6 +2,7 @@
 
 #include "core/BrandConfig.hpp"
 
+#include "core/Log.hpp"
 #include "core/PathText.hpp"
 
 #include <SDL3/SDL.h>
@@ -29,6 +30,13 @@ std::string safeName(const std::string& text) {
     }
     while (!out.empty() && out.back() == '-') out.pop_back();
     return out.empty() ? "untitled" : out;
+}
+
+/// Lines the graphics driver and bgfx print on some systems that say nothing
+/// about the export ("libEGL warning: DRI3 error", "BX WARN dlopen failed:
+/// librenderdoc.so"). Kept out of a job's note so a real warning shows.
+bool isDriverChatter(const std::string& line) {
+    return line.rfind("libEGL ", 0) == 0 || line.rfind("MESA", 0) == 0 || line.find(": BX ") != std::string::npos;
 }
 
 }  // namespace
@@ -186,6 +194,7 @@ void ExportQueue::startNext() {
             continue;
         }
         job.state = ExportJob::State::Running;
+        log::toFile(log::Level::Info, "export " + job.label + " started: " + pathToUtf8(job.output) + (job.draft ? " (draft)" : ""));
         running_ = i;
         pending_.clear();
         return;
@@ -195,6 +204,16 @@ void ExportQueue::startNext() {
 void ExportQueue::finish(ExportJob& job, ExportJob::State state, const std::string& message) {
     job.state = state;
     if (!message.empty()) job.message = message;
+    // The editor's own log says how each export ended; the export's own run
+    // has a log file of its own with the details.
+    if (state == ExportJob::State::Failed) {
+        log::toFile(log::Level::Error, "export " + job.label + " to " + pathToUtf8(job.output) + " failed: " + job.message);
+    } else if (state == ExportJob::State::Done) {
+        log::toFile(log::Level::Info, "export " + job.label + " written to " + pathToUtf8(job.output) +
+                                          (job.message.empty() ? "" : " (last note: " + job.message + ")"));
+    } else if (state == ExportJob::State::Canceled) {
+        log::toFile(log::Level::Info, "export " + job.label + " canceled");
+    }
     if (state == ExportJob::State::Done) job.progress = 1.0;
     // Remove the snapshot once no other job needs it.
     const bool stillNeeded = std::any_of(jobs_.begin(), jobs_.end(), [&](const ExportJob& other) {
@@ -227,7 +246,7 @@ void ExportQueue::update() {
         if (line.rfind("progress ", 0) == 0) {
             job.progress = std::clamp(std::atof(line.c_str() + 9), 0.0, 1.0);
         } else if (line.rfind("Wrote ", 0) != 0 && line.find_first_not_of(" \t") != std::string::npos &&
-                   line.find('%') == std::string::npos && line.rfind("  ", 0) != 0) {
+                   line.find('%') == std::string::npos && line.rfind("  ", 0) != 0 && !isDriverChatter(line)) {
             job.message = line;  // a warning, or the reason for a failure
         }
     }

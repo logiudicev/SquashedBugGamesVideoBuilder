@@ -322,7 +322,7 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 | --- | --- | --- |
 | FR-8.1 | `tbr_studio --doctor` reports library versions, available encoders and decoders, bundled fonts and the brand profile, and exits non-zero if anything required is missing. | Done |
 | FR-8.2 | `--doctor --gpu` starts the graphics backend, renders a 3840x2160 16-bit float frame offscreen, reads it back and checks the pixels. | Done |
-| FR-8.3 | A log file per session with enough detail to diagnose a failed export without reproducing it. | Logger done; session file M3 |
+| FR-8.3 | A log file per session with enough detail to diagnose a failed export without reproducing it. | Done: every run, editor or command line, writes its own log file (the command, the settings, each export's start and result, warnings and errors); the newest 30 are kept. **File > Show log files** opens the folder and `--doctor` prints this run's file |
 | FR-8.6 | `tbr_studio new` creates a project from files and `tbr_studio autoedit` builds its edit, so a folder of captures becomes a trailer without opening the window. | Done |
 | FR-8.5 | `tbr_studio render <project> <output>` renders a cut to a movie, or with `--still N` one frame to a PNG, in any output format. | Done |
 | FR-8.4 | `tbr_studio probe <file>` describes a media file as the studio sees it. `tbr_studio testpattern` writes a reference movie (bars, ramp, moving marker, beep and flash) for checking color and sync through any player or upload. `tbr_studio transcode` converts one capture to one output format. | Done |

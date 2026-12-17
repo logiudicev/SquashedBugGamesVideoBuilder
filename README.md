@@ -655,6 +655,15 @@ reports a warning and exports will use the GPU vendor's encoder.
 example `--backend opengl` or `--backend vulkan`. On Linux, the Vulkan backend
 needs a working Vulkan driver (`vulkaninfo` from `vulkan-tools` should list your GPU).
 
+**Something went wrong and you want to report it.** Every run of the program writes a
+log file: the command, the settings of each export, its warnings and how it ended.
+**File > Show log files** opens the folder (`tbr_studio --doctor` prints this run's
+file). It is `logs` in the program's settings folder: on Linux
+`~/.local/share/Squashed Bug Games/TBR Trailer Studio/logs`, on macOS
+`~/Library/Application Support/Squashed Bug Games/TBR Trailer Studio/logs`, on Windows
+`%APPDATA%\Squashed Bug Games\TBR Trailer Studio\logs`. The newest 30 are kept; an
+export writes one of its own, named `render-` and the time it started.
+
 **An export fails with "not enough free disk space".** Before writing a movie, the
 program works out the most it is likely to take (about 37 Mbit/s for 1080p at 60
 frames per second in H.264, about 260 Mbit/s for ProRes) and stops if the drive has
