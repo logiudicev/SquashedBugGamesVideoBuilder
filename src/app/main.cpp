@@ -3,6 +3,7 @@
 #include "app/Doctor.hpp"
 #include "app/StudioApp.hpp"
 #include "app/SpeechModel.hpp"
+#include "core/ProcessPriority.hpp"
 #include "core/Captions.hpp"
 #include "core/Log.hpp"
 #include "editor/Transcriber.hpp"
@@ -331,8 +332,14 @@ int main(int argc, char** argv) {
     renderCommand->add_flag("--progress-lines", renderProgressLines,
                             "Print progress as lines (\"progress 0.42\") on standard output, for other programs to read");
     renderCommand->add_option("--encoder", renderEncoder, "Force an H.264 encoder, e.g. h264_nvenc");
+    bool background = false;
+    for (CLI::App* command : {renderCommand, thumbCommand}) {
+        command->add_flag("--background", background,
+                          "Run at low priority, so the computer stays responsive (the editor's exports use this)");
+    }
 
     CLI11_PARSE(cli, argc, argv);
+    if (background) tbr::lowerProcessPriority();
     if (const auto appRoot = tbr::findResourceRoot(tbr::pathFromUtf8(rootText))) tbr::setBrandAppFolder(*appRoot);
     tbr::media::routeLogging();
 

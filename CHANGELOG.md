@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.1
+
+Fixed:
+- The preview's sound no longer skips or crackles. It is now mixed on a thread of its own, 0.3 s ahead of the speakers, so a slow moment in the interface (opening the next capture at a cut, an export running) can no longer leave a gap. Loud music no longer clips in the preview either: a gentle limiter keeps it clean.
+- Exports run at low priority, so the editor stays smooth while they render.
+- A mono song or sound plays at its full level instead of 3 dB quieter.
+- FFmpeg's remarks about the files it reads (such as "UDTA parsing failed") no longer appear under an export; they are still in the export's log file.
+
 ## 0.5.0
 
 New:

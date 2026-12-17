@@ -279,8 +279,9 @@ int runStudio(const StudioOptions& options) {
                 timeUi += uiTime, timeDraw += drawTime, timeGpu += gpuTime;
                 worstUi = std::max(worstUi, uiTime), worstGpu = std::max(worstGpu, gpuTime);
                 if (++timedFrames == 120) {
-                    log::info("frame times over 120 frames: interface {:.1f} ms (worst {:.1f}), drawing {:.1f} ms, GPU and wait {:.1f} ms (worst {:.1f})",
-                              timeUi / 120 * 1000, worstUi * 1000, timeDraw / 120 * 1000, timeGpu / 120 * 1000, worstGpu * 1000);
+                    log::info("frame times over 120 frames: interface {:.1f} ms (worst {:.1f}), drawing {:.1f} ms, GPU and wait {:.1f} ms (worst {:.1f}); "
+                              "gaps in the sound so far: {}",
+                              timeUi / 120 * 1000, worstUi * 1000, timeDraw / 120 * 1000, timeGpu / 120 * 1000, worstGpu * 1000, editor.soundGaps());
                     timeUi = timeDraw = timeGpu = worstUi = worstGpu = 0;
                     timedFrames = 0;
                 }

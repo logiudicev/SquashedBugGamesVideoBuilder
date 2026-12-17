@@ -56,11 +56,15 @@ std::string safeName(const std::string& text) {
     return out.empty() ? "untitled" : out;
 }
 
-/// Lines the graphics driver and bgfx print on some systems that say nothing
-/// about the export ("libEGL warning: DRI3 error", "BX WARN dlopen failed:
-/// librenderdoc.so"). Kept out of a job's note so a real warning shows.
-bool isDriverChatter(const std::string& line) {
-    return line.rfind("libEGL ", 0) == 0 || line.rfind("MESA", 0) == 0 || line.find(": BX ") != std::string::npos;
+/// Lines that say nothing about how the export went: what the graphics
+/// driver and bgfx print on some systems ("libEGL warning: DRI3 error", "BX
+/// WARN dlopen failed: librenderdoc.so"), the export's own progress notes, and
+/// FFmpeg's remarks about the files it reads ("UDTA parsing failed retrying
+/// raw": metadata it skipped). All of it is in the export's log file; kept out
+/// of a job's note so that a real warning or the reason for a failure shows.
+bool isChatter(const std::string& line) {
+    return line.rfind("libEGL ", 0) == 0 || line.rfind("MESA", 0) == 0 || line.find(": BX ") != std::string::npos ||
+           line.find("] info ") != std::string::npos || line.find(" ffmpeg: ") != std::string::npos;
 }
 
 }  // namespace
@@ -200,14 +204,14 @@ void ExportQueue::startNext() {
         std::vector<std::string> args = {pathToUtf8(program), "render", pathToUtf8(job.snapshot), pathToUtf8(job.output),
                                          "--preset",          job.presetId, "--cut", cutId, "--root", pathToUtf8(root_),
                                          "--brand",           pathToUtf8(brandFile_), "--backend", backend_,
-                                         "--progress-lines"};
+                                         "--progress-lines",  "--background"};
         if (job.draft) args.emplace_back("--draft");
         if (job.stillFrame >= 0) {
             args.insert(args.end(), {"--still", std::to_string(job.stillFrame)});
         }
         if (job.thumbnail) {
             args = {pathToUtf8(program), "thumbnail", pathToUtf8(job.output), "--root", pathToUtf8(root_),
-                    "--brand",           pathToUtf8(brandFile_)};
+                    "--brand",           pathToUtf8(brandFile_), "--background"};
             // The project's own brand values (another game's title, say) are in its snapshot.
             if (!job.snapshot.empty()) args.insert(args.end(), {"--project", pathToUtf8(job.snapshot)});
         }
@@ -279,7 +283,7 @@ void ExportQueue::update() {
         if (line.rfind("progress ", 0) == 0) {
             job.progress = std::clamp(std::atof(line.c_str() + 9), 0.0, 1.0);
         } else if (line.rfind("Wrote ", 0) != 0 && line.find_first_not_of(" \t") != std::string::npos &&
-                   line.find('%') == std::string::npos && line.rfind("  ", 0) != 0 && !isDriverChatter(line)) {
+                   line.find('%') == std::string::npos && line.rfind("  ", 0) != 0 && !isChatter(line)) {
             job.message = line;  // a warning, or the reason for a failure
         }
     }
