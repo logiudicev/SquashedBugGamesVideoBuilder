@@ -94,6 +94,7 @@ tbr_studio render trailer.tbrproj frame.png --preset 16x9-2160p --still 45
 | `hud_crop` | 1.0 to 1.15: enlarge to push edge-of-screen interface out of frame | `1.0` |
 | `trim` | `{"top", "bottom", "left", "right"}`, each 0 to 0.35: strips to cut from the capture's edges, to hide a HUD. The rest is enlarged to fill the frame | none |
 | `covers` | Up to 8 areas to blur out, each `{"x", "y", "width", "height"}` as fractions of the capture measured from its top-left corner. For interface elements too far in from the edge to trim | none |
+| `ignore` | Up to 8 areas that are not action (a health bar that flashes, a timer, a kill feed, a webcam), each `{"x", "y", "width", "height"}` like `covers`. The automatic edit does not judge motion there; they still show in the video. Written only when there are areas | none |
 | `marks` | Up to 64 parts marked by hand, each `{"kind", "in_ticks", "out_ticks"}` in the capture's own time. `kind` is `never` (the automatic edit leaves it out: a bug, a spoiler, a loading screen), `must` (the automatic edit puts all of it in, on one of its strongest shots after the opening cards, even if it looks calm) or `allow` (the automatic edit may use it although it skips it as still or dark; not forced in). Marks outrank the edit's own scores; a part that cannot fit is reported. Written only when there are marks | none |
 | `color_matrix` | `auto`, `bt709`, `bt601`: override what the file says | `auto` |
 | `color_range` | `auto`, `limited`, `full` | `auto` |

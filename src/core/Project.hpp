@@ -88,6 +88,9 @@ struct ProjectSource {
     EdgeTrim trim;               ///< Edges to cut away (a HUD, for instance).
     std::vector<CoverRect> covers;  ///< Areas to blur out; at most kMaxCovers.
     std::vector<SourceMark> marks;  ///< Parts never to use or always to use; at most kMaxSourceMarks.
+    /// Areas that are not action (a health bar, a timer, a kill feed): the
+    /// automatic edit does not judge motion there. Still seen in the video. At most kMaxCovers.
+    std::vector<CoverRect> ignore;
     bool operator==(const ProjectSource&) const = default;
 };
 

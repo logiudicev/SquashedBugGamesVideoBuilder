@@ -27,8 +27,8 @@ Project sample(const fs::path& dir) {
     project.effectsGainDb = 2.5;
     project.musicIn = Time{123456789};
     project.musicCredit = {true, "We're Comin' For Ya", "Vincent Renzo LoGiudice", "Titans: Blood Rage OST"};
-    project.sources.push_back({"boss", dir / "captures" / "boss fight.mp4", true, 1.08, ColorOverride::BT601, RangeOverride::Full, {}, {}, {}});
-    project.sources.push_back({"intro", dir / "captures" / "intro.mkv", false, 1.0, ColorOverride::Auto, RangeOverride::Auto, {}, {}, {}});
+    project.sources.push_back({"boss", dir / "captures" / "boss fight.mp4", true, 1.08, ColorOverride::BT601, RangeOverride::Full, {}, {}, {}, {{0.0, 0.0, 0.3, 0.1}}});
+    project.sources.push_back({"intro", dir / "captures" / "intro.mkv", false, 1.0, ColorOverride::Auto, RangeOverride::Auto, {}, {}, {}, {}});
 
     project.sources[0].trim = EdgeTrim{0.15, 0.0, 0.05, 0.02};
     project.sources[0].covers = {{0.5, 0.75, 0.25, 0.125}};
@@ -430,4 +430,21 @@ TEST_CASE("each cut's own timing is checked and read", "[project][cuts]") {
     CHECK_THAT(parseProject(withLoop(R"({"seed":-1})"), "/").error, ContainsSubstring("seed"));
     CHECK_THAT(parseProject(withLoop(R"({"music_plan":[{"at_ticks":0,"length_ticks":10}]})"), "/").error, ContainsSubstring("music.file"));
     CHECK_THAT(parseProject(withLoop(R"(5)"), "/").error, ContainsSubstring("timing"));
+}
+
+TEST_CASE("areas that are not action are checked", "[project]") {
+    using Catch::Matchers::ContainsSubstring;
+    const auto with = [](const std::string& areas) {
+        return std::string(R"({"schema_version":2,"sources":[{"id":"a","file":"a.mp4","ignore":)") + areas + "}],\"cuts\":[{\"id\":\"main\"}]}";
+    };
+    const ProjectLoadResult good = parseProject(with(R"([{"x":0.1,"y":0.0,"width":0.2,"height":0.1}])"), "/p");
+    INFO(good.error);
+    REQUIRE(good.ok());
+    REQUIRE(good.project->sources[0].ignore.size() == 1);
+    CHECK(good.project->sources[0].ignore[0] == CoverRect{0.1, 0.0, 0.2, 0.1});
+    CHECK_THAT(parseProject(with(R"([{"x":1.5}])"), "/p").error, ContainsSubstring("x"));
+    CHECK_THAT(parseProject(with(R"([5])"), "/p").error, ContainsSubstring("ignore"));
+    Project project = *good.project;
+    project.sources[0].ignore.assign(kMaxCovers + 1, CoverRect{0, 0, 0.1, 0.1});
+    CHECK_THAT(validateProject(project), ContainsSubstring("ignore"));
 }

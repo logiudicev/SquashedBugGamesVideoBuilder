@@ -460,3 +460,18 @@ TEST_CASE("a project may hold at most kMaxCuts cuts", "[edit][cuts]") {
     CHECK(session.addCut("one too many", false).empty());
     CHECK(session.project().cuts.size() == kMaxCuts);
 }
+
+TEST_CASE("areas that are not action are set on one capture or all, with undo", "[edit]") {
+    Three t;
+    const std::string other = t.session.addSource("/captures/boss.mp4");
+    const std::vector<CoverRect> bar = {{0.0, 0.0, 1.0, 0.08}};
+    REQUIRE(t.session.setSourceIgnore(t.source, bar));
+    CHECK(t.session.project().findSource(t.source)->ignore == bar);
+    CHECK(t.session.project().findSource(other)->ignore.empty());
+    REQUIRE(t.session.setSourceIgnore("", bar));
+    CHECK(t.session.project().findSource(other)->ignore == bar);
+    t.session.undo();
+    CHECK(t.session.project().findSource(other)->ignore.empty());
+    CHECK_FALSE(t.session.setSourceIgnore("nobody", bar));
+    CHECK_FALSE(t.session.setSourceIgnore(t.source, std::vector<CoverRect>(kMaxCovers + 1, CoverRect{0, 0, 0.1, 0.1})));
+}

@@ -435,7 +435,12 @@ Adjusting by hand:
   is made again by itself when a setting changes (unless you locked or placed
   clips by hand; then press **Generate again**). These settings are saved with
   the project, so a new project starts from the defaults.
-- If health bars or timers are being mistaken for action, set **Not action**.
+- If health bars or timers are being mistaken for action, set **Not action** in Auto Edit
+  (bars or corners), or mark the exact spots: click a shot, press **Draw areas...** under
+  **Areas that are not action**, and drag over the picture around each one (click one to remove it).
+  The edit stops judging motion there; the areas still show in the video. **Use these areas for all
+  footage** copies them to every capture, and **Save as...** keeps them under a name (the game's)
+  so that **Use saved areas** brings them into any other project.
 
 The same from a terminal, for scripts:
 
@@ -447,7 +452,9 @@ tbr_studio new trailer.tbrproj captures/*.mp4 music.wav --artist "Artist name" -
 `--trim-top 0.18` cuts the top 18 % off every capture, which is how a HUD the game cannot hide is
 kept out of the video. What trimming cannot reach without losing too much picture can be blurred
 out instead: `--cover 0.90,0.865,0.10,0.115` (left, top, width, height, as fractions of the frame)
-hides a read-out in the bottom-right corner, and the option can be repeated. In the editor the
+hides a read-out in the bottom-right corner, and the option can be repeated. `--ignore` takes
+the same four numbers for an area that should only be left out when the editor looks for action
+(a timer, a kill feed), not hidden. In the editor the
 same controls are in the Inspector under **This footage, wherever it is used**.
 
 ```bash

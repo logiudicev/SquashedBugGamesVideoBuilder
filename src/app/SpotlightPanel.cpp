@@ -273,6 +273,8 @@ void Editor::openMarker(const std::string& moveId, const std::string& sourceId) 
     stopMarkerPlayback();
     newChapter_ = -1;
     markerMove_ = moveId;
+    markerDrawAreas_ = false;
+    areaDragging_ = false;
     markIn_.reset();
     markOut_.reset();
     if (!sourceId.empty()) {
@@ -359,7 +361,14 @@ void Editor::markerWindow() {
 
     // The capture alone, at normal speed, as the preview would show it in 16:9.
     // Made again only for another capture, or when the capture's trim or blur changes: not while typing.
-    if (!markerRenderer_ || markerRendererSource_ != source->id || markerShownSource_ != *source) {
+    // Areas that are not action do not change the picture, so drawing one does not make the renderer again.
+    const auto pictureChanged = [&] {
+        ProjectSource shown = markerShownSource_, now = *source;
+        shown.ignore.clear();
+        now.ignore.clear();
+        return shown != now;
+    };
+    if (!markerRenderer_ || markerRendererSource_ != source->id || pictureChanged() || markerShownFootage_ != footageMarks) {
         const std::int64_t frames = std::max<std::int64_t>(1, rate.indexAt(info->duration));
         markerRenderer_.reset();
         markerProject_ = project;
@@ -373,9 +382,21 @@ void Editor::markerWindow() {
         clip.source = source->id;
         clip.durationFrames = frames;
         clip.gameAudioGainDb = 0.0;  // heard as recorded
+        if (footageMarks) {
+            // The whole capture, uncropped, so an area drawn on it lands where it is in the file.
+            Framing whole;
+            whole.mode = FramingMode::Fit;
+            clip.framing[aspectKey(AspectClass::Landscape16x9)] = whole;
+            for (ProjectSource& each : markerProject_.sources) {
+                if (each.id != source->id) continue;
+                each.trim = {};
+                each.hudCrop = 1.0;
+            }
+        }
         cut.clips.push_back(clip);
         cut.endCard.enabled = false;
         markerProject_.cuts = {cut};
+        markerShownFootage_ = footageMarks;
         markerRendererSource_ = source->id;
         markerShownSource_ = *source;
         markerError_.clear();
@@ -432,7 +453,7 @@ void Editor::markerWindow() {
     const Time now = rate.timeOf(markerFrame_);
 
     // The picture.
-    const float controls = ImGui::GetFrameHeightWithSpacing() * 4.2f;
+    const float controls = ImGui::GetFrameHeightWithSpacing() * (footageMarks ? 5.2f : 4.2f);
     ImVec2 area = ImGui::GetContentRegionAvail();
     area.y -= controls;
     if (area.x > 16 && area.y > 16) {
@@ -452,6 +473,8 @@ void Editor::markerWindow() {
         } else if (!error.empty()) {
             draw->AddText(ImVec2(min.x + 8, min.y + 8), IM_COL32(255, 120, 100, 255), error.c_str());
         }
+        if (footageMarks && info->video) footageAreas(*source, *info, min, size);
+        ImGui::SetCursorScreenPos(origin);
         ImGui::Dummy(ImVec2(area.x, size.y));
     }
 
@@ -664,6 +687,14 @@ void Editor::markerWindow() {
             if (ImGui::IsItemEdited()) changeDevLog(log, true);
         }
     }
+    if (footageMarks) {
+        ImGui::Checkbox("Draw areas that are not action", &markerDrawAreas_);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Drag over the picture around a health bar, a timer or a kill feed:\n"
+                              "the automatic edit stops judging motion there. They stay in the video.\n"
+                              "Click an area to remove it.");
+        }
+    }
     if (markIn_ || markOut_) {
         ImGui::Text("In %s   Out %s", markIn_ ? clock(*markIn_).c_str() : "-", markOut_ ? clock(*markOut_).c_str() : "-");
         if (canAdd) {
@@ -672,6 +703,11 @@ void Editor::markerWindow() {
         }
     } else if (chapters) {
         ImGui::TextDisabled("Space plays, the arrows step (Shift: ten frames). C adds a chapter here; I and O mark the opening hook.");
+    } else if (footageMarks && markerDrawAreas_) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("Drag over the picture to mark an area that is not action; click one to remove it. %zu of %zu areas.",
+                           source->ignore.size(), kMaxCovers);
+        ImGui::PopStyleColor();
     } else if (footageMarks) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
         ImGui::TextWrapped("Space plays, the arrows step (Shift: ten frames). I and O mark a part; N never uses it, M must use it, A allows it.");
@@ -683,6 +719,74 @@ void Editor::markerWindow() {
     }
     if (footageMarks) footageMarksList(*source);
     ImGui::End();
+}
+
+void Editor::footageAreas(const ProjectSource& source, const media::MediaInfo& info, ImVec2 min, ImVec2 size) {
+    // Where the capture sits inside the 16:9 picture (it is fitted whole, over black).
+    double width = info.video->width, height = info.video->height;
+    if (info.video->rotationDegrees % 180 != 0) std::swap(width, height);
+    if (width <= 0 || height <= 0) return;
+    const double scale = std::min(size.x / width, size.y / height);
+    const ImVec2 shown(static_cast<float>(width * scale), static_cast<float>(height * scale));
+    const ImVec2 at(min.x + (size.x - shown.x) * 0.5f, min.y + (size.y - shown.y) * 0.5f);
+    const auto screen = [&](double x, double y) {
+        return ImVec2(at.x + static_cast<float>(x) * shown.x, at.y + static_cast<float>(y) * shown.y);
+    };
+    const auto fraction = [&](ImVec2 p) {
+        return std::pair{std::clamp(static_cast<double>((p.x - at.x) / shown.x), 0.0, 1.0),
+                         std::clamp(static_cast<double>((p.y - at.y) / shown.y), 0.0, 1.0)};
+    };
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->PushClipRect(min, ImVec2(min.x + size.x, min.y + size.y), true);
+    for (const CoverRect& cover : source.covers) {
+        draw->AddRect(screen(cover.x, cover.y), screen(cover.x + cover.width, cover.y + cover.height), IM_COL32(120, 200, 255, 200), 0, 0, 1.5f);
+    }
+    for (const CoverRect& area : source.ignore) {
+        const ImVec2 a = screen(area.x, area.y), b = screen(area.x + area.width, area.y + area.height);
+        draw->AddRectFilled(a, b, IM_COL32(230, 60, 60, markerDrawAreas_ ? 90 : 55));
+        draw->AddRect(a, b, IM_COL32(255, 90, 90, 230), 0, 0, 1.5f);
+    }
+    if (markerDrawAreas_) {
+        ImGui::SetCursorScreenPos(min);
+        ImGui::InvisibleButton("##areas", size);
+        const ImVec2 mouse = ImGui::GetIO().MousePos;
+        if (ImGui::IsItemActivated()) {
+            std::tie(areaDragX_, areaDragY_) = fraction(mouse);
+            areaDragging_ = true;
+        }
+        if (areaDragging_) {
+            const auto [x, y] = fraction(mouse);
+            const CoverRect drawn{std::min(x, areaDragX_), std::min(y, areaDragY_), std::abs(x - areaDragX_), std::abs(y - areaDragY_)};
+            if (ImGui::IsItemActive()) {
+                draw->AddRectFilled(screen(drawn.x, drawn.y), screen(drawn.x + drawn.width, drawn.y + drawn.height), IM_COL32(255, 200, 60, 70));
+                draw->AddRect(screen(drawn.x, drawn.y), screen(drawn.x + drawn.width, drawn.y + drawn.height), IM_COL32(255, 200, 60, 255), 0, 0, 1.5f);
+            } else {
+                areaDragging_ = false;
+                std::vector<CoverRect> areas = source.ignore;
+                if (drawn.width >= 0.01 && drawn.height >= 0.01) {
+                    if (areas.size() < kMaxCovers) {
+                        areas.push_back(drawn);
+                        session_.setSourceIgnore(source.id, areas);
+                    } else {
+                        status("A capture can have " + std::to_string(kMaxCovers) + " areas that are not action. Remove one first.", true);
+                    }
+                } else {
+                    // A click: remove the area under it (the last drawn, when they overlap).
+                    for (std::size_t i = areas.size(); i-- > 0;) {
+                        const CoverRect& area = areas[i];
+                        if (x >= area.x && x <= area.x + area.width && y >= area.y && y <= area.y + area.height) {
+                            areas.erase(areas.begin() + static_cast<std::ptrdiff_t>(i));
+                            session_.setSourceIgnore(source.id, areas);
+                            break;
+                        }
+                    }
+                }
+            }
+        } else if (ImGui::IsItemHovered()) {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+        }
+    }
+    draw->PopClipRect();
 }
 
 void Editor::footageMarksButton(const std::string& sourceId) {

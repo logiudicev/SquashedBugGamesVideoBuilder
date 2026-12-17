@@ -312,7 +312,8 @@ private:
     [[nodiscard]] bool footageMarking() const { return markerMove_ == kFootageMarker; }
     static constexpr const char* kFootageMarker = "@footage";
     void footageMarksButton(const std::string& sourceId);  // opens the marking window on that capture
-    void footageMarksList(const ProjectSource& source);    // the capture's marks, each with Remove
+    void footageMarksList(const ProjectSource& source);
+    void footageAreas(const ProjectSource& source, const media::MediaInfo& info, ImVec2 min, ImVec2 size);  // drawn over the picture    // the capture's marks, each with Remove
     void footageMarksSummary();                            // "2 parts never used, 1 must be used", on the same line
     bool spotlightRemake_ = false;  // the spotlight changed: make it again once typing stops
     bool showMarker_ = false, markerFocused_ = false, markerPlaying_ = false;
@@ -322,6 +323,10 @@ private:
     std::unique_ptr<CutRenderer> markerRenderer_;
     std::string markerRendererSource_, markerError_;
     ProjectSource markerShownSource_;
+    bool markerShownFootage_ = false;   // the renderer shows the whole capture, uncropped (footage marking)
+    bool markerDrawAreas_ = false;      // dragging on the picture marks an area that is not action
+    bool areaDragging_ = false;
+    double areaDragX_ = 0, areaDragY_ = 0;  // where the drag began, as fractions of the capture
     std::int64_t markerFrame_ = 0, markerTotal_ = 0, markerPlayFrom_ = 0, markerQueued_ = 0;
     std::vector<float> markerMix_;
     std::uint64_t markerPlayTicks_ = 0;
@@ -377,6 +382,9 @@ private:
     std::unique_ptr<Hearing> hearing_;
     std::unique_ptr<Download> download_;
     std::filesystem::path speechModel_;  // chosen by the user; empty: the downloaded one
+    std::vector<SavedAreas> savedAreas_;  // named sets of areas that are not action, for every project
+    std::string savedAreasName_;          // typed in the "Save these areas as" popup
+    void ignoreAreasInspector(const ProjectSource& source);
     bool editingWords_ = false;
     std::vector<std::string> phraseTexts_;  // the word editor's fields, one per phrase
     std::uint64_t phraseTextsFor_ = 0;

@@ -146,6 +146,10 @@ int main(int argc, char** argv) {
     newCommand->add_option("--trim-right", newTrim.right, "The same for the right");
     std::vector<std::string> newCovers;
     newCommand->add_option("--cover", newCovers, "Blur out an area of every capture: left,top,width,height as fractions (e.g. 0.9,0.86,0.1,0.12); repeatable");
+    std::vector<std::string> newIgnore;
+    newCommand->add_option("--ignore", newIgnore,
+                           "An area of every capture that is not action (a timer, a kill feed): left,top,width,height as fractions; "
+                           "the automatic edit does not judge motion there; repeatable");
     std::vector<std::string> newSounds, makeSounds;
     newCommand->add_option("--sound", newSounds, "Use your own sound for an effect: whoosh=FILE, impact=FILE or riser=FILE; repeatable");
     bool newDetectHud = false;
@@ -262,6 +266,8 @@ int main(int argc, char** argv) {
     std::vector<std::string> makeCovers;
     makeCommand->add_option("--sound", makeSounds, "Use your own sound for an effect: whoosh=FILE, impact=FILE or riser=FILE; repeatable");
     makeCommand->add_option("--cover", makeCovers, "Blur out an area of every capture: left,top,width,height as fractions; repeatable");
+    std::vector<std::string> makeIgnore;
+    makeCommand->add_option("--ignore", makeIgnore, "An area of every capture that is not action: left,top,width,height as fractions; repeatable");
     bool makeKeepHud = false;
     makeCommand->add_flag("--keep-hud", makeKeepHud, "Leave the game's interface in the picture (by default it is found and trimmed or blurred)");
     makeCommand->add_option("--seed", makeSeed, "Which version of the edit to make");
@@ -404,19 +410,34 @@ int main(int argc, char** argv) {
             }
             session.addSound(*kind, soundFile);
         }
-        if (!newCovers.empty()) {
-            std::vector<tbr::CoverRect> covers;
-            for (const std::string& text : newCovers) {
-                tbr::CoverRect cover;
+        // Areas given as left,top,width,height; nullopt (after a message) when one is written wrong.
+        const auto readAreas = [](const std::vector<std::string>& texts, const char* option) -> std::optional<std::vector<tbr::CoverRect>> {
+            std::vector<tbr::CoverRect> areas;
+            for (const std::string& text : texts) {
+                tbr::CoverRect area;
                 char extra = 0;
-                if (std::sscanf(text.c_str(), "%lf,%lf,%lf,%lf%c", &cover.x, &cover.y, &cover.width, &cover.height, &extra) != 4) {
-                    std::fprintf(stderr, "--cover must look like 0.9,0.86,0.1,0.12 (left, top, width, height)\n");
-                    return 2;
+                if (std::sscanf(text.c_str(), "%lf,%lf,%lf,%lf%c", &area.x, &area.y, &area.width, &area.height, &extra) != 4) {
+                    std::fprintf(stderr, "%s must look like 0.9,0.86,0.1,0.12 (left, top, width, height)\n", option);
+                    return std::nullopt;
                 }
-                covers.push_back(cover);
+                areas.push_back(area);
             }
-            if (!session.setSourceCovers("", covers)) {
+            return areas;
+        };
+        if (!newCovers.empty()) {
+            const auto covers = readAreas(newCovers, "--cover");
+            if (!covers) return 2;
+            if (!session.setSourceCovers("", *covers)) {
                 std::fprintf(stderr, "--cover values must be between 0 and 1, and there may be at most %d areas.\n",
+                             static_cast<int>(tbr::kMaxCovers));
+                return 2;
+            }
+        }
+        if (!newIgnore.empty()) {
+            const auto areas = readAreas(newIgnore, "--ignore");
+            if (!areas) return 2;
+            if (!session.setSourceIgnore("", *areas)) {
+                std::fprintf(stderr, "--ignore values must be between 0 and 1, and there may be at most %d areas.\n",
                              static_cast<int>(tbr::kMaxCovers));
                 return 2;
             }
@@ -860,6 +881,7 @@ int main(int argc, char** argv) {
         pass(make.newArgs, "--trim-left", number(makeTrim.left));
         pass(make.newArgs, "--trim-right", number(makeTrim.right));
         for (const std::string& cover : makeCovers) pass(make.newArgs, "--cover", cover);
+        for (const std::string& area : makeIgnore) pass(make.newArgs, "--ignore", area);
         for (const std::string& sound : makeSounds) pass(make.newArgs, "--sound", sound);
         if (!makeKeepHud) make.newArgs.emplace_back("--detect-hud");
         make.seed = makeSeed;

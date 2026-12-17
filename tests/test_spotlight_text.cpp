@@ -13,8 +13,8 @@ Time sec(double s) { return Time::fromSecondsRounded(s); }
 
 Project project() {
     Project p;
-    p.sources.push_back({"boss", "/caps/Boss Fight.mp4", false, 1.0, ColorOverride::Auto, RangeOverride::Auto, {}, {}, {}});
-    p.sources.push_back({"s2", "/caps/intro-2.mkv", false, 1.0, ColorOverride::Auto, RangeOverride::Auto, {}, {}, {}});
+    p.sources.push_back({"boss", "/caps/Boss Fight.mp4", false, 1.0, ColorOverride::Auto, RangeOverride::Auto, {}, {}, {}, {}});
+    p.sources.push_back({"s2", "/caps/intro-2.mkv", false, 1.0, ColorOverride::Auto, RangeOverride::Auto, {}, {}, {}, {}});
     return p;
 }
 

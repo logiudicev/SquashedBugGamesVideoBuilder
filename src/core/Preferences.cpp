@@ -30,6 +30,20 @@ Preferences loadPreferences(const std::filesystem::path& file) {
     if (const auto it = root.find("full_editor"); it != root.end() && it->is_boolean()) preferences.fullEditor = it->get<bool>();
     if (const auto it = root.find("built_in_file_window"); it != root.end() && it->is_boolean()) preferences.builtInFileWindow = it->get<bool>();
     if (const auto it = root.find("speech_model"); it != root.end() && it->is_string()) preferences.speechModel = pathFromUtf8(it->get<std::string>());
+    if (const auto it = root.find("saved_areas"); it != root.end() && it->is_array()) {
+        for (const auto& item : *it) {
+            if (!item.is_object() || !item.contains("name") || !item["name"].is_string() || !item.contains("areas") || !item["areas"].is_array()) continue;
+            SavedAreas saved;
+            saved.name = item["name"].get<std::string>();
+            for (const auto& area : item["areas"]) {
+                const auto value = [&](const char* key) {
+                    return area.is_object() && area.contains(key) && area[key].is_number() ? std::clamp(area[key].get<double>(), 0.0, 1.0) : 0.0;
+                };
+                if (saved.areas.size() < kMaxCovers) saved.areas.push_back({value("x"), value("y"), value("width"), value("height")});
+            }
+            if (!saved.name.empty() && preferences.savedAreas.size() < kMaxSavedAreas) preferences.savedAreas.push_back(std::move(saved));
+        }
+    }
     return preferences;
 }
 
@@ -41,6 +55,14 @@ std::optional<std::string> savePreferences(const Preferences& preferences, const
                            {"built_in_file_window", preferences.builtInFileWindow},
                            {"speech_model", pathToUtf8(preferences.speechModel)}};
     if (preferences.exportPresets) root["export_presets"] = *preferences.exportPresets;
+    if (!preferences.savedAreas.empty()) {
+        root["saved_areas"] = nlohmann::json::array();
+        for (const SavedAreas& saved : preferences.savedAreas) {
+            nlohmann::json areas = nlohmann::json::array();
+            for (const CoverRect& area : saved.areas) areas.push_back({{"x", area.x}, {"y", area.y}, {"width", area.width}, {"height", area.height}});
+            root["saved_areas"].push_back({{"name", saved.name}, {"areas", std::move(areas)}});
+        }
+    }
     std::error_code ec;
     if (file.has_parent_path()) std::filesystem::create_directories(file.parent_path(), ec);
     // Written beside the real file and renamed, so a crash cannot leave half a file.

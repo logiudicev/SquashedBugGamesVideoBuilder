@@ -147,6 +147,7 @@ Editor::Editor(const StudioOptions& options, SDL_Window* window) : options_(opti
         fullEditor_ = remembered.fullEditor;
         builtInFiles_ = remembered.builtInFileWindow;
         speechModel_ = remembered.speechModel;
+        savedAreas_ = remembered.savedAreas;
         if (remembered.exportPresets) {
             for (std::size_t i = 0; i < presets.size(); ++i) {
                 exportPresets_[i] = std::find(remembered.exportPresets->begin(), remembered.exportPresets->end(), presets[i].id) != remembered.exportPresets->end();
@@ -167,6 +168,7 @@ Preferences Editor::currentPreferences() const {
     preferences.fullEditor = fullEditor_;
     preferences.builtInFileWindow = builtInFiles_;
     preferences.speechModel = speechModel_;
+    preferences.savedAreas = savedAreas_;
     std::vector<std::string> ids;
     const auto presets = outputPresets();
     for (std::size_t i = 0; i < presets.size() && i < exportPresets_.size(); ++i) {
@@ -1604,9 +1606,108 @@ void Editor::clipInspector(const Clip& clip) {
         ImGui::TextDisabled("Parts the automatic edit must never use, or must use:");
         footageMarksList(*source);
         footageMarksButton(source->id);
+
+        ignoreAreasInspector(*source);
     }
     bool locked = clip.locked;
     if (ImGui::Checkbox("Lock (keep when the edit is regenerated)", &locked)) session_.setClipLocked(clip.id, locked);
+}
+
+void Editor::ignoreAreasInspector(const ProjectSource& source) {
+    ImGui::TextDisabled("Areas that are not action (motion there is not judged):");
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("A health bar that flashes, a timer, a kill feed or a webcam can look like action\n"
+                          "to the automatic edit. Areas marked here are left out of its judgement; they stay in the video.");
+    }
+    std::vector<CoverRect> areas = source.ignore;
+    for (std::size_t i = 0; i < areas.size(); ++i) {
+        ImGui::PushID(static_cast<int>(i) + 1000);
+        const CoverRect& area = areas[i];
+        ImGui::BulletText("At %.0f%%, %.0f%%, %.0f%% by %.0f%%", area.x * 100.0, area.y * 100.0, area.width * 100.0, area.height * 100.0);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Left edge, top edge, width and height, as parts of the picture.");
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Remove")) {
+            areas.erase(areas.begin() + static_cast<std::ptrdiff_t>(i));
+            session_.setSourceIgnore(source.id, areas);
+            ImGui::PopID();
+            return;
+        }
+        ImGui::PopID();
+    }
+    if (ImGui::Button("Draw areas...")) {
+        openMarker(kFootageMarker, source.id);
+        markerDrawAreas_ = true;
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Opens the footage; drag over the picture around each area.");
+    if (!source.ignore.empty()) {
+        ImGui::SameLine();
+        if (ImGui::Button("Use these areas for all footage")) session_.setSourceIgnore("", source.ignore);
+        ImGui::SameLine();
+        if (ImGui::Button("Save as...")) {
+            savedAreasName_.clear();
+            ImGui::OpenPopup("Save areas");
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Keeps these areas under a name (the game, say) to use in other projects.");
+    }
+    if (ImGui::BeginPopup("Save areas")) {
+        ImGui::TextUnformatted("Name these areas (the game, for instance):");
+        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 16);
+        const bool entered = ImGui::InputText("##areasname", &savedAreasName_, ImGuiInputTextFlags_EnterReturnsTrue);
+        std::string name = savedAreasName_;
+        name.erase(0, name.find_first_not_of(" \t"));
+        name.erase(name.find_last_not_of(" \t") + 1);
+        const auto same = std::find_if(savedAreas_.begin(), savedAreas_.end(), [&](const SavedAreas& each) { return each.name == name; });
+        const bool full = same == savedAreas_.end() && savedAreas_.size() >= kMaxSavedAreas;
+        if (same != savedAreas_.end()) ImGui::TextDisabled("Replaces the areas saved as \"%s\".", name.c_str());
+        if (full) ImGui::TextColored(kErrorColor, "%zu sets are saved already. Delete one first.", kMaxSavedAreas);
+        ImGui::BeginDisabled(name.empty() || full);
+        if (ImGui::Button("Save") || (entered && !name.empty() && !full)) {
+            if (same != savedAreas_.end()) {
+                same->areas = source.ignore;
+            } else {
+                savedAreas_.push_back({name, source.ignore});
+            }
+            rememberPreferences();
+            status("Saved the areas as \"" + name + "\".", false);
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+    if (!savedAreas_.empty()) {
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
+        if (ImGui::BeginCombo("##savedareas", "Use saved areas")) {
+            for (std::size_t i = 0; i < savedAreas_.size(); ++i) {
+                ImGui::PushID(static_cast<int>(i));
+                const SavedAreas& saved = savedAreas_[i];
+                const std::string label = saved.name + " (" + std::to_string(saved.areas.size()) + (saved.areas.size() == 1 ? " area)" : " areas)");
+                if (ImGui::Selectable(label.c_str())) {
+                    session_.setSourceIgnore("", saved.areas);
+                    status("All footage uses the areas saved as \"" + saved.name + "\".", false);
+                }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("For all footage in this project.");
+                ImGui::PopID();
+            }
+            ImGui::Separator();
+            if (ImGui::BeginMenu("Delete a saved set")) {
+                for (std::size_t i = 0; i < savedAreas_.size(); ++i) {
+                    ImGui::PushID(static_cast<int>(i));
+                    if (ImGui::MenuItem(savedAreas_[i].name.c_str())) {
+                        savedAreas_.erase(savedAreas_.begin() + static_cast<std::ptrdiff_t>(i));
+                        rememberPreferences();
+                        ImGui::PopID();
+                        break;
+                    }
+                    ImGui::PopID();
+                }
+                ImGui::EndMenu();
+            }
+            ImGui::EndCombo();
+        }
+    }
 }
 
 void Editor::overlayInspector(const Overlay& original) {

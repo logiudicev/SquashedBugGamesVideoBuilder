@@ -39,7 +39,7 @@ struct Fixture {
         brand.displayFont = fs::path(TBR_SOURCE_DIR) / "assets" / "fonts" / "Anton" / "Anton-Regular.ttf";
         brand.bodyFont = fs::path(TBR_SOURCE_DIR) / "assets" / "fonts" / "Montserrat" / "Montserrat-Black.ttf";
 
-        project.sources.push_back({"bars", dir / "bars.mp4", false, 1.0, ColorOverride::Auto, RangeOverride::Auto, {}, {}, {}});
+        project.sources.push_back({"bars", dir / "bars.mp4", false, 1.0, ColorOverride::Auto, RangeOverride::Auto, {}, {}, {}, {}});
         Cut cut;
         cut.id = "main";
         Clip clip;
@@ -263,7 +263,7 @@ TEST_CASE("a running renderer takes in an edit and shows what a new one would", 
     // Another capture has to be opened: that is a new renderer's job, and
     // the running one is left exactly as it was.
     Project other = edited;
-    other.sources.push_back({"more", f.dir / "bars.mp4", false, 1.0, ColorOverride::Auto, RangeOverride::Auto, {}, {}, {}});
+    other.sources.push_back({"more", f.dir / "bars.mp4", false, 1.0, ColorOverride::Auto, RangeOverride::Auto, {}, {}, {}, {}});
     other.cuts[0].clips[0].source = "more";
     CHECK_FALSE(running.update(other, brand));
     other = edited;
