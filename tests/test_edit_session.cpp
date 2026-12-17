@@ -498,3 +498,37 @@ TEST_CASE("a project nobody has named takes the name it is first saved under", "
     CHECK(other.project().name == Project{}.name);
     fs::remove_all(dir);
 }
+
+TEST_CASE("a project never saved is backed up, and comes back unsaved", "[session]") {
+    const fs::path dir = fs::temp_directory_path() / ("tbr_unsaved_test_" + std::to_string(std::rand()));
+    const fs::path backup = dir / "settings" / "unsaved project.tbrproj";
+    EditSession session;
+    REQUIRE_FALSE(session.backupUnsaved(backup));
+    CHECK_FALSE(fs::exists(backup));  // nothing changed: nothing written
+
+    session.addSource(dir / "captures" / "fight.mp4");
+    REQUIRE_FALSE(session.backupUnsaved(backup));
+    REQUIRE(fs::exists(backup));
+    fs::remove(backup);
+    REQUIRE_FALSE(session.backupUnsaved(backup));
+    CHECK_FALSE(fs::exists(backup));  // no change since the last backup: not written again
+
+    session.addSource(dir / "captures" / "chase.mp4");
+    REQUIRE_FALSE(session.backupUnsaved(backup));
+    REQUIRE(fs::exists(backup));
+
+    EditSession recovered;
+    REQUIRE_FALSE(recovered.openUnsaved(backup));
+    CHECK(recovered.file().empty());
+    CHECK(recovered.modified());
+    REQUIRE(recovered.project().sources.size() == 2);
+    CHECK(recovered.project().sources[1].file == (dir / "captures" / "chase.mp4").lexically_normal());
+
+    // A project with a file of its own is covered by autosave() instead.
+    REQUIRE_FALSE(recovered.saveAs(dir / "kept.tbrproj"));
+    fs::remove(backup);
+    recovered.addSource(dir / "captures" / "third.mp4");
+    REQUIRE_FALSE(recovered.backupUnsaved(backup));
+    CHECK_FALSE(fs::exists(backup));
+    fs::remove_all(dir);
+}

@@ -295,6 +295,11 @@ private:
     void saveThen(std::function<void()> action);
     std::vector<std::filesystem::path> recentProjects_;  // newest first
     void rememberRecent(const std::filesystem::path& file);
+    void reopenLastProject();
+    // A project never saved is backed up here, so a crash does not lose it.
+    std::filesystem::path unsavedBackup_;
+    bool offerUnsaved_ = false;  // at start: a backup was left behind; ask whether to recover it
+    void dropUnsavedBackup();
     std::filesystem::path recoverFile_, recoverAutosave_;
     std::uint64_t lastAutosaveTicks_ = 0;
     bool layoutBuilt_ = false;

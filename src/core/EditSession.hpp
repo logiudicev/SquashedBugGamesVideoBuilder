@@ -33,6 +33,13 @@ public:
     /// Writes "<file>.autosave" if there are unsaved changes since the last
     /// autosave. Does nothing for a project that has never been saved.
     [[nodiscard]] std::optional<std::string> autosave();
+    /// For a project that has never been saved (no file yet): writes it to
+    /// `backup` if it has changed since the last backup, so a crash does not
+    /// lose it. Does nothing for a project with a file (autosave() covers it).
+    [[nodiscard]] std::optional<std::string> backupUnsaved(const std::filesystem::path& backup);
+    /// Opens such a backup as a project that has not been saved: no file
+    /// name, and counted as modified until it is saved.
+    [[nodiscard]] std::optional<std::string> openUnsaved(const std::filesystem::path& backup);
     /// The autosave file beside `file`, if one exists and is newer than it.
     [[nodiscard]] static std::optional<std::filesystem::path> newerAutosave(const std::filesystem::path& file);
 
