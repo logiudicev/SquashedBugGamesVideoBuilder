@@ -148,6 +148,7 @@ Editor::Editor(const StudioOptions& options, SDL_Window* window) : options_(opti
         builtInFiles_ = remembered.builtInFileWindow;
         speechModel_ = remembered.speechModel;
         savedAreas_ = remembered.savedAreas;
+        recentProjects_ = remembered.recentProjects;
         if (remembered.exportPresets) {
             for (std::size_t i = 0; i < presets.size(); ++i) {
                 exportPresets_[i] = std::find(remembered.exportPresets->begin(), remembered.exportPresets->end(), presets[i].id) != remembered.exportPresets->end();
@@ -157,7 +158,18 @@ Editor::Editor(const StudioOptions& options, SDL_Window* window) : options_(opti
     }
     audioProblem_ = audio_.start();
     if (!audioProblem_.empty()) log::warn("{}", audioProblem_);
-    if (!options_.project.empty()) openProject(options_.project, true);
+    if (!options_.project.empty()) {
+        openProject(options_.project, true);
+    } else if (options_.screenshot.empty()) {
+        // Carry on where the last session ended: the project worked on last, if it is still there.
+        std::error_code ec;
+        for (const fs::path& file : recentProjects_) {
+            if (fs::is_regular_file(file, ec)) {
+                openProject(file, true);
+                break;
+            }
+        }
+    }
 }
 
 Preferences Editor::currentPreferences() const {
@@ -169,6 +181,7 @@ Preferences Editor::currentPreferences() const {
     preferences.builtInFileWindow = builtInFiles_;
     preferences.speechModel = speechModel_;
     preferences.savedAreas = savedAreas_;
+    preferences.recentProjects = recentProjects_;
     std::vector<std::string> ids;
     const auto presets = outputPresets();
     for (std::size_t i = 0; i < presets.size() && i < exportPresets_.size(); ++i) {
@@ -273,6 +286,20 @@ void Editor::askInApp(const FileAsk& ask) {
     fileBrowser_.open(std::move(request), ask.then);
 }
 
+fs::path Editor::dialogFolder() const {
+    std::error_code ec;
+    const auto usable = [&](const fs::path& folder) { return !folder.empty() && fs::is_directory(folder, ec); };
+    if (usable(lastDialogFolder_)) return lastDialogFolder_;
+    if (!session_.file().empty() && usable(session_.file().parent_path())) return session_.file().parent_path();
+    // A new project: beside its footage or music, where people keep a game's captures.
+    for (const ProjectSource& source : session_.project().sources) {
+        if (usable(source.file.parent_path())) return source.file.parent_path();
+    }
+    if (!session_.project().music.empty() && usable(session_.project().music.parent_path())) return session_.project().music.parent_path();
+    if (const char* home = SDL_GetUserFolder(SDL_FOLDER_HOME); home && usable(pathFromUtf8(home))) return pathFromUtf8(home);
+    return {};
+}
+
 void Editor::askForFiles(FileAsk ask) {
     if (builtInFiles_) {
         askInApp(ask);
@@ -280,9 +307,15 @@ void Editor::askForFiles(FileAsk ask) {
     }
     const int id = nextAskId_++;
     auto* request = new std::pair<Editor*, int>(this, id);
-    std::string start = session_.file().empty() ? std::string{} : pathToUtf8(session_.file().parent_path());
+    // Desktop file windows take a bare name as nothing at all (and then open
+    // wherever the program was started from), so always give a whole path.
+    const fs::path folder = dialogFolder();
+    std::string start;
     if (ask.mode == FileBrowser::Mode::SaveFile && !ask.defaultName.empty()) {
-        start = start.empty() ? ask.defaultName : pathToUtf8(pathFromUtf8(start) / pathFromUtf8(ask.defaultName));
+        start = pathToUtf8(folder / pathFromUtf8(ask.defaultName));
+    } else if (!folder.empty()) {
+        // A trailing separator opens the folder itself rather than selecting it in its parent.
+        start = pathToUtf8(folder / "");
     }
     const char* where = start.empty() ? nullptr : start.c_str();
     const FileAsk& kept = asks_[id] = std::move(ask);
@@ -319,7 +352,10 @@ void Editor::showDialog(DialogKind kind) {
             ask.title = "Open a project";
             ask.filters = kProjectFilter;
             ask.filterCount = 1;
-            ask.then = [this](const std::vector<fs::path>& files) { openProject(files.front(), true); };
+            ask.then = [this](const std::vector<fs::path>& files) {
+                const fs::path file = files.front();
+                unlessUnsaved("open " + fileLabel(file), [this, file] { openProject(file, true); });
+            };
             break;
         case DialogKind::SaveProject:
             ask.mode = FileBrowser::Mode::SaveFile;
@@ -327,13 +363,15 @@ void Editor::showDialog(DialogKind kind) {
             ask.filters = kProjectFilter;
             ask.filterCount = 1;
             ask.defaultName = session_.file().empty() ? "trailer.tbrproj" : pathToUtf8(session_.file().filename());
-            ask.then = [this](const std::vector<fs::path>& files) {
+            ask.then = [this, after = std::exchange(afterSave_, {})](const std::vector<fs::path>& files) {
                 fs::path file = files.front();
                 if (file.extension() != ".tbrproj") file += ".tbrproj";
                 if (auto error = session_.saveAs(file)) {
                     status(*error, true);
                 } else {
+                    rememberRecent(file);
                     status("Saved " + fileLabel(file));
+                    if (after) after();  // what was waiting for the project to be saved
                 }
             };
             break;
@@ -386,6 +424,8 @@ void Editor::handleDialogResults() {
         if (answer.paths.empty()) continue;  // canceled
         std::vector<fs::path> files;
         for (const std::string& path : answer.paths) files.push_back(pathFromUtf8(path));
+        // The next file window opens where this one left off.
+        lastDialogFolder_ = ask.mode == FileBrowser::Mode::Folder ? files.front() : files.front().parent_path();
         ask.then(files);
     }
 }
@@ -404,6 +444,7 @@ void Editor::openProject(const fs::path& file, bool checkAutosave) {
         return;
     }
     forgetProjectState();
+    rememberRecent(file);
     status("Opened " + fileLabel(file));
     // A project with footage and nothing on the timeline yet: build the edit.
     if (!session_.project().sources.empty() && session_.cut().clips.empty()) autoEditWanted_ = true;
@@ -476,6 +517,37 @@ void Editor::saveOrAsk() {
     }
 }
 
+void Editor::saveThen(std::function<void()> action) {
+    if (session_.file().empty()) {
+        afterSave_ = std::move(action);
+        showDialog(DialogKind::SaveProject);  // runs the action once saved; nothing if canceled
+    } else if (auto error = session_.save()) {
+        status(*error, true);
+    } else {
+        status("Saved " + fileLabel(session_.file()));
+        action();
+    }
+}
+
+void Editor::unlessUnsaved(std::string what, std::function<void()> action) {
+    if (!session_.modified()) {
+        action();
+        return;
+    }
+    discardWhat_ = std::move(what);
+    afterDiscard_ = std::move(action);
+}
+
+void Editor::rememberRecent(const fs::path& file) {
+    std::error_code ec;
+    fs::path absolute = fs::absolute(file, ec);
+    if (ec) absolute = file;
+    absolute = absolute.lexically_normal();
+    std::erase(recentProjects_, absolute);
+    recentProjects_.insert(recentProjects_.begin(), absolute);
+    if (recentProjects_.size() > kMaxRecentProjects) recentProjects_.resize(kMaxRecentProjects);
+}
+
 void Editor::addFootage(const std::string& path, bool appendClip) {
     const fs::path file = pathFromUtf8(path);
     const media::ProbeResult probed = media::probe(file);
@@ -528,7 +600,7 @@ bool Editor::cutIsAutomatic() const {
 void Editor::fileDropped(const std::string& path) {
     const fs::path file = pathFromUtf8(path);
     if (file.extension() == ".tbrproj") {
-        openProject(file, true);
+        unlessUnsaved("open " + fileLabel(file), [this, file] { openProject(file, true); });
     } else if (isAudioFile(file) && !isVideoFile(file)) {
         setMusicFile(file);
         status("Music set to " + fileLabel(file));
@@ -2886,11 +2958,12 @@ void Editor::makePanel() {
             if (ImGui::Button("Make it again", ImVec2(-FLT_MIN, 0))) startAutoEdit(false);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("It is made again by itself when the dev log's settings change.");
         } else if (spotlight) {
-            ImGui::TextDisabled("%d shots, %s, cut to the music", static_cast<int>(cut.clips.size()), timecode(cut.totalFrames(), project.frameRate).c_str());
+            ImGui::TextDisabled("%d shots, %s%s", static_cast<int>(cut.clips.size()), timecode(cut.totalFrames(), project.frameRate).c_str(),
+                                project.music.empty() ? "" : ", cut to the music");
             if (ImGui::Button("Make it again", ImVec2(-FLT_MIN, 0))) startAutoEdit(false);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("It is made again by itself when the moves change.");
         } else {
-            ImGui::TextDisabled("%d shots, cut to the music", static_cast<int>(cut.clips.size()));
+            ImGui::TextDisabled("%d shots%s", static_cast<int>(cut.clips.size()), project.music.empty() ? "" : ", cut to the music");
             if (ImGui::Button("Another version", ImVec2(-FLT_MIN, 0))) startAutoEdit(true);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Different shots, same rhythm. Edit > Undo brings the previous one back.");
         }
@@ -3261,9 +3334,31 @@ void Editor::menuBar(const char* rendererName, bool& quit) {
     if (!ImGui::BeginMainMenuBar()) return;
     if (ImGui::BeginMenu("File")) {
         if (ImGui::MenuItem("New project")) {
-            startNewProject();
+            unlessUnsaved("start a new project", [this] { startNewProject(); });
         }
         if (ImGui::MenuItem("Open...", "Ctrl+O")) showDialog(DialogKind::OpenProject);
+        {
+            // The projects opened or saved last, newest first; ones that have gone are left out.
+            std::error_code ec;
+            std::vector<fs::path> existing;
+            for (const fs::path& file : recentProjects_) {
+                if (fs::is_regular_file(file, ec)) existing.push_back(file);
+            }
+            if (ImGui::BeginMenu("Open recent", !existing.empty())) {
+                for (std::size_t i = 0; i < existing.size(); ++i) {
+                    const fs::path& file = existing[i];
+                    ImGui::PushID(static_cast<int>(i));
+                    if (ImGui::MenuItem(pathToUtf8(file.stem()).c_str(), nullptr, file == session_.file())) {
+                        unlessUnsaved("open " + fileLabel(file), [this, file] { openProject(file, true); });
+                    }
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", pathToUtf8(file).c_str());
+                    ImGui::PopID();
+                }
+                ImGui::Separator();
+                if (ImGui::MenuItem("Clear this list")) recentProjects_.clear();
+                ImGui::EndMenu();
+            }
+        }
         if (ImGui::MenuItem("Save", "Ctrl+S")) saveOrAsk();
         if (ImGui::MenuItem("Save as...")) showDialog(DialogKind::SaveProject);
         ImGui::Separator();
@@ -3411,6 +3506,29 @@ void Editor::shortcuts() {
 
 void Editor::popups(bool& quit) {
     fileBrowser_.draw();
+    if (quitAfterSave_) quit = true;
+    // Changes that would be lost by opening or starting another project.
+    if (afterDiscard_) ImGui::OpenPopup("Unsaved changes");
+    if (ImGui::BeginPopupModal("Unsaved changes", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted("The project has changes that are not saved.");
+        ImGui::Text("Save them before you %s?", discardWhat_.c_str());
+        ImGui::Spacing();
+        if (ImGui::Button(session_.file().empty() ? "Save as..." : "Save")) {
+            saveThen(std::exchange(afterDiscard_, {}));
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Don't save")) {
+            std::exchange(afterDiscard_, {})();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+            afterDiscard_ = {};
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
     if (wantQuit_) {
         wantQuit_ = false;
         if (session_.modified() || exports_.busy()) {
@@ -3424,12 +3542,8 @@ void Editor::popups(bool& quit) {
         if (exports_.busy()) ImGui::TextUnformatted("An export is still running and will be canceled.");
         if (session_.modified()) ImGui::TextUnformatted("The project has changes that are not saved.");
         ImGui::Spacing();
-        if (session_.modified() && !session_.file().empty() && ImGui::Button("Save and quit")) {
-            if (auto error = session_.save()) {
-                status(*error, true);
-            } else {
-                quit = true;
-            }
+        if (session_.modified() && ImGui::Button(session_.file().empty() ? "Save as... and quit" : "Save and quit")) {
+            saveThen([this] { quitAfterSave_ = true; });
             confirmQuit_ = false;
             ImGui::CloseCurrentPopup();
         }
@@ -3460,6 +3574,7 @@ void Editor::popups(bool& quit) {
                 status(*error, true);
             } else {
                 forgetProjectState();
+                rememberRecent(file);
                 status("Recovered unsaved changes to " + fileLabel(file) + ". Save to keep them.");
             }
             ImGui::CloseCurrentPopup();

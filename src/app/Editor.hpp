@@ -271,6 +271,9 @@ private:
     // Dialogs and messages
     std::mutex dialogMutex_;
     int nextAskId_ = 1;
+    std::filesystem::path lastDialogFolder_;  // where the last file window was left
+    /// Where a file window should open: where the last one was left, else the project's or footage's folder, else home.
+    [[nodiscard]] std::filesystem::path dialogFolder() const;
     std::map<int, FileAsk> asks_;
     std::vector<FileAnswer> fileAnswers_;  // guarded by dialogMutex_
     FileBrowser fileBrowser_;
@@ -282,7 +285,16 @@ private:
     std::string statusText_;
     bool statusIsError_ = false;
     std::uint64_t statusTicks_ = 0;
-    bool wantQuit_ = false, confirmQuit_ = false;
+    bool wantQuit_ = false, confirmQuit_ = false, quitAfterSave_ = false;
+    // Opening or starting another project with changes not saved asks first.
+    std::function<void()> afterDiscard_;  // what to do once the changes are saved or let go
+    std::string discardWhat_;              // "open trailer.tbrproj", for the question
+    std::function<void()> afterSave_;      // for the next Save as: what to do once it has saved
+    void unlessUnsaved(std::string what, std::function<void()> action);
+    /// Saves (asking where, for a new project), then runs `action`; nothing if canceled or failed.
+    void saveThen(std::function<void()> action);
+    std::vector<std::filesystem::path> recentProjects_;  // newest first
+    void rememberRecent(const std::filesystem::path& file);
     std::filesystem::path recoverFile_, recoverAutosave_;
     std::uint64_t lastAutosaveTicks_ = 0;
     bool layoutBuilt_ = false;

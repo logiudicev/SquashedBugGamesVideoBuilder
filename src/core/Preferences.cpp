@@ -44,6 +44,13 @@ Preferences loadPreferences(const std::filesystem::path& file) {
             if (!saved.name.empty() && preferences.savedAreas.size() < kMaxSavedAreas) preferences.savedAreas.push_back(std::move(saved));
         }
     }
+    if (const auto it = root.find("recent_projects"); it != root.end() && it->is_array()) {
+        for (const auto& item : *it) {
+            if (item.is_string() && !item.get<std::string>().empty() && preferences.recentProjects.size() < kMaxRecentProjects) {
+                preferences.recentProjects.push_back(pathFromUtf8(item.get<std::string>()));
+            }
+        }
+    }
     return preferences;
 }
 
@@ -55,6 +62,10 @@ std::optional<std::string> savePreferences(const Preferences& preferences, const
                            {"built_in_file_window", preferences.builtInFileWindow},
                            {"speech_model", pathToUtf8(preferences.speechModel)}};
     if (preferences.exportPresets) root["export_presets"] = *preferences.exportPresets;
+    if (!preferences.recentProjects.empty()) {
+        root["recent_projects"] = nlohmann::json::array();
+        for (const std::filesystem::path& recent : preferences.recentProjects) root["recent_projects"].push_back(pathToUtf8(recent));
+    }
     if (!preferences.savedAreas.empty()) {
         root["saved_areas"] = nlohmann::json::array();
         for (const SavedAreas& saved : preferences.savedAreas) {
