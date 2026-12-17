@@ -571,7 +571,7 @@ bool EditSession::updateOverlay(const Overlay& overlay, bool coalesce) {
     for (Overlay& existing : editCut().overlays) {
         if (existing.id != overlay.id) continue;
         if (existing == overlay) return true;
-        begin("Change overlay", coalesce);
+        begin(overlay.kind == OverlayKind::Text ? "Change text" : "Change picture or card", coalesce);
         // begin() may have reallocated nothing, but look the overlay up again
         // rather than rely on that.
         for (Overlay& target : editCut().overlays) {
@@ -584,8 +584,9 @@ bool EditSession::updateOverlay(const Overlay& overlay, bool coalesce) {
 
 bool EditSession::removeOverlay(const std::string& overlayId) {
     const auto& overlays = editCut().overlays;
-    if (std::none_of(overlays.begin(), overlays.end(), [&](const Overlay& o) { return o.id == overlayId; })) return false;
-    begin("Remove overlay", false);
+    const auto found = std::find_if(overlays.begin(), overlays.end(), [&](const Overlay& o) { return o.id == overlayId; });
+    if (found == overlays.end()) return false;
+    begin(found->kind == OverlayKind::Text ? "Remove text" : "Remove picture or card", false);
     std::erase_if(editCut().overlays, [&](const Overlay& overlay) { return overlay.id == overlayId; });
     return commit();
 }

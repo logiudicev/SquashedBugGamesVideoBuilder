@@ -434,6 +434,9 @@ Adjusting by hand:
   For a read-out too far in from the edge to trim, **Add a blur patch** and place it over it.
 - **Moved files:** if footage or music was moved after the project was saved, the editor looks
   beside the project by itself; otherwise use **Footage > Find missing files** and choose the folder.
+  Until then the preview shows a missing capture's shots as red stripes (marked red on the
+  timeline too) and plays the rest, and exporting names the missing files instead of starting.
+  A file put back where it was shows again by itself.
 - If cuts feel off the beat, fix the tempo in Auto Edit: play the music and click
   **Tap** on each beat (four or more times), or press **Half** or **Double** if the
   edit feels twice too busy or too slow. If cuts are on the beat but the title and

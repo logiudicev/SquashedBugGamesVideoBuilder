@@ -18,6 +18,30 @@ namespace {
 
 namespace fs = std::filesystem;
 
+/// Why `cut` cannot be exported because a file it needs is gone; empty when
+/// everything is there. Said before the export starts rather than as a
+/// decoder error from the middle of it.
+std::string missingForCut(const Project& project, const std::string& cutId) {
+    std::vector<std::string> names;
+    std::error_code ec;
+    const auto note = [&](const fs::path& file) {
+        const std::string name = pathToUtf8(file.filename());
+        if (!fs::exists(file, ec) && std::find(names.begin(), names.end(), name) == names.end()) names.push_back(name);
+    };
+    if (const Cut* cut = project.findCut(cutId)) {
+        for (const Clip& clip : cut->clips) {
+            if (const ProjectSource* source = project.findSource(clip.source)) note(source->file);
+        }
+    }
+    if (!project.music.empty()) note(project.music);
+    if (names.empty()) return {};
+    std::string list;
+    for (std::size_t i = 0; i < names.size() && i < 3; ++i) list += (i ? ", " : "") + names[i];
+    if (names.size() > 3) list += ", ...";
+    return "Cannot export: " + list + (names.size() == 1 ? " is" : " are") +
+           " missing. Use Footage > Find missing files and choose the folder they are in.";
+}
+
 std::string safeName(const std::string& text) {
     std::string out;
     for (const char c : text) {
@@ -89,6 +113,7 @@ std::string ExportQueue::addThumbnail(const Project& project, const fs::path& fo
 
 std::string ExportQueue::addStill(const Project& project, const std::string& cutId, const OutputPreset& preset,
                                   long long frame, const fs::path& folder) {
+    if (std::string missing = missingForCut(project, cutId); !missing.empty()) return missing;
     std::error_code ec;
     fs::create_directories(folder, ec);
     if (ec) return "cannot create the folder " + pathToUtf8(folder) + ": " + ec.message();
@@ -135,6 +160,7 @@ bool ExportQueue::busy() const {
 std::string ExportQueue::add(const Project& project, const std::string& cutId, const std::vector<OutputPreset>& presets,
                              const fs::path& folder, bool draft) {
     if (presets.empty()) return "choose at least one format to export";
+    if (std::string missing = missingForCut(project, cutId); !missing.empty()) return missing;
     std::error_code ec;
     fs::create_directories(folder, ec);
     if (ec) return "cannot create the folder " + pathToUtf8(folder) + ": " + ec.message();
