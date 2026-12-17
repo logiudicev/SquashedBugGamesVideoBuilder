@@ -93,9 +93,15 @@ TEST_CASE("an automatic edit is valid, on the beat and the right length", "[auto
     REQUIRE(validateProject(s.asProject(cut)).empty());
     REQUIRE(cut.clips.size() > 10);
 
-    // Starts on a bar line of the music, past its quiet opening third (the
-    // fixture's first 40 s), and lasts about a minute, ending on a bar line.
-    CHECK(result.musicIn == Time::fromSecondsRounded(40.5));
+    // Starts on a bar line of the music (every 2 s from 0.5 s), past its quiet
+    // opening third (the fixture's first 40 s), and ends in the loud last
+    // third (from 80 s), with music left over for the end card. It lasts
+    // about a minute, ending on a bar line.
+    const double in = result.musicIn.seconds();
+    CHECK(std::fabs(std::fmod(in - 0.5, 2.0)) < 1e-6);
+    CHECK(in >= 40.5);
+    CHECK(in + 45.0 >= 80.0);
+    CHECK(in + 60.0 + 4.0 <= 120.0);
     const double seconds = static_cast<double>(cut.bodyFrames()) / 60.0;
     CHECK(std::fabs(seconds - 60.0) <= 1.0);
     CHECK(cut.bodyFrames() % 120 == 0);  // 120 BPM at 60 fps: a bar is 120 frames
@@ -559,6 +565,11 @@ TEST_CASE("must-use parts land on the strongest shots, and the ones that cannot 
     // Each was given a shot of its own that shows all of it.
     for (const AutoEditSource& source : s.sources) {
         const SourceMark& mark = source.marks.front();
+        for (const Clip& clip : some.cut.clips) {
+            if (clip.source == source.id && clip.sourceIn < mark.out && mark.in < clip.sourceIn + sourceLength(clip)) {
+                UNSCOPED_INFO(source.id << " mark " << mark.in.seconds() << "-" << mark.out.seconds() << " clip " << clip.sourceIn.seconds() << " +" << sourceLength(clip).seconds() << " frames " << clip.durationFrames << " ramp " << clip.ramp.enabled << " at " << clip.timelineFrame);
+            }
+        }
         CHECK(std::any_of(some.cut.clips.begin(), some.cut.clips.end(), [&](const Clip& clip) {
             return clip.source == source.id && clip.sourceIn <= mark.in && mark.out <= clip.sourceIn + sourceLength(clip);
         }));
@@ -634,4 +645,30 @@ TEST_CASE("allow marks let the edit use footage it would skip, without forcing i
     const AutoEditResult free = autoEdit(plenty.sources, plenty.options);
     REQUIRE(free.error.empty());
     for (const std::string& note : free.notes) CHECK_THAT(note, !Catch::Matchers::ContainsSubstring("must use"));
+}
+
+TEST_CASE("of a long song, the passage that ends where a section ends is used", "[autoedit][music]") {
+    // Four minutes at 120 BPM: loud throughout except two short dips, at 95-100 s and 170-175 s,
+    // and a quiet intro. A minute-long edit should end right where the music drops.
+    BeatGrid grid = analysis::regularGrid(120.0, Time{}, Time::fromSecondsRounded(240.0));
+    for (std::size_t i = 0; i < grid.beats.size(); ++i) {
+        const double t = grid.beats[i].seconds();
+        grid.energy[i] = t < 8.0 ? 0.2f : (t >= 95.0 && t < 100.0) || (t >= 170.0 && t < 175.0) ? 0.35f : 0.9f;
+    }
+    Setup s(5, 300.0);
+    s.options.beats = grid;
+    s.options.bodySeconds = 60.0;
+    const AutoEditResult result = autoEdit(s.sources, s.options);
+    REQUIRE(result.error.empty());
+    const double end = result.musicIn.seconds() + static_cast<double>(result.cut.bodyFrames()) / 60.0;
+    INFO("music from " << result.musicIn.seconds() << " to " << end);
+    CHECK((std::fabs(end - 95.0) <= 2.0 || std::fabs(end - 170.0) <= 2.0));
+    CHECK(result.musicIn.seconds() >= 8.0);  // never the quiet intro
+
+    // The same music with no dips: the first loud bar, as before.
+    for (std::size_t i = 0; i < grid.beats.size(); ++i) grid.energy[i] = grid.beats[i].seconds() < 8.0 ? 0.2f : 0.9f;
+    s.options.beats = grid;
+    const AutoEditResult flat = autoEdit(s.sources, s.options);
+    REQUIRE(flat.error.empty());
+    CHECK(flat.musicIn == Time::fromSecondsRounded(8.0));
 }
