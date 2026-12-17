@@ -192,43 +192,59 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
         result.error = "the music is too short to edit to";
         return result;
     }
-    // Skip a quiet introduction: start at the first bar where the music is
-    // at least half as energetic as it gets, as long as enough music follows.
+    const auto energyAt = [&](std::size_t from, std::size_t to) {
+        if (grid.energy.size() != grid.beats.size()) return 0.5;
+        to = std::min(to, grid.energy.size());
+        double sum = 0;
+        for (std::size_t i = from; i < to; ++i) sum += grid.energy[i];
+        return to > from ? sum / static_cast<double>(to - from) : 0.5;
+    };
+    // The bar line that ends a passage starting at `start`: the one nearest the wanted length.
+    const auto endFor = [&](std::size_t start) {
+        std::size_t end = start + 4;
+        for (std::size_t beat = start + 4; beat < grid.beats.size(); beat += 4) {
+            end = beat;
+            if ((grid.beats[beat] - grid.beats[start]).seconds() >= wanted - 1e-6) break;
+        }
+        // One bar earlier may be closer to the wanted length.
+        if (end >= start + 8 && std::fabs((grid.beats[end - 4] - grid.beats[start]).seconds() - wanted) <
+                                    std::fabs((grid.beats[end] - grid.beats[start]).seconds() - wanted)) {
+            end -= 4;
+        }
+        return end;
+    };
+    // Which passage of the music to use. It starts on a bar where the music is
+    // at least half as energetic as it gets (no quiet introduction), with enough
+    // music after it for the end card. Of those, the passage that is loud
+    // throughout and loudest at the end wins, best of all one that ends just
+    // before the music drops: the end of a section, where an edit can stop.
     if (grid.energy.size() == grid.beats.size()) {
         const double introBeatSeconds = grid.bpm > 0 ? 60.0 / grid.bpm : 0.5;
         const auto needed = static_cast<std::size_t>(wanted / introBeatSeconds) + 8;
+        double bestScore = -1.0;
+        std::size_t best = first;
         for (std::size_t beat = first; beat + needed < grid.beats.size(); beat += 4) {
-            double energy = 0;
-            for (std::size_t i = beat; i < beat + 4; ++i) energy += grid.energy[i];
-            if (energy / 4.0 >= 0.5) {
-                first = beat;
-                break;
+            if (energyAt(beat, beat + 4) < 0.5) continue;
+            const std::size_t end = endFor(beat);
+            const std::size_t tailBeats = std::max<std::size_t>(4, (end - beat) / 4);
+            const double whole = energyAt(beat, end), tail = energyAt(end - std::min(tailBeats, end - beat), end);
+            const double after = energyAt(end, end + 8);
+            const double score = whole + tail + 1.5 * std::max(0.0, tail - after);
+            if (score > bestScore + 1e-9) {  // ties go to the earlier start
+                bestScore = score;
+                best = beat;
             }
         }
+        first = best;
     }
     result.musicIn = grid.beats[first];
     const auto beatFrame = [&](std::size_t beat) { return rate.indexAt(rate.snapNearest(grid.beats[beat] - result.musicIn)); };
-    std::size_t last = first + 4;
-    for (std::size_t beat = first + 4; beat < grid.beats.size(); beat += 4) {
-        last = beat;
-        if ((grid.beats[beat] - result.musicIn).seconds() >= wanted - 1e-6) break;
-    }
-    // One bar earlier may be closer to the wanted length.
-    if (last >= first + 8 && std::fabs((grid.beats[last - 4] - result.musicIn).seconds() - wanted) <
-                                 std::fabs((grid.beats[last] - result.musicIn).seconds() - wanted)) {
-        last -= 4;
-    }
+    const std::size_t last = endFor(first);
     const std::int64_t bodyFrames = beatFrame(last);
     if (bodyFrames <= 0) {
         result.error = "the music is too short to edit to";
         return result;
     }
-    const auto energyAt = [&](std::size_t from, std::size_t to) {
-        if (grid.energy.size() != grid.beats.size()) return 0.5;
-        double sum = 0;
-        for (std::size_t i = from; i < to; ++i) sum += grid.energy[i];
-        return to > from ? sum / static_cast<double>(to - from) : 0.5;
-    };
 
     // --- where the cuts go ---------------------------------------------------------
     const double beatSeconds = (grid.beats[last] - grid.beats[first]).seconds() / static_cast<double>(last - first);
@@ -397,6 +413,51 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
         return std::any_of(sources[s].marks.begin(), sources[s].marks.end(),
                            [&](const SourceMark& mark) { return mark.kind == MarkKind::Never && mark.in < out && in < mark.out; });
     };
+    // A must-use part longer than every shot would only be glimpsed: the longest
+    // free shot takes over the beats of its neighbors until all of the part fits.
+    {
+        std::vector<std::size_t> parts;
+        for (std::size_t p = 0; p < must.size(); ++p) {
+            if (!must[p].shown) parts.push_back(p);
+        }
+        std::stable_sort(parts.begin(), parts.end(), [&](std::size_t a, std::size_t b) { return must[a].out - must[a].in > must[b].out - must[b].in; });
+        std::vector<bool> grown(slots.size(), false);
+        const auto free = [&](std::size_t i) { return slots[i].locked < 0 && slots[i].start >= coveredUntil && !grown[i]; };
+        for (const std::size_t p : parts) {
+            const auto needed = static_cast<std::int64_t>(std::ceil((must[p].out - must[p].in).seconds() * rate.perSecond()));
+            std::size_t longest = slots.size();
+            for (std::size_t i = 0; i < slots.size(); ++i) {
+                if (free(i) && (longest == slots.size() || slots[i].end - slots[i].start > slots[longest].end - slots[longest].start)) longest = i;
+            }
+            if (longest == slots.size()) continue;
+            if (slots[longest].end - slots[longest].start >= needed) {
+                grown[longest] = true;  // long enough already: claimed for this part
+                continue;
+            }
+            const auto merge = [&](std::size_t into, std::size_t from) {
+                const auto a = static_cast<double>(slots[into].end - slots[into].start), b = static_cast<double>(slots[from].end - slots[from].start);
+                slots[into].energy = (slots[into].energy * a + slots[from].energy * b) / (a + b);
+                slots[into].start = std::min(slots[into].start, slots[from].start);
+                slots[into].end = std::max(slots[into].end, slots[from].end);
+                slots[into].progress = std::min(slots[into].progress, slots[from].progress);
+                slots.erase(slots.begin() + static_cast<std::ptrdiff_t>(from));
+                grown.erase(grown.begin() + static_cast<std::ptrdiff_t>(from));
+            };
+            std::size_t at = longest;
+            while (slots[at].end - slots[at].start < needed) {
+                if (at + 1 < slots.size() && free(at + 1)) {
+                    merge(at, at + 1);
+                } else if (at > 0 && free(at - 1)) {
+                    merge(at, at - 1);
+                    --at;
+                } else {
+                    break;
+                }
+            }
+            grown[at] = true;
+        }
+    }
+
     // --- fill the slots -----------------------------------------------------------------
     // Every shot takes the most action-packed footage still unused. The most
     // demanding shots choose first, so the very best moments land on the
@@ -456,6 +517,8 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
             if (best >= 0) reserved[static_cast<std::size_t>(best)] = static_cast<int>(p);
         }
     }
+    // Shots kept for must-use parts choose first, so nothing else takes the footage around a part.
+    std::stable_partition(order.begin(), order.end(), [&](std::size_t i) { return reserved[i] >= 0; });
 
     std::vector<Clip> filled(slots.size());
     std::vector<int> slotSource(slots.size(), -1);
@@ -489,6 +552,12 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
             if (neverUse(s, in, in + length) || overlaps(used, s, in, in + length)) return;
             // A must-use part goes in even where the footage looks unusable (calm, a menu).
             if (!marked && !footage.usableOver(in, length) && !allowedOver(s, in, length)) return;
+            // Other shots leave a must-use part alone until it is shown whole by its own shot.
+            if (!marked && std::any_of(must.begin(), must.end(), [&](const MustPart& p) {
+                    return !p.shown && p.source == s && p.in < in + length && in < p.out;
+                })) {
+                return;
+            }
             const std::size_t firstWindow = footage.windowAt(in), lastWindow = footage.windowAt(in + length - Time{1});
             double sum = 0;
             for (std::size_t w = firstWindow; w <= lastWindow; ++w) sum += footage.windows[w].intensity;

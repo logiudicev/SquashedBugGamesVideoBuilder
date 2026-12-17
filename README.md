@@ -39,7 +39,8 @@ questions are in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
 
 **Tried on real material once:** four captures of the game and one track from its
 soundtrack. That run changed the pacing rules (slow tempos are cut in half-beats,
-quiet intros are skipped, dull footage is never chosen). Expect more tuning as more
+quiet intros are skipped, dull footage is never chosen). Of a long song, the edit
+uses the passage that ends where a section ends, so it stops as the music drops. Expect more tuning as more
 footage goes through it.
 
 ![The editor: preview, timeline, inspector and export](docs/images/editor.png)
