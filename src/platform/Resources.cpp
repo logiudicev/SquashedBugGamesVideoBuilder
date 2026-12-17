@@ -3,7 +3,9 @@
 #include "core/PathText.hpp"
 
 #include <SDL3/SDL_filesystem.h>
+#include <SDL3/SDL_stdinc.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <system_error>
 
@@ -42,5 +44,15 @@ std::optional<fs::path> findResourceRoot(const fs::path& overrideDir) {
     }
     return std::nullopt;
 }
+
+fs::path logFolder() {
+    fs::path folder;
+    if (char* pref = SDL_GetPrefPath("Squashed Bug Games", "TBR Trailer Studio")) {
+        folder = pathFromUtf8(pref) / "logs";
+        SDL_free(pref);
+    }
+    return folder;
+}
+
 
 }  // namespace tbr

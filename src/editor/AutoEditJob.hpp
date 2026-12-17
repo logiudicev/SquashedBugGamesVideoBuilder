@@ -28,6 +28,7 @@ struct AutoEditJobOptions {
     int downbeatShift = 0;                ///< 0 to 3: start the bars this many beats later.
     std::vector<std::string> callouts;
     bool studioCard = false;              ///< Open trailers with the studio card.
+    double noticeSeconds = 0.0;           ///< Above zero: open trailers with the content notice for about this long.
     std::vector<analysis::MaskRect> masks;
     /// Progress 0 to 1 and what is being done. Return false to cancel.
     std::function<bool(double, const std::string&)> progress;

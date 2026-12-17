@@ -4,6 +4,7 @@
 #include "app/StudioApp.hpp"
 #include "app/SpeechModel.hpp"
 #include "core/Captions.hpp"
+#include "core/Log.hpp"
 #include "editor/Transcriber.hpp"
 #include "core/OutputPreset.hpp"
 #include "core/PathText.hpp"
@@ -33,10 +34,13 @@
 #include "version.hpp"
 
 #include <CLI/CLI.hpp>
+#include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_main.h>
+#include <SDL3/SDL_platform.h>
 
 #include <algorithm>
 #include <cstdio>
+#include <format>
 #include <fstream>
 #include <string>
 
@@ -152,6 +156,8 @@ int main(int argc, char** argv) {
         ->check(CLI::Range(0, 3));
     bool autoNoCard = false;
     autoCommand->add_flag("--no-studio-card", autoNoCard, "Do not open a trailer with the studio's logo card");
+    bool autoNoNotice = false;
+    autoCommand->add_flag("--no-notice", autoNoNotice, "Do not open a trailer with the brand's content notice");
     autoCommand->add_option("--hud", autoHud, "Screen areas to ignore: none, bars or corners")->capture_default_str();
 
     // tbr_studio spotlight <project> ...
@@ -284,6 +290,22 @@ int main(int argc, char** argv) {
 
     CLI11_PARSE(cli, argc, argv);
     tbr::media::routeLogging();
+
+    // Every run keeps its own log file, so a failed export can be looked
+    // into afterward without making it fail again.
+    {
+        const std::vector<CLI::App*> commands = cli.get_subcommands();
+        const std::string kind = !commands.empty() ? commands.front()->get_name() : doctor ? "doctor" : "studio";
+        const std::filesystem::path folder = tbr::logFolder();
+        if (!folder.empty() && !tbr::log::openSessionFile(folder, kind).empty()) {
+            std::string commandLine;
+            for (int i = 0; i < argc; ++i) commandLine += (i ? " " : "") + std::string(argv[i]);
+            tbr::log::toFile(tbr::log::Level::Info, std::string("tbr_studio ") + tbr::kVersionString + " on " + SDL_GetPlatform());
+            tbr::log::toFile(tbr::log::Level::Info, "command: " + commandLine);
+            std::error_code ec;
+            tbr::log::toFile(tbr::log::Level::Info, "working folder: " + tbr::pathToUtf8(std::filesystem::current_path(ec)));
+        }
+    }
 
     // The list of output formats is data: config/formats.json, if it is there.
     if (const auto formatsRoot = tbr::findResourceRoot(tbr::pathFromUtf8(rootText))) {
@@ -427,6 +449,7 @@ int main(int argc, char** argv) {
             job.callouts = brand.config->featureCallouts;
             std::error_code logoError;
             job.studioCard = !autoNoCard && std::filesystem::is_regular_file(brand.config->studioLogo, logoError);
+            job.noticeSeconds = !autoNoNotice && brand.config->hasNotice() ? brand.config->noticeSeconds : 0.0;
         }
         std::string lastStage;
         job.progress = [&](double, const std::string& stage) {
@@ -916,6 +939,19 @@ int main(int argc, char** argv) {
             }
             return true;
         };
+        {
+            using tbr::log::Level;
+            tbr::log::toFile(Level::Info, std::format("render: project {}, cut \"{}\", format {}, {}, {}, quality {}, encoder \"{}\"",
+                                                      renderProject, renderCutId, renderPreset, renderProRes ? "ProRes" : "H.264",
+                                                      renderDraft ? "draft" : "master", renderQuality, renderEncoder));
+            tbr::log::toFile(Level::Info, std::format("render: to {}, GPU {}, brand {}", renderOutput,
+                                                      headless.device().rendererName(), tbr::pathToUtf8(brandPath)));
+            if (renderStill >= 0) {
+                tbr::log::toFile(Level::Info, std::format("render: still frame {}", renderStill));
+            } else if (renderFirst > 0 || renderCount > 0) {
+                tbr::log::toFile(Level::Info, std::format("render: frames from {}, count {}", renderFirst, renderCount));
+            }
+        }
         tbr::RenderReport report;
         std::string error;
         if (renderStill >= 0) {
@@ -926,11 +962,19 @@ int main(int argc, char** argv) {
             error = tbr::renderCut(*loaded.project, *brand.config, tbr::pathFromUtf8(renderOutput), options, report);
             if (!renderProgressLines) std::fputc('\n', stderr);
         }
-        for (const std::string& warning : report.warnings) std::fprintf(stderr, "warning: %s\n", warning.c_str());
+        for (const std::string& warning : report.warnings) {
+            std::fprintf(stderr, "warning: %s\n", warning.c_str());
+            tbr::log::toFile(tbr::log::Level::Warning, warning);
+        }
         if (!error.empty()) {
             std::fprintf(stderr, "%s\n", error.c_str());
+            tbr::log::toFile(tbr::log::Level::Error, "render failed: " + error);
             return 1;
         }
+        tbr::log::toFile(tbr::log::Level::Info,
+                         std::format("render: done, {} frames, {} audio samples, encoder {}, {:.1f} LUFS, true peak {:.1f} dBTP",
+                                     report.framesWritten, report.audioFramesWritten, report.videoEncoder,
+                                     report.loudnessLufs, report.truePeakDb));
         if (renderStill >= 0) {
             std::printf("Wrote %s (%s, %s)\n", renderOutput.c_str(), renderPreset.c_str(), headless.device().rendererName());
         } else {

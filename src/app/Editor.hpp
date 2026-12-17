@@ -229,6 +229,7 @@ private:
     int autoBarShift_ = 0;            // 0 to 3 beats
     std::vector<double> tempoTaps_;   // times of recent taps, in seconds
     bool autoStudioCard_ = true;
+    bool autoNotice_ = true;
     bool autoHideHud_ = true;
     std::vector<std::filesystem::path> hudLookedIn_;  // captures already searched for a HUD
     std::string hudNote_;                             // what was hidden, for the screen

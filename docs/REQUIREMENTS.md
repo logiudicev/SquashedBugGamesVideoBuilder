@@ -249,7 +249,7 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 | FR-2.6 | Logos: PNG with alpha. Animated logos: video with alpha (WebM VP9, ProRes 4444). | PNG done; animated M5 |
 | FR-2.7 | Text rendering: FreeType at exact output size, HarfBuzz shaping and kerning, tracking, fill, outline, soft shadow, sub-pixel positioning. | Done |
 | FR-2.8 | Text animations: slam with shake, glitch reveal, wipe, fade, per-letter stagger; each with an eased curve and a duration in beats or frames. | Done: slam, rise, fade, glitch reveal, wipe and letter by letter (each letter rises into place after the one before; a long line starts its letters closer together so the arrival stays about a second) |
-| FR-2.9 | Cards: optional intro sting (studio logo, optional rating or content notice), feature callouts mid-roll, end card (game logo, call to action, badges, legal line) held over the music's tail. | End card (on a blurred frame of the footage, animated), callouts and a music credit done; intro sting not yet |
+| FR-2.9 | Cards: optional intro sting (studio logo, optional rating or content notice), feature callouts mid-roll, end card (game logo, call to action, badges, legal line) held over the music's tail. | Done: an optional content notice (your text and rating picture, set in the Brand tab) opens a trailer before the studio card, each ending on a beat; end card (on a blurred frame of the footage, animated), callouts and a music credit |
 
 ### FR-3 Footage analysis
 
@@ -322,7 +322,7 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 | --- | --- | --- |
 | FR-8.1 | `tbr_studio --doctor` reports library versions, available encoders and decoders, bundled fonts and the brand profile, and exits non-zero if anything required is missing. | Done |
 | FR-8.2 | `--doctor --gpu` starts the graphics backend, renders a 3840x2160 16-bit float frame offscreen, reads it back and checks the pixels. | Done |
-| FR-8.3 | A log file per session with enough detail to diagnose a failed export without reproducing it. | Logger done; session file M3 |
+| FR-8.3 | A log file per session with enough detail to diagnose a failed export without reproducing it. | Done: every run, editor or command line, writes its own log file (the command, the settings, each export's start and result, warnings and errors); the newest 30 are kept. **File > Show log files** opens the folder and `--doctor` prints this run's file |
 | FR-8.6 | `tbr_studio new` creates a project from files and `tbr_studio autoedit` builds its edit, so a folder of captures becomes a trailer without opening the window. | Done |
 | FR-8.5 | `tbr_studio render <project> <output>` renders a cut to a movie, or with `--still N` one frame to a PNG, in any output format. | Done |
 | FR-8.4 | `tbr_studio probe <file>` describes a media file as the studio sees it. `tbr_studio testpattern` writes a reference movie (bars, ramp, moving marker, beep and flash) for checking color and sync through any player or upload. `tbr_studio transcode` converts one capture to one output format. | Done |

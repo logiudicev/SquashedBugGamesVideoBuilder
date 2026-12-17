@@ -17,6 +17,19 @@ void setMinimumLevel(Level level);
 /// Also append every message to `file`. Returns false if it cannot be opened.
 bool openFile(const std::filesystem::path& file);
 
+/// Starts this run's own log file in `folder`, named for the run and the
+/// moment it started ("render-20261217-013005-123.log"), and deletes all but
+/// the newest `keep` log files there. Returns the file, or an empty path if
+/// it could not be made (the program carries on without one).
+std::filesystem::path openSessionFile(const std::filesystem::path& folder, std::string_view kind, int keep = 30);
+
+/// The file messages are being appended to, or an empty path.
+[[nodiscard]] std::filesystem::path currentFile();
+
+/// Appends one line to the log file only, not to the screen: for detail that
+/// would clutter the terminal, or text already printed there in another form.
+void toFile(Level level, std::string_view message);
+
 /// Writes one line: time, level, message. Safe to call from any thread.
 void write(Level level, std::string_view message);
 

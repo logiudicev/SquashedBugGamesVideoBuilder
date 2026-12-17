@@ -140,6 +140,7 @@ enum class OverlayKind {
     ChapterCard, ///< A dev log chapter's title across the frame; `text` is the title.
     ProgressBar, ///< A thin bar along the bottom filling as the overlay runs, marked at the cut's chapters.
     Captions,    ///< A dev log's words as they are spoken, one phrase at a time, the word being said picked out.
+    Notice,      ///< The brand's content notice and rating picture over black, before the studio card.
 };
 
 /// Where an overlay is pinned inside the title-safe area.
@@ -269,6 +270,7 @@ struct EditChoices {
     int barShift = 0;        ///< Bars start this many beats later (0 to 3).
     bool studioCard = true;  ///< Open with the studio card.
     bool hideHud = true;     ///< Find the game's fixed interface and trim or blur it.
+    bool notice = true;      ///< Open with the brand's content notice, when it has one.
     bool operator==(const EditChoices&) const = default;
 };
 

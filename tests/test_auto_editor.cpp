@@ -296,6 +296,61 @@ TEST_CASE("a trailer can open with the studio card, which ends on a beat", "[aut
                        [](const Overlay& o) { return o.kind == OverlayKind::StudioCard; }));
 }
 
+TEST_CASE("a content notice opens the trailer before the studio card, each on a beat", "[autoedit]") {
+    Setup s;
+    s.options.studioCard = true;
+    s.options.noticeSeconds = 3.0;
+    const AutoEditResult result = autoEdit(s.sources, s.options);
+    REQUIRE(result.error.empty());
+    REQUIRE(validateProject(s.asProject(result.cut)).empty());
+    const auto find = [&](OverlayKind kind) {
+        return std::find_if(result.cut.overlays.begin(), result.cut.overlays.end(), [kind](const Overlay& o) { return o.kind == kind; });
+    };
+    const auto notice = find(OverlayKind::Notice);
+    const auto card = find(OverlayKind::StudioCard);
+    REQUIRE(notice != result.cut.overlays.end());
+    REQUIRE(card != result.cut.overlays.end());
+    CHECK(notice->timelineFrame == 0);
+    CHECK(notice->durationFrames == 180);       // three seconds: six beats at 120 BPM
+    CHECK(card->timelineFrame == 180);          // the studio card follows at once
+    CHECK(card->durationFrames == 120);         // and keeps its two seconds
+    CHECK(card->durationFrames % 30 == 0);      // ends on a beat
+    // Callouts wait for both cards.
+    for (const Overlay& overlay : result.cut.overlays) {
+        if (overlay.kind == OverlayKind::Text) CHECK(overlay.timelineFrame >= 300);
+    }
+    // It survives a save.
+    const Project project = s.asProject(result.cut);
+    const ProjectLoadResult back = parseProject(projectToJson(project, "/"), "/");
+    INFO(back.error);
+    REQUIRE(back.ok());
+    CHECK(back.project->cuts.front().overlays == result.cut.overlays);
+
+    // Without the studio card the notice still opens the trailer.
+    s.options.studioCard = false;
+    const AutoEditResult alone = autoEdit(s.sources, s.options);
+    CHECK(std::count_if(alone.cut.overlays.begin(), alone.cut.overlays.end(),
+                        [](const Overlay& o) { return o.kind == OverlayKind::Notice && o.timelineFrame == 0; }) == 1);
+    CHECK(std::none_of(alone.cut.overlays.begin(), alone.cut.overlays.end(),
+                       [](const Overlay& o) { return o.kind == OverlayKind::StudioCard; }));
+    // A very long notice never takes more than a third of the edit.
+    s.options.noticeSeconds = 10.0;
+    s.options.bodySeconds = 20.0;
+    const AutoEditResult shortEdit = autoEdit(s.sources, s.options);
+    for (const Overlay& o : shortEdit.cut.overlays) {
+        if (o.kind == OverlayKind::Notice) CHECK(o.durationFrames * 3 <= shortEdit.cut.bodyFrames());
+    }
+    // None asked for: none placed. Teasers go straight to the action.
+    s.options.noticeSeconds = 0.0;
+    const AutoEditResult none = autoEdit(s.sources, s.options);
+    CHECK(std::none_of(none.cut.overlays.begin(), none.cut.overlays.end(), [](const Overlay& o) { return o.kind == OverlayKind::Notice; }));
+    s.options.noticeSeconds = 3.0;
+    s.options.profile = PacingProfile::Teaser;
+    const AutoEditResult teaser = autoEdit(s.sources, s.options);
+    CHECK(std::none_of(teaser.cut.overlays.begin(), teaser.cut.overlays.end(),
+                       [](const Overlay& o) { return o.kind == OverlayKind::Notice; }));
+}
+
 TEST_CASE("a few long, intense shots get a speed ramp aimed at their moment", "[autoedit]") {
     Setup s;
     const AutoEditResult result = autoEdit(s.sources, s.options);

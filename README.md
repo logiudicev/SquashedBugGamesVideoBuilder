@@ -562,7 +562,9 @@ Changes show in the preview at once and are saved as you go.
 On the simple screen the same settings are behind two buttons:
 
 - **Cards and text...**: the opening studio card (on or off, logo, your own
-  background picture), the music credit (song, artist, album), the text cards
+  background picture), an optional content notice before it (your words, such
+  as "Contains intense violence and blood", and your game's rating picture;
+  `autoedit --no-notice` leaves it out), the music credit (song, artist, album), the text cards
   shown between shots, and the end card (on or off, how long it holds, the call
   to action, key art, your own background picture, legal line). **Show in
   preview** jumps to the card being changed.
@@ -654,6 +656,15 @@ reports a warning and exports will use the GPU vendor's encoder.
 `tbr_studio --doctor --gpu` and read the GPU section. Try another backend, for
 example `--backend opengl` or `--backend vulkan`. On Linux, the Vulkan backend
 needs a working Vulkan driver (`vulkaninfo` from `vulkan-tools` should list your GPU).
+
+**Something went wrong and you want to report it.** Every run of the program writes a
+log file: the command, the settings of each export, its warnings and how it ended.
+**File > Show log files** opens the folder (`tbr_studio --doctor` prints this run's
+file). It is `logs` in the program's settings folder: on Linux
+`~/.local/share/Squashed Bug Games/TBR Trailer Studio/logs`, on macOS
+`~/Library/Application Support/Squashed Bug Games/TBR Trailer Studio/logs`, on Windows
+`%APPDATA%\Squashed Bug Games\TBR Trailer Studio\logs`. The newest 30 are kept; an
+export writes one of its own, named `render-` and the time it started.
 
 **An export fails with "not enough free disk space".** Before writing a movie, the
 program works out the most it is likely to take (about 37 Mbit/s for 1080p at 60

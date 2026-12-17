@@ -2,6 +2,8 @@
 
 #include "core/BrandConfig.hpp"
 #include "core/PathText.hpp"
+#include "platform/Resources.hpp"
+#include "core/Log.hpp"
 #include "core/Time.hpp"
 #include "render/GpuDevice.hpp"
 
@@ -229,6 +231,16 @@ std::vector<Check> runSystemChecks(const DoctorOptions& options) {
     std::vector<Check> out;
     libraryChecks(out);
     codecChecks(out);
+
+    // Where this run and every earlier one wrote its log: the file to send
+    // along when something went wrong.
+    if (const std::filesystem::path file = log::currentFile(); !file.empty()) {
+        add(out, "Logs", "this run's log", CheckStatus::Ok, pathToUtf8(file));
+    } else {
+        add(out, "Logs", "this run's log", CheckStatus::Warning,
+            logFolder().empty() ? "the system has no settings folder, so no log file is kept"
+                                : "could not write a log file in " + pathToUtf8(logFolder()));
+    }
 
     if (options.root.empty()) {
         add(out, "Assets", "resource folder", CheckStatus::Failed,

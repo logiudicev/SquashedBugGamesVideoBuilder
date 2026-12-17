@@ -392,6 +392,7 @@ if(TBR_BUILD_TESTS)
     tests/test_speed_ramp.cpp
     tests/test_text.cpp
     tests/test_text_motion.cpp
+    tests/test_log.cpp
     tests/test_time.cpp)
   target_link_libraries(tbr_tests PRIVATE tbr_core tbr_media tbr_graphics tbr_audio tbr_analysis tbr_autoedit tbr_warnings Catch2::Catch2WithMain)
   target_compile_definitions(tbr_tests PRIVATE TBR_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
