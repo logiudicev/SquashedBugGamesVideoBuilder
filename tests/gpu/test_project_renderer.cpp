@@ -328,3 +328,46 @@ TEST_CASE("a text placed differently in one shape moves there and only there", "
     }
     CHECK(middle > 5000);
 }
+
+TEST_CASE("a moving logo with transparency plays over the footage", "[render][alpha]") {
+    Fixture f;
+    // A red square moving right on nothing, 64 x 48, ten frames a second for one second.
+    Overlay logo;
+    logo.id = "moving";
+    logo.kind = OverlayKind::Picture;
+    logo.file = fs::path(TBR_SOURCE_DIR) / "tests" / "data" / "logo_alpha.webm";
+    logo.anchor = Anchor::Center;
+    logo.timelineFrame = 0;
+    logo.durationFrames = 60;
+    f.project.cuts.front().overlays = {logo};
+    const RenderOptions options = f.options("16x9-1080p");
+    // The red square's left edge and how many of its pixels there are, along the picture's middle row.
+    const auto red = [](const media::Image& image) {
+        int left = -1, count = 0;
+        for (int x = 0; x < image.width; ++x) {
+            if (near(image.at(x, 540), 255, 0, 0, 40)) {
+                if (left < 0) left = x;
+                ++count;
+            }
+        }
+        return std::pair{left, count};
+    };
+    media::Image early, late;
+    RenderReport report;
+    REQUIRE(renderStill(f.project, f.brand, options, 20, early, report).empty());  // 0.33 s: movie frame 3
+    REQUIRE(renderStill(f.project, f.brand, options, 50, late, report).empty());   // 0.83 s: movie frame 8
+    CHECK(report.warnings.empty());
+    const auto [earlyLeft, earlyCount] = red(early);
+    const auto [lateLeft, lateCount] = red(late);
+    REQUIRE(earlyLeft > 0);
+    REQUIRE(lateLeft > 0);
+    // At size 1 the picture is 432 pixels high, so each of its pixels is 9 here:
+    // the square is 144 wide and moves 4 x 9 = 36 pixels a frame, 5 frames apart.
+    CHECK(std::abs(earlyCount - 144) <= 12);  // the scaled edges are soft
+    CHECK(std::abs(lateCount - 144) <= 12);
+    CHECK(std::abs((lateLeft - earlyLeft) - 180) <= 6);
+    // Beside the square the footage shows through: the picture's see-through part is not black.
+    const std::uint8_t* through = early.at(lateLeft + 72, 540);
+    CHECK(through[0] + through[1] + through[2] > 60);
+    CHECK_FALSE(near(through, 255, 0, 0, 40));
+}

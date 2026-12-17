@@ -1,5 +1,6 @@
 #include "render/ProjectRenderer.hpp"
 
+#include "media/AlphaMovie.hpp"
 #include "media/CoverUp.hpp"
 
 #include "audio/Mastering.hpp"
@@ -225,7 +226,7 @@ public:
         const auto reload = [&](GpuImage& image, const std::filesystem::path& before, const std::filesystem::path& now, const char* what,
                                 bool& transparent) {
             if (before == now) return;
-            compositor_.destroy(image);
+            forgetImage(image);
             image = loadLogo(now, what, transparent);
         };
         bool unused = false;
@@ -600,6 +601,23 @@ private:
         transparent = false;
         if (file.empty()) return {};
         std::string error;
+        if (media::isMovieFile(file)) {
+            // A moving logo: its first frame now, the rest as it is shown (see animate()).
+            Motion motion;
+            motion.movie = media::AlphaMovie::open(file, error);
+            if (motion.movie) error = motion.movie->frameAt(0.0, motion.pixels);
+            if (!motion.movie || !error.empty()) {
+                report_.warnings.push_back(std::string(what) + " not used: " + error);
+                return {};
+            }
+            motion.what = what;
+            transparent = motion.movie->hasAlpha() && media::hasTransparency(motion.pixels);
+            motion.soften = soften && !transparent;
+            GpuImage gpu = compositor_.createImage(motion.pixels.width, motion.pixels.height);
+            uploadMotion(gpu, motion);
+            motions_[gpu.texture.idx] = std::move(motion);
+            return gpu;
+        }
         media::Image image = media::loadImage(file, error);
         if (image.empty()) {
             report_.warnings.push_back(std::string(what) + " not used: " + error);
@@ -610,6 +628,54 @@ private:
         GpuImage gpu = compositor_.createImage(image.width, image.height);
         compositor_.updateImage(gpu, image);
         return gpu;
+    }
+
+    /// A logo that moves: a video with transparency, decoded as it is shown.
+    struct Motion {
+        std::unique_ptr<media::AlphaMovie> movie;
+        media::Image pixels;
+        const char* what = "";
+        bool soften = false;    // a whole picture with faded edges (a portrait)
+        double uploaded = -1.0;  // the movie time now on the graphics card
+        bool failed = false;
+    };
+
+    void uploadMotion(const GpuImage& gpu, Motion& motion) {
+        if (motion.soften) {
+            media::Image soft = motion.pixels;
+            media::featherEdges(soft, 0.12);
+            compositor_.updateImage(gpu, soft);
+        } else {
+            compositor_.updateImage(gpu, motion.pixels);
+        }
+        motion.uploaded = motion.movie->shownTime();
+    }
+
+    /// Brings a moving logo to `seconds` after it appeared: once through and
+    /// then held (`loop` false), or round and round. A still picture is left alone.
+    void animate(const GpuImage& image, double seconds, bool loop) {
+        if (!image.valid()) return;
+        const auto found = motions_.find(image.texture.idx);
+        if (found == motions_.end() || found->second.failed) return;
+        Motion& motion = found->second;
+        const double length = motion.movie->seconds();
+        if (loop && length > 0.0) seconds = std::fmod(std::max(seconds, 0.0), length);
+        if (const std::string error = motion.movie->frameAt(seconds, motion.pixels); !error.empty()) {
+            report_.warnings.push_back(std::string(motion.what) + " stopped moving: " + error);
+            motion.failed = true;
+            return;
+        }
+        if (motion.movie->shownTime() != motion.uploaded) uploadMotion(image, motion);
+    }
+
+    /// Seconds since timeline frame `start`.
+    double secondsSince(std::int64_t start, std::int64_t frame) const {
+        return static_cast<double>(frame - start) / project_.frameRate.perSecond();
+    }
+
+    void forgetImage(GpuImage& image) {
+        if (image.valid()) motions_.erase(image.texture.idx);
+        compositor_.destroy(image);
     }
 
     /// The source time shown at timeline frame `frame` of `clip`.
@@ -1190,6 +1256,7 @@ private:
         if (overlay.kind == OverlayKind::Picture) {
             const GpuImage& picture = loadPicture(overlay.file, "Picture");
             if (!picture.valid()) return;
+            animate(picture, secondsSince(overlay.timelineFrame, frame), true);
             // At size 1 a picture is 40 % of the frame's height, and never wider than the safe area.
             double heightUnits = 432.0 * overlay.scale;
             const double widthUnits = heightUnits * picture.width / picture.height;
@@ -1209,6 +1276,7 @@ private:
             // A logo without transparency is a whole picture; shown small in
             // a corner it would be a postage stamp, so the name is used instead.
             if (logo.valid() && (!studio || studioLogoTransparent_)) {
+                animate(logo, secondsSince(overlay.timelineFrame, frame), true);
                 drawLogo(logo, 160.0 * overlay.scale, overlay.anchor, opacity);
                 return;
             }
@@ -1294,6 +1362,7 @@ private:
         const float alpha = std::min(1.0f, t * 3.0f) * leaving;
         const Box safe = safeArea();
         float logoBottom = 0.0f;
+        animate(gameLogo_, secondsSince(overlay.timelineFrame, frame), false);
         if (gameLogo_.valid()) {
             const float iw = static_cast<float>(gameLogo_.width), ih = static_cast<float>(gameLogo_.height);
             const float fit = std::min(static_cast<float>(safe.width) * 0.75f / iw, static_cast<float>(safe.height) * 0.5f / ih) * slam *
@@ -1571,6 +1640,7 @@ private:
         // The portrait, with a glow in the accent color behind it.
         if (!overlay.file.empty()) {
             const GpuImage& portrait = loadPicture(overlay.file, "Portrait", true);
+            animate(portrait, secondsSince(overlay.timelineFrame, frame), true);
             if (portrait.valid()) {
                 const float iw = static_cast<float>(portrait.width), ih = static_cast<float>(portrait.height);
                 const float fit = std::min(portraitBoxW / iw, portraitBoxH / ih);
@@ -1674,6 +1744,7 @@ private:
         const GpuImage* picture = nullptr;
         if (!brand_.noticeImage.empty()) {
             const GpuImage& loaded = loadPicture(brand_.noticeImage, "Rating picture");
+            animate(loaded, secondsSince(overlay.timelineFrame, frame), false);
             if (loaded.valid()) picture = &loaded;
         }
         const Box safe = safeArea();
@@ -1738,6 +1809,7 @@ private:
             drawTextBlock(upper(brand_.studioName), style, w / 2.0f, h * 0.44f, 1.0f, true);
             return;
         }
+        animate(studioLogo_, secondsSince(overlay.timelineFrame, frame), false);
         const float iw = static_cast<float>(studioLogo_.width), ih = static_cast<float>(studioLogo_.height);
         // A slow push-in over the card's life keeps a still picture alive.
         const float life = static_cast<float>(frame - overlay.timelineFrame) / static_cast<float>(std::max<std::int64_t>(overlay.durationFrames, 1));
@@ -1889,6 +1961,8 @@ private:
 
     void drawEndCard(std::int64_t cardFrame) {
         const float fps = static_cast<float>(project_.frameRate.perSecond());
+        animate(gameLogo_, secondsSince(0, cardFrame), false);
+        animate(studioLogo_, secondsSince(0, cardFrame), false);
         const float w = static_cast<float>(width_), h = static_cast<float>(height_);
         const float appear = ease(static_cast<float>(cardFrame + 1) / (fps * 0.30f));
         const Box safe = safeArea();
@@ -2093,6 +2167,7 @@ private:
     std::int64_t nextAudioFrame_ = -1;
     std::vector<float> musicMix_, effectsMix_;
     std::map<std::filesystem::path, GpuImage> pictures_;
+    std::map<std::uint16_t, Motion> motions_;  // moving logos, by their texture
     std::map<std::string, GpuImage> qrImages_;
     std::set<std::string> warnedLinks_;
     std::map<std::filesystem::path, GpuImage> softPictures_;  // portraits: whole pictures with faded edges

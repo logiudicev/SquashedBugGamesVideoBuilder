@@ -1,6 +1,7 @@
 #include "media/ImageFile.hpp"
 
 #include "core/PathText.hpp"
+#include "media/AlphaMovie.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -9,6 +10,8 @@
 namespace tbr::media {
 
 Image loadImage(const std::filesystem::path& file, std::string& error) {
+    // An animated logo stands still as its last frame, where it has settled.
+    if (isMovieFile(file)) return movieStill(file, error);
     const std::string name = pathToUtf8(file);
     AVFormatContext* raw = nullptr;
     int code = avformat_open_input(&raw, urlFor(file).c_str(), nullptr, nullptr);

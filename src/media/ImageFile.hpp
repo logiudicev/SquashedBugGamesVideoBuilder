@@ -9,7 +9,7 @@
 namespace tbr::media {
 
 /// Loads a PNG, JPEG, WebP, BMP or TGA picture as 8-bit RGBA with straight
-/// alpha. Returns an empty image and sets `error` on failure.
+/// alpha. A moving picture (see isMovieFile) gives its last frame. Returns an empty image and sets `error` on failure.
 [[nodiscard]] Image loadImage(const std::filesystem::path& file, std::string& error);
 
 /// Writes `image` as a PNG, to a temporary name first. Returns an empty string

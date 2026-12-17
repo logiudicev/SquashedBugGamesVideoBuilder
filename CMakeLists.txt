@@ -170,6 +170,7 @@ add_library(tbr_media STATIC
   src/media/CoverUp.hpp
   src/media/Image.cpp
   src/media/Image.hpp
+  src/media/AlphaMovie.cpp
   src/media/ImageFile.cpp
   src/media/ImageFile.hpp
   src/media/MediaInfo.cpp
@@ -379,6 +380,7 @@ if(TBR_BUILD_TESTS)
     tests/test_qrcode.cpp
     tests/test_music_plan.cpp
     tests/test_sound_picture.cpp
+    tests/test_alpha_movie.cpp
     tests/test_output_preset.cpp
     tests/test_project.cpp
     tests/test_spotlight_editor.cpp

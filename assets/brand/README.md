@@ -19,6 +19,10 @@ A logo **with** a transparent background is treated as a mark: it can sit small 
 corner or at the foot of the end card. A picture **without** transparency is treated
 as a full card and is never shrunk into a corner.
 
+A logo can also move: a WebM (VP8 or VP9 with alpha), a QuickTime movie (ProRes 4444,
+Animation or PNG), an animated GIF or an APNG. Point the brand profile (or the Brand tab)
+at it. It plays once when a card opens and stays on its last frame; small logos loop.
+
 To replace either, save the new file under the same name. Larger is better: at least
 2160 px on the longer side keeps it sharp in 4K. Use sRGB color and, for marks,
 straight (not premultiplied) alpha.
