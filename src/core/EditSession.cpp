@@ -106,6 +106,24 @@ std::optional<std::string> EditSession::autosave() {
     return std::nullopt;
 }
 
+std::optional<std::string> EditSession::backupUnsaved(const fs::path& backup) {
+    if (!file_.empty() || revision_ == autosavedRevision_ || !modified()) return std::nullopt;
+    std::error_code ec;
+    if (backup.has_parent_path()) fs::create_directories(backup.parent_path(), ec);
+    if (auto error = saveProject(project_, backup)) return error;
+    autosavedRevision_ = revision_;
+    return std::nullopt;
+}
+
+std::optional<std::string> EditSession::openUnsaved(const fs::path& backup) {
+    ProjectLoadResult loaded = loadProject(backup);
+    if (!loaded.ok()) return loaded.error;
+    reset(std::move(*loaded.project), {});
+    ++revision_;  // nothing on disk holds it yet
+    autosavedRevision_ = revision_;  // the backup it came from already does
+    return std::nullopt;
+}
+
 std::optional<fs::path> EditSession::newerAutosave(const fs::path& file) {
     std::error_code ec;
     const fs::path candidate = autosavePath(file);

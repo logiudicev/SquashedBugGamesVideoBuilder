@@ -18,6 +18,7 @@ struct ExportJob {
     enum class State { Waiting, Running, Done, Failed, Canceled };
     std::string label;                 ///< "9:16 Vertical 4K"
     std::string presetId;
+    std::string cutId;                 ///< Which cut of the project to render.
     std::filesystem::path output;
     std::filesystem::path snapshot;    ///< Copy of the project as it was when export was pressed.
     bool draft = false;

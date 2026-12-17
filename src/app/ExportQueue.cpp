@@ -106,7 +106,7 @@ std::string ExportQueue::addStill(const Project& project, const std::string& cut
     for (int version = 2; fs::exists(job.output, ec); ++version) {
         job.output = folder / pathFromUtf8(stem + "_v" + std::format("{:02}", version) + ".png");
     }
-    job.message = cutId;  // carried to startNext through the message until the job starts
+    job.cutId = cutId;
     jobs_.push_back(std::move(job));
     return {};
 }
@@ -153,7 +153,7 @@ std::string ExportQueue::add(const Project& project, const std::string& cutId, c
         job.snapshot = snapshot;
         job.draft = draft;
         job.output = exportFileName(folder, project, cutId, preset, filePrefix(project));
-        job.message = cutId;  // carried to startNext through the message until the job starts
+        job.cutId = cutId;
         jobs_.push_back(std::move(job));
     }
     return {};
@@ -170,8 +170,7 @@ void ExportQueue::startNext() {
 #else
         const fs::path program = pathFromUtf8(base ? base : "") / "tbr_studio";
 #endif
-        const std::string cutId = job.message;
-        job.message.clear();
+        const std::string& cutId = job.cutId;
         std::vector<std::string> args = {pathToUtf8(program), "render", pathToUtf8(job.snapshot), pathToUtf8(job.output),
                                          "--preset",          job.presetId, "--cut", cutId, "--root", pathToUtf8(root_),
                                          "--brand",           pathToUtf8(brandFile_), "--backend", backend_,

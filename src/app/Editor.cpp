@@ -136,6 +136,7 @@ Editor::Editor(const StudioOptions& options, SDL_Window* window) : options_(opti
     if (options_.screenshot.empty()) {
         if (char* folder = SDL_GetPrefPath("Squashed Bug Games", "TBR Trailer Studio")) {
             preferencesFile_ = pathFromUtf8(folder) / "preferences.json";
+            unsavedBackup_ = pathFromUtf8(folder) / "unsaved project.tbrproj";
             SDL_free(folder);
         }
     }
@@ -158,18 +159,31 @@ Editor::Editor(const StudioOptions& options, SDL_Window* window) : options_(opti
     }
     audioProblem_ = audio_.start();
     if (!audioProblem_.empty()) log::warn("{}", audioProblem_);
+    std::error_code ec;
     if (!options_.project.empty()) {
         openProject(options_.project, true);
+    } else if (!unsavedBackup_.empty() && fs::is_regular_file(unsavedBackup_, ec)) {
+        offerUnsaved_ = true;  // the last session ended with work never saved: ask about it first
     } else if (options_.screenshot.empty()) {
-        // Carry on where the last session ended: the project worked on last, if it is still there.
-        std::error_code ec;
-        for (const fs::path& file : recentProjects_) {
-            if (fs::is_regular_file(file, ec)) {
-                openProject(file, true);
-                break;
-            }
+        reopenLastProject();
+    }
+}
+
+void Editor::reopenLastProject() {
+    // Carry on where the last session ended: the project worked on last, if it is still there.
+    std::error_code ec;
+    for (const fs::path& file : recentProjects_) {
+        if (fs::is_regular_file(file, ec)) {
+            openProject(file, true);
+            break;
         }
     }
+}
+
+void Editor::dropUnsavedBackup() {
+    if (unsavedBackup_.empty()) return;
+    std::error_code ec;
+    fs::remove(unsavedBackup_, ec);
 }
 
 Preferences Editor::currentPreferences() const {
@@ -370,6 +384,7 @@ void Editor::showDialog(DialogKind kind) {
                     status(*error, true);
                 } else {
                     rememberRecent(file);
+                    dropUnsavedBackup();  // it has a file of its own now
                     status("Saved " + fileLabel(file));
                     if (after) after();  // what was waiting for the project to be saved
                 }
@@ -445,6 +460,7 @@ void Editor::openProject(const fs::path& file, bool checkAutosave) {
     }
     forgetProjectState();
     rememberRecent(file);
+    dropUnsavedBackup();  // that work was saved or let go before this
     status("Opened " + fileLabel(file));
     // A project with footage and nothing on the timeline yet: build the edit.
     if (!session_.project().sources.empty() && session_.cut().clips.empty()) autoEditWanted_ = true;
@@ -488,6 +504,7 @@ void Editor::startNewProject() {
     pause();
     forgetProjectState();
     session_.newProject();
+    dropUnsavedBackup();
     status("New project. Drop footage and music on the window.");
 }
 
@@ -2150,7 +2167,7 @@ void Editor::soundsSection() {
             ImGui::PopID();
         }
         if (remove) session_.removeSound(*remove);
-        const std::string add = std::format("Add a {}...", kind == SfxKind::Whoosh ? "whoosh" : kind == SfxKind::Impact ? "impact" : "riser");
+        const std::string add = std::format("Add {}...", kind == SfxKind::Whoosh ? "a whoosh" : kind == SfxKind::Impact ? "an impact" : "a riser");
         if (ImGui::Button(add.c_str())) {
             pickFiles(PickKind::Audio, true, [this, kind](const std::vector<fs::path>& files) {
                 int added = 0;
@@ -3507,6 +3524,32 @@ void Editor::shortcuts() {
 void Editor::popups(bool& quit) {
     fileBrowser_.draw();
     if (quitAfterSave_) quit = true;
+    if (offerUnsaved_) ImGui::OpenPopup("Recover the project you had not saved?");
+    if (ImGui::BeginPopupModal("Recover the project you had not saved?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted("The program closed last time before a new project was saved.");
+        ImGui::TextUnformatted("A backup of it was kept.");
+        ImGui::Spacing();
+        if (ImGui::Button("Recover it")) {
+            offerUnsaved_ = false;
+            pause();
+            if (auto error = session_.openUnsaved(unsavedBackup_)) {
+                status("The backup cannot be opened: " + *error, true);
+                reopenLastProject();
+            } else {
+                forgetProjectState();
+                status("Recovered the project you had not saved. Save it to keep it.");
+            }
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Discard it")) {
+            offerUnsaved_ = false;
+            dropUnsavedBackup();
+            reopenLastProject();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
     // Changes that would be lost by opening or starting another project.
     if (afterDiscard_) ImGui::OpenPopup("Unsaved changes");
     if (ImGui::BeginPopupModal("Unsaved changes", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
@@ -3549,6 +3592,7 @@ void Editor::popups(bool& quit) {
         }
         ImGui::SameLine();
         if (ImGui::Button("Quit without saving")) {
+            if (session_.file().empty()) dropUnsavedBackup();
             quit = true;
             confirmQuit_ = false;
             ImGui::CloseCurrentPopup();
@@ -3626,6 +3670,9 @@ void Editor::frame(const char* rendererName, bool& quit) {
     if (SDL_GetTicks() - lastAutosaveTicks_ > 30000) {
         lastAutosaveTicks_ = SDL_GetTicks();
         if (auto error = session_.autosave()) status("Automatic backup failed: " + *error, true);
+        if (!unsavedBackup_.empty() && !offerUnsaved_) {
+            if (auto error = session_.backupUnsaved(unsavedBackup_)) status("Automatic backup failed: " + *error, true);
+        }
     }
 
     menuBar(rendererName, quit);
