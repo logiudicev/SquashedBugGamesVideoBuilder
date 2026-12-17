@@ -2890,7 +2890,24 @@ void Editor::exportBody() {
     ImGui::Checkbox("Box-art thumbnail (PNG)", &exportThumbnail_);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("A 1280 x 720 picture of the game as a big-box release,\nmade from the brand profile, for video thumbnails and posts.");
     const fs::path folder = exportFolder_.empty() ? defaultExportFolder() : exportFolder_;
-    ImGui::TextDisabled("To: %s", pathToUtf8(folder).c_str());
+    {
+        // The end of a long path is the part that tells folders apart, and
+        // the button after it must stay on screen: shorten it from the front.
+        const std::string full = pathToUtf8(folder);
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const float room = ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize("Change...").x - style.FramePadding.x * 2.0f -
+                           style.ItemSpacing.x - ImGui::CalcTextSize("To: ").x;
+        std::string shown = full;
+        std::size_t cut = 0;
+        while (cut < full.size() && ImGui::CalcTextSize(shown.c_str()).x > room) {
+            // Step by whole UTF-8 characters.
+            do ++cut;
+            while (cut < full.size() && (static_cast<unsigned char>(full[cut]) & 0xC0) == 0x80);
+            shown = "..." + full.substr(cut);
+        }
+        ImGui::TextDisabled("To: %s", shown.c_str());
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", full.c_str());
+    }
     ImGui::SameLine();
     if (ImGui::SmallButton("Change...")) showDialog(DialogKind::ExportFolder);
 
