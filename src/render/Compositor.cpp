@@ -6,6 +6,8 @@
 #include <bx/math.h>
 
 #include <algorithm>
+#include <array>
+#include <mutex>
 #include <cstring>
 
 namespace tbr {
@@ -13,11 +15,37 @@ namespace {
 
 // Views run in numeric order. The blur passes must finish before the scene
 // samples their result; the output conversion and read-back come last.
-constexpr bgfx::ViewId kViewBlurFirst = 1;   // 1: source into A, then 2..7: three H/V pairs
+// Offsets within a compositor's own block of views (see viewBlock()).
+constexpr bgfx::ViewId kViewBlurFirst = 0;   // 0: source into A, then 1..6: three H/V pairs
 constexpr int kBlurIterations = 3;
-constexpr bgfx::ViewId kViewScene = 10;
-constexpr bgfx::ViewId kViewOutput = 11;
-constexpr bgfx::ViewId kViewReadback = 12;
+constexpr bgfx::ViewId kViewScene = 9;
+constexpr bgfx::ViewId kViewOutput = 10;
+constexpr bgfx::ViewId kViewReadback = 11;
+
+// Several compositors draw in one frame (the preview, a second shape beside
+// it, the marking window): each gets a block of views of its own, or their
+// targets would overwrite one another. View 0 clears the window and 255 is
+// the interface, which comes last and shows what the blocks drew.
+constexpr int kViewBlocks = 14;  // blocks of Compositor::kViewBlockSize start at 1, 17, ... 209; the last ends at 224
+std::mutex viewBlockMutex;
+std::array<bool, kViewBlocks> viewBlockUsed{};
+
+int takeViewBlock() {
+    const std::lock_guard lock(viewBlockMutex);
+    for (int i = 0; i < kViewBlocks; ++i) {
+        if (!viewBlockUsed[static_cast<std::size_t>(i)]) {
+            viewBlockUsed[static_cast<std::size_t>(i)] = true;
+            return i;
+        }
+    }
+    return -1;  // all taken: share the first (pictures may then mix up, but nothing breaks)
+}
+
+void giveViewBlock(int block) {
+    if (block < 0) return;
+    const std::lock_guard lock(viewBlockMutex);
+    viewBlockUsed[static_cast<std::size_t>(block)] = false;
+}
 
 constexpr std::uint64_t kBlendOver = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A |
                                      BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA);
@@ -77,6 +105,7 @@ std::string Compositor::init() {
     }
     // OpenGL stores render targets bottom row first; everything else top first.
     flipTargets_ = caps->originBottomLeft;
+    viewBlock_ = takeViewBlock();
 
     layout_.begin()
         .add(bgfx::Attrib::Position, 2, bgfx::AttribType::Float)
@@ -127,6 +156,8 @@ void Compositor::destroyTargets() {
 
 void Compositor::shutdown() {
     destroyTargets();
+    giveViewBlock(viewBlock_);
+    viewBlock_ = -1;
     release(imageProgram_);
     release(blurProgram_);
     release(copyProgram_);
@@ -269,11 +300,11 @@ void Compositor::quad(RectF target, float u0, float v0, float u1, float v1) {
 void Compositor::begin(int width, int height) {
     ensureTargets(width, height);
     blurUsed_ = false;
-    bgfx::setViewName(kViewScene, "scene");
-    bgfx::setViewFrameBuffer(kViewScene, scene_);
-    bgfx::setViewClear(kViewScene, BGFX_CLEAR_COLOR, 0x000000FF, 1.0f, 0);
-    setOrtho(kViewScene, width, height);
-    bgfx::touch(kViewScene);
+    bgfx::setViewName(view(kViewScene), "scene");
+    bgfx::setViewFrameBuffer(view(kViewScene), scene_);
+    bgfx::setViewClear(view(kViewScene), BGFX_CLEAR_COLOR, 0x000000FF, 1.0f, 0);
+    setOrtho(view(kViewScene), width, height);
+    bgfx::touch(view(kViewScene));
 }
 
 void Compositor::drawImage(const GpuImage& image, RectF source, RectF target, ImageFilter filter, float opacity,
@@ -292,7 +323,7 @@ void Compositor::drawImage(const GpuImage& image, RectF source, RectF target, Im
     bgfx::setUniform(imageTint_, &effect.tint.r);
     bgfx::setTexture(0, sampler_, image.texture, kClamp);  // bilinear; the shader builds the filter from it
     bgfx::setState(kBlendOver);
-    bgfx::submit(kViewScene, imageProgram_);
+    bgfx::submit(view(kViewScene), imageProgram_);
 }
 
 void Compositor::drawBlurredBackground(const GpuImage& image, RectF source, float brightness) {
@@ -303,10 +334,10 @@ void Compositor::drawBlurredBackground(const GpuImage& image, RectF source, floa
     const float top = flipTargets_ ? 1.0f : 0.0f, bottom = flipTargets_ ? 0.0f : 1.0f;
 
     // 1. The source, shrunk, into A.
-    bgfx::ViewId view = kViewBlurFirst;
-    bgfx::setViewFrameBuffer(view, blurA_);
-    bgfx::setViewClear(view, BGFX_CLEAR_COLOR, 0x000000FF, 1.0f, 0);
-    setOrtho(view, blurWidth_, blurHeight_);
+    bgfx::ViewId pass = view(kViewBlurFirst);
+    bgfx::setViewFrameBuffer(pass, blurA_);
+    bgfx::setViewClear(pass, BGFX_CLEAR_COLOR, 0x000000FF, 1.0f, 0);
+    setOrtho(pass, blurWidth_, blurHeight_);
     {
         const float iw = static_cast<float>(image.width), ih = static_cast<float>(image.height);
         quad(whole, source.x / iw, source.y / ih, (source.x + source.width) / iw, (source.y + source.height) / ih);
@@ -319,23 +350,23 @@ void Compositor::drawBlurredBackground(const GpuImage& image, RectF source, floa
         bgfx::setUniform(imageTint_, noEffect);
         bgfx::setTexture(0, sampler_, image.texture, kClamp);
         bgfx::setState(kBlendReplace);
-        bgfx::submit(view, imageProgram_);
+        bgfx::submit(pass, imageProgram_);
     }
     // 2. Blur: horizontal A to B, vertical B to A, widening each round.
     for (int i = 0; i < kBlurIterations; ++i) {
         const float spread = static_cast<float>(i + 1);
-        for (int pass = 0; pass < 2; ++pass) {
-            ++view;
-            bgfx::setViewFrameBuffer(view, pass == 0 ? blurB_ : blurA_);
-            bgfx::setViewClear(view, BGFX_CLEAR_NONE);
-            setOrtho(view, blurWidth_, blurHeight_);
+        for (int half = 0; half < 2; ++half) {
+            ++pass;
+            bgfx::setViewFrameBuffer(pass, half == 0 ? blurB_ : blurA_);
+            bgfx::setViewClear(pass, BGFX_CLEAR_NONE);
+            setOrtho(pass, blurWidth_, blurHeight_);
             quad(whole, 0.0f, top, 1.0f, bottom);
-            const float step[4] = {pass == 0 ? spread / static_cast<float>(blurWidth_) : 0.0f,
-                                   pass == 1 ? spread / static_cast<float>(blurHeight_) : 0.0f, 0.0f, 0.0f};
+            const float step[4] = {half == 0 ? spread / static_cast<float>(blurWidth_) : 0.0f,
+                                   half == 1 ? spread / static_cast<float>(blurHeight_) : 0.0f, 0.0f, 0.0f};
             bgfx::setUniform(blurStep_, step);
-            bgfx::setTexture(0, sampler_, pass == 0 ? blurTextureA_ : blurTextureB_, kClamp);
+            bgfx::setTexture(0, sampler_, half == 0 ? blurTextureA_ : blurTextureB_, kClamp);
             bgfx::setState(kBlendReplace);
-            bgfx::submit(view, blurProgram_);
+            bgfx::submit(pass, blurProgram_);
         }
     }
     // 3. The result, enlarged over the whole scene.
@@ -344,7 +375,7 @@ void Compositor::drawBlurredBackground(const GpuImage& image, RectF source, floa
     bgfx::setUniform(imageParams_, params);
     bgfx::setTexture(0, sampler_, blurTextureA_, kClamp);
     bgfx::setState(kBlendOver);
-    bgfx::submit(kViewScene, copyProgram_);
+    bgfx::submit(view(kViewScene), copyProgram_);
 }
 
 void Compositor::drawText(const GpuImage& text, float x, float y, RgbaF fill, RgbaF outline, RgbaF shadow,
@@ -362,7 +393,7 @@ void Compositor::drawText(const GpuImage& text, float x, float y, RgbaF fill, Rg
     // pixel. Only while it is being scaled by an animation is it filtered.
     bgfx::setTexture(0, sampler_, text.texture, kClamp | (exact ? BGFX_SAMPLER_POINT : 0u));
     bgfx::setState(kBlendOver);
-    bgfx::submit(kViewScene, textProgram_);
+    bgfx::submit(view(kViewScene), textProgram_);
 }
 
 void Compositor::drawTextPart(const GpuImage& text, float x, float y, float u0, float v0, float u1, float v1,
@@ -380,7 +411,7 @@ void Compositor::drawTextPart(const GpuImage& text, float x, float y, float u0, 
     bgfx::setUniform(textShadow_, &shadow.r);
     bgfx::setTexture(0, sampler_, text.texture, kClamp | BGFX_SAMPLER_POINT);
     bgfx::setState(kBlendOver);
-    bgfx::submit(kViewScene, textProgram_);
+    bgfx::submit(view(kViewScene), textProgram_);
 }
 
 void Compositor::drawFill(RectF target, RgbaF color) {
@@ -394,7 +425,7 @@ void Compositor::drawFill(RectF target, RgbaF color) {
     bgfx::setUniform(textShadow_, &none.r);
     bgfx::setTexture(0, sampler_, white_, kClamp | BGFX_SAMPLER_POINT);
     bgfx::setState(kBlendOver);
-    bgfx::submit(kViewScene, textProgram_);
+    bgfx::submit(view(kViewScene), textProgram_);
 }
 
 void Compositor::drawShape(const float (&corners)[8], RgbaF color) {
@@ -417,7 +448,7 @@ void Compositor::drawShape(const float (&corners)[8], RgbaF color) {
     bgfx::setUniform(textShadow_, &none.r);
     bgfx::setTexture(0, sampler_, white_, kClamp | BGFX_SAMPLER_POINT);
     bgfx::setState(kBlendOver);
-    bgfx::submit(kViewScene, textProgram_);
+    bgfx::submit(view(kViewScene), textProgram_);
 }
 
 bgfx::TextureHandle Compositor::endLive(bool& flipped, std::uint32_t frameSeed) {
@@ -429,8 +460,8 @@ bgfx::TextureHandle Compositor::endLive(bool& flipped, std::uint32_t frameSeed) 
 std::string Compositor::end(media::Image& out, bool dither, std::uint32_t frameSeed) {
     const AutoreleasePool framePool;  // macOS: free this frame's system objects
     submitOutput(dither, frameSeed);
-    bgfx::setViewFrameBuffer(kViewReadback, BGFX_INVALID_HANDLE);
-    bgfx::blit(kViewReadback, readbackTexture_, 0, 0, outputTexture_);
+    bgfx::setViewFrameBuffer(view(kViewReadback), BGFX_INVALID_HANDLE);
+    bgfx::blit(view(kViewReadback), readbackTexture_, 0, 0, outputTexture_);
     const std::uint32_t readyFrame = bgfx::readTexture(readbackTexture_, readback_.data());
     std::uint32_t frame = bgfx::frame();
     for (int guard = 0; frame < readyFrame && guard < 16; ++guard) frame = bgfx::frame();
@@ -449,10 +480,10 @@ std::string Compositor::end(media::Image& out, bool dither, std::uint32_t frameS
 
 void Compositor::submitOutput(bool dither, std::uint32_t frameSeed) {
     const float top = flipTargets_ ? 1.0f : 0.0f, bottom = flipTargets_ ? 0.0f : 1.0f;
-    bgfx::setViewName(kViewOutput, "output");
-    bgfx::setViewFrameBuffer(kViewOutput, output_);
-    bgfx::setViewClear(kViewOutput, BGFX_CLEAR_NONE);
-    setOrtho(kViewOutput, width_, height_);
+    bgfx::setViewName(view(kViewOutput), "output");
+    bgfx::setViewFrameBuffer(view(kViewOutput), output_);
+    bgfx::setViewClear(view(kViewOutput), BGFX_CLEAR_NONE);
+    setOrtho(view(kViewOutput), width_, height_);
     quad({0, 0, static_cast<float>(width_), static_cast<float>(height_)}, 0.0f, top, 1.0f, bottom);
     const float params[4] = {dither ? 1.0f : 0.0f, static_cast<float>(frameSeed % 1024u), 0.0f, 0.0f};
     bgfx::setUniform(outputParams_, params);
@@ -462,7 +493,7 @@ void Compositor::submitOutput(bool dither, std::uint32_t frameSeed) {
     bgfx::setTexture(1, lutSampler_, lutSize_ > 0 ? lut_ : white_, kClamp);
     bgfx::setTexture(0, sampler_, sceneTexture_, kClamp | BGFX_SAMPLER_POINT);
     bgfx::setState(kBlendReplace);
-    bgfx::submit(kViewOutput, outputProgram_);
+    bgfx::submit(view(kViewOutput), outputProgram_);
 }
 
 }  // namespace tbr

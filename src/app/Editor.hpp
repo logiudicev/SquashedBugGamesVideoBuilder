@@ -168,6 +168,15 @@ private:
     bool exportAllCuts_ = false;  // Export makes every cut, not only the one shown
     std::string previewError_;
     int presetIndex_ = 0;  // which output format the preview shows; set in the constructor
+    // A second shape shown beside the preview, to compare framing and text.
+    int comparePreset_ = -1;  // -1: none
+    std::unique_ptr<CutRenderer> compareRenderer_;
+    const CutRenderer* compareFor_ = nullptr;  // the preview renderer it was made beside
+    int compareRendererPreset_ = -1;
+    std::uint64_t compareRevision_ = 0;
+    std::string compareError_;
+    void ensureCompareRenderer();
+    [[nodiscard]] RenderOptions previewOptions(const OutputPreset& shape, int longSide) const;
     bool showSafeArea_ = false;
     TimelineView timelineView_;                // zoom and scroll of the timeline strip
     std::int64_t timelineFollowedFrame_ = 0;   // where the playhead was when last drawn

@@ -567,16 +567,7 @@ void Editor::ensureRenderer() {
     totalFrames_ = session_.cut().totalFrames();
     if (session_.cut().clips.empty()) return;
 
-    RenderOptions options;
-    options.cutId = session_.cut().id;
-    options.preset = preset();
-    if (!options_.root.empty()) options.soundFolder = options_.root / "assets" / "sfx";
-    // The preview is the same picture at a smaller size.
-    const double scale = static_cast<double>(kPreviewLongSide) / std::max(options.preset.width, options.preset.height);
-    options.preset.width = std::max(2, static_cast<int>(std::lround(options.preset.width * scale / 2.0)) * 2);
-    options.preset.height = std::max(2, static_cast<int>(std::lround(options.preset.height * scale / 2.0)) * 2);
-    // Footage is handled at the size it is shown, not the size it was recorded.
-    options.sourceHeightLimit = std::max(540, options.preset.height);
+    const RenderOptions options = previewOptions(preset(), kPreviewLongSide);
     const Uint64 rebuildStart = SDL_GetTicksNS();
     auto renderer = std::make_unique<CutRenderer>(session_.project(), *brand_.config, options);
     if (std::string error = renderer->prepare(); !error.empty()) {
@@ -589,6 +580,50 @@ void Editor::ensureRenderer() {
     totalFrames_ = renderer->totalFrames();
     frame_ = std::clamp<std::int64_t>(frame_, 0, std::max<std::int64_t>(totalFrames_ - 1, 0));
     renderer_ = std::move(renderer);
+}
+
+RenderOptions Editor::previewOptions(const OutputPreset& shape, int longSide) const {
+    RenderOptions options;
+    options.cutId = session_.cut().id;
+    options.preset = shape;
+    if (!options_.root.empty()) options.soundFolder = options_.root / "assets" / "sfx";
+    // The preview is the same picture at a smaller size.
+    const double scale = static_cast<double>(longSide) / std::max(options.preset.width, options.preset.height);
+    options.preset.width = std::max(2, static_cast<int>(std::lround(options.preset.width * scale / 2.0)) * 2);
+    options.preset.height = std::max(2, static_cast<int>(std::lround(options.preset.height * scale / 2.0)) * 2);
+    // Footage is handled at the size it is shown, not the size it was recorded.
+    options.sourceHeightLimit = std::max(540, options.preset.height);
+    return options;
+}
+
+void Editor::ensureCompareRenderer() {
+    const auto presets = outputPresets();
+    if (comparePreset_ < 0 || comparePreset_ >= static_cast<int>(presets.size()) || !renderer_ || !brand_.ok()) {
+        compareRenderer_.reset();
+        compareFor_ = nullptr;
+        compareError_.clear();
+        return;
+    }
+    // Kept in step with the preview: made again when it was, told of edits when it was.
+    if (compareRenderer_ && compareFor_ == renderer_.get() && compareRendererPreset_ == comparePreset_) {
+        if (compareRevision_ == rendererRevision_) return;
+        if (compareRenderer_->update(session_.project(), *brand_.config)) {
+            compareRevision_ = rendererRevision_;
+            return;
+        }
+    }
+    compareRenderer_.reset();
+    compareFor_ = renderer_.get();
+    compareRendererPreset_ = comparePreset_;
+    compareRevision_ = rendererRevision_;
+    compareError_.clear();
+    auto renderer = std::make_unique<CutRenderer>(session_.project(), *brand_.config,
+                                                  previewOptions(presets[static_cast<std::size_t>(comparePreset_)], kPreviewLongSide * 2 / 3));
+    if (std::string error = renderer->prepare(); !error.empty()) {
+        compareError_ = error;
+        return;
+    }
+    compareRenderer_ = std::move(renderer);
 }
 
 void Editor::play() {
@@ -661,9 +696,32 @@ void Editor::previewPanel() {
     ImGui::SameLine();
     ImGui::Checkbox("Safe area", &showSafeArea_);
     ImGui::SameLine();
+    // Another shape beside this one: one of each shape, at the size of the one shown.
+    {
+        std::vector<int> others;
+        for (int i = 0; i < static_cast<int>(presets.size()); ++i) {
+            const OutputPreset& each = presets[static_cast<std::size_t>(i)];
+            if (each.aspect == preset().aspect || std::min(each.width, each.height) != std::min(preset().width, preset().height)) continue;
+            if (std::none_of(others.begin(), others.end(), [&](int o) { return presets[static_cast<std::size_t>(o)].aspect == each.aspect; })) others.push_back(i);
+        }
+        if (comparePreset_ >= 0 && presets[static_cast<std::size_t>(comparePreset_)].aspect == preset().aspect) comparePreset_ = -1;
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9);
+        const std::string shown = comparePreset_ < 0 ? "Compare: off" : "Beside: " + std::string(aspectLabel(presets[static_cast<std::size_t>(comparePreset_)].aspect));
+        if (ImGui::BeginCombo("##compare", shown.c_str())) {
+            if (ImGui::Selectable("Nothing beside it", comparePreset_ < 0)) comparePreset_ = -1;
+            for (const int i : others) {
+                const std::string label = std::string(aspectLabel(presets[static_cast<std::size_t>(i)].aspect)) + " beside it";
+                if (ImGui::Selectable(label.c_str(), i == comparePreset_)) comparePreset_ = i;
+            }
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Shows the same moment in a second shape next to this one,\nto check framing and text in both at once.");
+    }
+    ImGui::SameLine();
     ImGui::TextDisabled("%d x %d  -  %s", preset().width, preset().height, std::string(preset().platforms).c_str());
 
     ensureRenderer();
+    ensureCompareRenderer();
     if (autoPlay_ && renderer_) {
         autoPlay_ = false;
         play();
@@ -674,13 +732,37 @@ void Editor::previewPanel() {
     ImVec2 area = ImGui::GetContentRegionAvail();
     area.y -= transportHeight;
     if (area.x > 16 && area.y > 16) {
-        const float fit = std::min(area.x / static_cast<float>(preset().width), area.y / static_cast<float>(preset().height));
-        const ImVec2 size(static_cast<float>(preset().width) * fit, static_cast<float>(preset().height) * fit);
+        // With a second shape beside it, both share the width at the same height.
+        const bool comparing = comparePreset_ >= 0;
+        const OutputPreset& other = comparing ? outputPresets()[static_cast<std::size_t>(comparePreset_)] : preset();
+        const float aspectMain = static_cast<float>(preset().width) / static_cast<float>(preset().height);
+        const float aspectOther = comparing ? static_cast<float>(other.width) / static_cast<float>(other.height) : 0.0f;
+        const float gap = comparing ? ImGui::GetFontSize() : 0.0f;
+        const float height = std::min(area.y, (area.x - gap) / (aspectMain + aspectOther));
+        const ImVec2 size(height * aspectMain, height);
         const ImVec2 origin = ImGui::GetCursorScreenPos();
-        const ImVec2 min(std::floor(origin.x + (area.x - size.x) * 0.5f), std::floor(origin.y + (area.y - size.y) * 0.5f));
+        const float together = size.x + (comparing ? gap + height * aspectOther : 0.0f);
+        const ImVec2 min(std::floor(origin.x + (area.x - together) * 0.5f), std::floor(origin.y + (area.y - size.y) * 0.5f));
         const ImVec2 max(min.x + size.x, min.y + size.y);
         ImDrawList* draw = ImGui::GetWindowDrawList();
         draw->AddRectFilled(min, max, IM_COL32(0, 0, 0, 255));
+        if (comparing) {
+            const ImVec2 otherMin(max.x + gap, min.y), otherMax(max.x + gap + height * aspectOther, max.y);
+            draw->AddRectFilled(otherMin, otherMax, IM_COL32(0, 0, 0, 255));
+            bgfx::TextureHandle otherTexture = BGFX_INVALID_HANDLE;
+            bool otherFlipped = false;
+            std::string otherError = compareError_;
+            if (compareRenderer_ && otherError.empty()) otherError = compareRenderer_->drawFrameLive(frame_, otherTexture, otherFlipped);
+            if (bgfx::isValid(otherTexture) && otherError.empty()) {
+                draw->AddImage(imgui_bgfx::textureId(otherTexture), otherMin, otherMax, ImVec2(0, otherFlipped ? 1.0f : 0.0f), ImVec2(1, otherFlipped ? 0.0f : 1.0f));
+            } else if (!otherError.empty()) {
+                draw->PushClipRect(otherMin, otherMax, true);
+                draw->AddText(ImVec2(otherMin.x + 6, otherMin.y + 6), IM_COL32(255, 120, 100, 255), otherError.c_str());
+                draw->PopClipRect();
+            }
+            draw->AddRect(otherMin, otherMax, IM_COL32(255, 255, 255, 40));
+            draw->AddText(ImVec2(otherMin.x + 6, otherMax.y - ImGui::GetFontSize() - 4), IM_COL32(255, 255, 255, 170), std::string(aspectLabel(other.aspect)).c_str());
+        }
 
         bgfx::TextureHandle texture = BGFX_INVALID_HANDLE;
         bool flipped = false;
