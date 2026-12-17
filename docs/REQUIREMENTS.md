@@ -74,6 +74,7 @@ Versions are pinned by the manifest's baseline so every machine builds the same 
 | Speech | whisper.cpp + ggml | MIT | Dev log captions: words and their times, heard on the user's computer |
 | Audio output | miniaudio | MIT-0 | Preview playback only |
 | Data files | nlohmann-json | MIT | Brand profile, projects, analysis cache |
+| Compression | zlib | zlib | The small footage pictures kept so a mask change re-scores without decoding |
 | Command line | CLI11 | BSD 3-clause | |
 | Tests | Catch2 | BSL 1.0 | |
 
@@ -202,7 +203,8 @@ Principles that keep the fine details right:
 - **Bounded memory.** Decoded frames flow through fixed-size pools. Hours of 4K
   footage must never be held in memory.
 - **Analysis is cached.** Results are stored per source file, keyed by a content
-  fingerprint, so reopening a project is instant.
+  fingerprint, so reopening a project is instant. The small pictures the
+  analysis judges are kept too, so a change of masks only re-scores them.
 
 Source layout:
 
@@ -262,7 +264,7 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 | FR-3.3b | Automatic HUD detection: interface that stays put while the game moves is found by sampling every capture, then trimmed (strips across the top or bottom) or blurred (isolated read-outs, and panels that come and go beside the fixed HUD). On by default in `make`; a button in the editor; `--detect-hud` on `new`. | Done |
 | FR-3.4 | Rejection of unusable footage: static screens, near-black frames, fades, very low activity. Rejected ranges are shown on the source and can be re-enabled. | Done: rejection with a quarter-second margin around each rejected stretch; the stretches are shown striped in Mark footage, and an "allow" mark (or "Allow all skipped parts") re-enables them |
 | FR-3.5 | Manual marks: you can mark any range of a source as "must use", "never use", or tag it (for example "gore", "boss", "finisher"). Marks outrank scores. | Done for "must use" and "never use" (Mark footage..., `sources[].marks`); tags not yet |
-| FR-3.6 | Results are cached beside the project. Changing a mask re-scores without decoding again where possible. | Cache done; a mask change re-analyzes |
+| FR-3.6 | Results are cached beside the project. Changing a mask re-scores without decoding again where possible. | Done: the analysis is cached per file and masks; each capture's small grey pictures are kept beside it (deflated, within a 4 GB budget, oldest let go first), so a mask change re-scores them without decoding, with results identical to a fresh analysis |
 
 ### FR-4 Music analysis and automatic editing
 

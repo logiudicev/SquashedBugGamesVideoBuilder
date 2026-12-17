@@ -675,6 +675,13 @@ License, which permits commercial use in trailers and advertising.
 
 ## 8. Troubleshooting
 
+**The `.tbr_cache` folder beside a project is large.** It holds what the automatic
+editor learned from each capture, plus small grey copies of its pictures (at most
+about 8 MB a minute of footage) so that a change to the areas that are not action
+is judged again in seconds instead of watching the footage again. It never grows
+past 4 GB, letting the captures used longest ago go first, and it is safe to delete
+at any time: it is rebuilt when needed.
+
 **"vcpkg was not found".**
 The environment variable is not visible to CMake. Check it in a new terminal
 (`echo $VCPKG_ROOT`, or `echo %TBR_VCPKG_ROOT%` on Windows) and restart CLion completely; an IDE that was
@@ -749,6 +756,7 @@ branch); they refuse to compile against a different version.
 | whisper.cpp, ggml | Dev log captions: speech to words, on this computer | MIT |
 | miniaudio | Audio preview output | MIT-0 |
 | nlohmann-json | Project and settings files | MIT |
+| zlib | Packing the footage pictures kept for re-scoring | zlib |
 | CLI11 | Command line | BSD 3-clause |
 | Catch2 | Tests | BSL 1.0 |
 

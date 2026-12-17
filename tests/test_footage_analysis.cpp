@@ -10,6 +10,8 @@
 #include <filesystem>
 #include <fstream>
 #include <numbers>
+#include <string>
+#include <vector>
 
 using namespace tbr;
 using namespace tbr::analysis;
@@ -211,6 +213,82 @@ TEST_CASE("analysis is cached per file and per mask, and the cache round-trips e
     CHECK(calls > 0);
     CHECK(third.analysis->windows == first.analysis->windows);
     CHECK_FALSE(analysisFromJson(R"({"version": 999})").ok());
+}
+
+TEST_CASE("other masks are scored from the kept pictures, exactly as a fresh analysis, without decoding", "[footage]") {
+    Dir dir;
+    const fs::path file = makeFootage(dir.path);
+    const fs::path original = dir.path / "original.mp4";
+    fs::copy_file(file, original);
+    const fs::path cache = dir.path / ".tbr_cache";
+    AnalyzeOptions hud;
+    hud.masks = {kHudMask};
+    REQUIRE(analyzeFootageCached(file, cache, hud).ok());
+    int pictures = 0;
+    for (const auto& entry : fs::directory_iterator(cache)) pictures += entry.path().extension() == ".pictures";
+    CHECK(pictures == 1);
+
+    // Spoil the footage but keep its size and time: anything that decodes it now fails.
+    const auto time = fs::last_write_time(file);
+    {
+        std::fstream stream(file, std::ios::in | std::ios::out | std::ios::binary);
+        const std::string junk(static_cast<std::size_t>(fs::file_size(file)), '\x5a');
+        stream.write(junk.data(), static_cast<std::streamsize>(junk.size()));
+    }
+    fs::last_write_time(file, time);
+    REQUIRE_FALSE(analyzeFootage(file, hud).ok());
+
+    AnalyzeOptions other;
+    other.masks = {kHudMask, {0.5, 0.4, 0.3, 0.3}};
+    const AnalyzeResult rescored = analyzeFootageCached(file, cache, other);
+    REQUIRE(rescored.ok());
+    const AnalyzeResult fresh = analyzeFootage(original, other);
+    REQUIRE(fresh.ok());
+    CHECK(rescored.analysis->windows == fresh.analysis->windows);
+    CHECK(rescored.analysis->masks == other.masks);
+    // Masks that leave nothing are still refused.
+    AnalyzeOptions everything;
+    everything.masks = {{0, 0, 1, 1}};
+    CHECK_THAT(analyzeFootageCached(file, cache, everything).error, Catch::Matchers::ContainsSubstring("whole picture"));
+}
+
+TEST_CASE("the kept pictures stay within their budget, the ones used longest ago going first", "[footage]") {
+    Dir dir;
+    const fs::path first = makeFootage(dir.path);
+    const fs::path second = dir.path / "second.mp4";
+    fs::copy_file(first, second);
+    const fs::path cache = dir.path / ".tbr_cache";
+    const auto keptPictures = [&] {
+        std::vector<fs::path> found;
+        for (const auto& entry : fs::directory_iterator(cache)) {
+            if (entry.path().extension() == ".pictures") found.push_back(entry.path());
+        }
+        return found;
+    };
+
+    AnalyzeOptions none;
+    none.picturesBudget = 0;
+    REQUIRE(analyzeFootageCached(first, cache, none).ok());
+    CHECK(keptPictures().empty());
+
+    AnalyzeOptions room;
+    room.masks = {kHudMask};
+    REQUIRE(analyzeFootageCached(first, cache, room).ok());
+    REQUIRE(keptPictures().size() == 1);
+    const std::uintmax_t one = fs::file_size(keptPictures().front());
+    CHECK(one > 1000);
+    room.picturesBudget = one + one / 2;  // room for one capture's pictures, not two
+    REQUIRE(analyzeFootageCached(second, cache, room).ok());
+    const std::vector<fs::path> left = keptPictures();
+    REQUIRE(left.size() == 1);
+    // The second capture's pictures are the ones kept: other masks on it need no decoding.
+    AnalyzeOptions other;
+    other.masks = {{0.6, 0.6, 0.2, 0.2}};
+    other.picturesBudget = room.picturesBudget;
+    const auto before = fs::last_write_time(left.front());
+    REQUIRE(analyzeFootageCached(second, cache, other).ok());
+    CHECK(keptPictures() == left);
+    CHECK(fs::last_write_time(left.front()) >= before);
 }
 
 TEST_CASE("running across the level is told apart from a fight", "[footage]") {

@@ -6,6 +6,7 @@
 #include "core/Time.hpp"
 
 #include <array>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <optional>
@@ -92,6 +93,11 @@ struct AnalyzeOptions {
     std::vector<MaskRect> masks;
     /// Called with progress 0 to 1. Return false to cancel.
     std::function<bool(double)> progress;
+    /// analyzeFootageCached keeps each capture's small pictures beside the
+    /// analyses (about 8 MB a minute of busy footage at most), so that other
+    /// masks re-score without decoding. Beyond this many bytes, the pictures
+    /// used longest ago are let go; 0 keeps none.
+    std::uintmax_t picturesBudget = std::uintmax_t{4} << 30;
 };
 
 struct AnalyzeResult {
@@ -103,9 +109,15 @@ struct AnalyzeResult {
 /// Decodes the whole file once. Takes roughly a tenth of its playing time.
 [[nodiscard]] AnalyzeResult analyzeFootage(const std::filesystem::path& file, const AnalyzeOptions& options = {});
 
+/// analyzeFootage, also writing the small pictures it judged to `picturesFile`
+/// (if not empty) so that other masks can be scored later without decoding.
+[[nodiscard]] AnalyzeResult analyzeFootageKeeping(const std::filesystem::path& file, const AnalyzeOptions& options,
+                                                  const std::filesystem::path& picturesFile);
+
 /// Loads a cached analysis of `file` from `cacheDir`, or analyzes it and
 /// stores the result there. The cache entry is tied to the file's size and
-/// modification time and to the masks, so changing either re-analyzes.
+/// modification time and to the masks. When only the masks have changed, the
+/// kept pictures are scored again without decoding the file.
 [[nodiscard]] AnalyzeResult analyzeFootageCached(const std::filesystem::path& file, const std::filesystem::path& cacheDir,
                                                  const AnalyzeOptions& options = {});
 
