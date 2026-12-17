@@ -66,6 +66,14 @@ struct BrandConfig {
     double endCardHoldSeconds = 3.5;
     std::string legalLine;
 
+    /// An optional card that opens a trailer before the studio's: a content
+    /// notice ("Contains intense violence and blood") and the game's rating
+    /// picture, both your own. Shown only when one of the two is set.
+    std::string noticeText;
+    std::filesystem::path noticeImage;
+    double noticeSeconds = 3.0;
+    [[nodiscard]] bool hasNotice() const { return !noticeText.empty() || !noticeImage.empty(); }
+
     /// What exported file names start with. Empty: the initials of the game's
     /// title ("Titans: Blood Rage" gives "TBR").
     std::string filePrefix;

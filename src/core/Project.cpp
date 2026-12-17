@@ -38,7 +38,7 @@ constexpr Name<OverlayKind> kOverlayKinds[] = {
     {OverlayKind::Text, "text"}, {OverlayKind::StudioLogo, "studio_logo"}, {OverlayKind::GameLogo, "game_logo"},
     {OverlayKind::StudioCard, "studio_card"}, {OverlayKind::Picture, "picture"}, {OverlayKind::TitleCard, "title_card"},
     {OverlayKind::CharacterCard, "character_card"}, {OverlayKind::MoveName, "move_name"}, {OverlayKind::ChapterCard, "chapter_card"},
-    {OverlayKind::ProgressBar, "progress_bar"}, {OverlayKind::Captions, "captions"}};
+    {OverlayKind::ProgressBar, "progress_bar"}, {OverlayKind::Captions, "captions"}, {OverlayKind::Notice, "notice"}};
 constexpr Name<ProjectMode> kModes[] = {{ProjectMode::Trailer, "trailer"}, {ProjectMode::Spotlight, "spotlight"}, {ProjectMode::DevLog, "devlog"}};
 constexpr Name<RevealStyle> kReveals[] = {
     {RevealStyle::Slash, "slash"}, {RevealStyle::Strip, "strip"}, {RevealStyle::Freeze, "freeze"}, {RevealStyle::Torn, "torn"}};
@@ -302,6 +302,7 @@ Project readProject(const Node& root, const fs::path& baseDir) {
         project.edit.barShift = static_cast<int>(edit.integer("bar_shift", 0, 3, 0));
         project.edit.studioCard = edit.boolean("studio_card", true);
         project.edit.hideHud = edit.boolean("hide_hud", true);
+        project.edit.notice = edit.boolean("notice", true);
     }
     root.each("sources", [&](const Node& item) {
         item.requireObject();
@@ -843,7 +844,7 @@ std::string projectToJson(const Project& project, const fs::path& baseDir) {
         root["auto_edit"] = {{"kind", project.edit.kind},       {"seconds", project.edit.seconds},
                              {"ignore_hud", project.edit.ignoreHud}, {"bpm", project.edit.bpm},
                              {"bar_shift", project.edit.barShift},   {"studio_card", project.edit.studioCard},
-                             {"hide_hud", project.edit.hideHud}};
+                             {"hide_hud", project.edit.hideHud},     {"notice", project.edit.notice}};
     }
     root["sources"] = OrderedJson::array();
     for (const ProjectSource& source : project.sources) {

@@ -562,7 +562,9 @@ Changes show in the preview at once and are saved as you go.
 On the simple screen the same settings are behind two buttons:
 
 - **Cards and text...**: the opening studio card (on or off, logo, your own
-  background picture), the music credit (song, artist, album), the text cards
+  background picture), an optional content notice before it (your words, such
+  as "Contains intense violence and blood", and your game's rating picture;
+  `autoedit --no-notice` leaves it out), the music credit (song, artist, album), the text cards
   shown between shots, and the end card (on or off, how long it holds, the call
   to action, key art, your own background picture, legal line). **Show in
   preview** jumps to the card being changed.

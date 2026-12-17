@@ -189,6 +189,16 @@ BrandConfig fromJson(const Json& root, const fs::path& baseDir, std::vector<std:
         readPath(endCard, "end_card", "background", baseDir, config.endCardBackground);
     }
     if (const Json* studioCard = section(root, "studio_card")) readPath(studioCard, "studio_card", "background", baseDir, config.studioCardBackground);
+    if (const Json* notice = section(root, "content_notice")) {
+        readString(notice, "content_notice", "text", config.noticeText);
+        readPath(notice, "content_notice", "image", baseDir, config.noticeImage);
+        if (const Json* seconds = find(*notice, "seconds")) {
+            if (!seconds->is_number() || seconds->get<double>() < 1.0 || seconds->get<double>() > 10.0) {
+                throw FieldError("\"content_notice.seconds\" must be a number from 1 to 10");
+            }
+            config.noticeSeconds = seconds->get<double>();
+        }
+    }
     if (const Json* sounds = section(root, "sounds")) {
         for (const auto& [key, list] : {std::pair{"whoosh", &config.whooshSounds}, std::pair{"impact", &config.impactSounds},
                                         std::pair{"riser", &config.riserSounds}}) {
@@ -210,6 +220,7 @@ BrandConfig fromJson(const Json& root, const fs::path& baseDir, std::vector<std:
     if (!config.defaultLut.empty()) warnIfMissing(config.defaultLut, "Default LUT", warnings);
     if (!config.endCardBackground.empty()) warnIfMissing(config.endCardBackground, "End card background", warnings);
     if (!config.studioCardBackground.empty()) warnIfMissing(config.studioCardBackground, "Studio card background", warnings);
+    if (!config.noticeImage.empty()) warnIfMissing(config.noticeImage, "Rating picture", warnings);
     for (const auto* list : {&config.whooshSounds, &config.impactSounds, &config.riserSounds}) {
         for (const fs::path& file : *list) warnIfMissing(file, "Stock sound", warnings);
     }
@@ -325,6 +336,9 @@ std::optional<std::string> saveBrandConfig(const BrandConfig& config, const fs::
                         {"legal_line", config.legalLine},
                         {"background", relativeTo(config.endCardBackground, baseDir)}};
     root["studio_card"] = {{"background", relativeTo(config.studioCardBackground, baseDir)}};
+    root["content_notice"] = {{"text", config.noticeText},
+                              {"image", relativeTo(config.noticeImage, baseDir)},
+                              {"seconds", config.noticeSeconds}};
     {
         Json sounds = Json::object();
         for (const auto& [key, list] : {std::pair{"whoosh", &config.whooshSounds}, std::pair{"impact", &config.impactSounds},

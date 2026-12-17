@@ -1051,13 +1051,20 @@ private:
         const MusicCredit& credit = project_.musicCredit;
         if (!credit.visible() || project_.music.empty()) return;
         const float fps = static_cast<float>(project_.frameRate.perSecond());
-        // After the studio card, if the edit opens with one.
-        float start = fps * 0.6f;
-        for (const Overlay& overlay : cut_->overlays) {
-            if (overlay.kind == OverlayKind::StudioCard && overlay.timelineFrame == 0) {
-                start = static_cast<float>(overlay.endFrame()) + fps * 0.3f;
+        // After the opening cards (content notice, studio card), if the
+        // edit opens with them.
+        std::int64_t openingEnd = 0;
+        for (bool grew = true; grew;) {
+            grew = false;
+            for (const Overlay& overlay : cut_->overlays) {
+                const bool card = overlay.kind == OverlayKind::StudioCard || overlay.kind == OverlayKind::Notice;
+                if (card && overlay.timelineFrame <= openingEnd && overlay.endFrame() > openingEnd) {
+                    openingEnd = overlay.endFrame();
+                    grew = true;
+                }
             }
         }
+        const float start = openingEnd > 0 ? static_cast<float>(openingEnd) + fps * 0.3f : fps * 0.6f;
         const float length = fps * 5.0f;
         const float local = static_cast<float>(frame) - start;
         if (local < 0.0f || local >= length || frame >= cut_->bodyFrames()) return;
@@ -1141,6 +1148,10 @@ private:
         const float opacity = fadeFor(frame, overlay.timelineFrame, overlay.endFrame());
         if (overlay.kind == OverlayKind::StudioCard) {
             drawStudioCard(overlay, frame);
+            return;
+        }
+        if (overlay.kind == OverlayKind::Notice) {
+            drawNotice(overlay, frame);
             return;
         }
         if (overlay.kind == OverlayKind::TitleCard) {
@@ -1617,6 +1628,97 @@ private:
 
     /// The studio's logo filling the frame. It appears at once (it opens the
     /// video) and ends on a hard cut, which the editor puts on a downbeat.
+    /// `content` with line breaks added so no line is wider than `width`.
+    /// Breaks go between words; a word wider than the line keeps a line of
+    /// its own. Breaks already in the text are kept.
+    std::string wrapText(const std::string& content, const graphics::TextStyle& style, float width) {
+        std::string error, out;
+        for (std::size_t start = 0; start <= content.size();) {
+            const std::size_t end = std::min(content.find('\n', start), content.size());
+            std::string line;
+            for (std::size_t at = start; at < end;) {
+                const std::size_t space = std::min(content.find(' ', at), end);
+                const std::string word = content.substr(at, space - at);
+                at = space + 1;
+                if (word.empty()) continue;
+                const std::string longer = line.empty() ? word : line + " " + word;
+                if (!line.empty() && rasterizer_.measure(longer, style, error) > width) {
+                    out += line + "\n";
+                    line = word;
+                } else {
+                    line = longer;
+                }
+            }
+            out += line;
+            if (end < content.size()) out += "\n";
+            start = end + 1;
+        }
+        return out;
+    }
+
+    /// The content notice: the brand's rating picture and notice over black,
+    /// side by side on a wide frame and one above the other on a square or
+    /// tall one. The words fade in after the picture and both fade out.
+    void drawNotice(const Overlay& overlay, std::int64_t frame) {
+        const float w = static_cast<float>(width_), h = static_cast<float>(height_);
+        compositor_.drawFill({0, 0, w, h}, {0, 0, 0, 1});
+        const float fps = static_cast<float>(project_.frameRate.perSecond());
+        const float local = static_cast<float>(frame - overlay.timelineFrame) + 1.0f;
+        const float leaving = ease(static_cast<float>(overlay.endFrame() - frame) / std::max(1.0f, fps * 0.25f));
+        const float pictureIn = easeOut(local / (fps * 0.35f)) * leaving;
+        const float wordsIn = easeOut((local - fps * 0.15f) / (fps * 0.35f)) * leaving;
+
+        const GpuImage* picture = nullptr;
+        if (!brand_.noticeImage.empty()) {
+            const GpuImage& loaded = loadPicture(brand_.noticeImage, "Rating picture");
+            if (loaded.valid()) picture = &loaded;
+        }
+        const Box safe = safeArea();
+        const float sw = static_cast<float>(safe.width), sh = static_cast<float>(safe.height);
+        const float cx = static_cast<float>(safe.x) + sw / 2.0f, cy = static_cast<float>(safe.y) + sh / 2.0f;
+        const bool wide = width_ * 5 > height_ * 6;
+        Style style = styleFor("small", wide ? 1.5 : 1.7);
+        const float gap = 48.0f * unit_;
+
+        // The picture's size: a good part of the frame's height, never
+        // crowding out the words.
+        float pw = 0, ph = 0;
+        if (picture) {
+            const float iw = static_cast<float>(picture->width), ih = static_cast<float>(picture->height);
+            // A square frame has room for a larger picture than a tall one.
+            const bool tall = height_ * 5 > width_ * 6;
+            const float fit = wide ? std::min(sh * 0.46f / ih, sw * 0.28f / iw)
+                                   : std::min(sh * (tall ? 0.26f : 0.36f) / ih, sw * 0.5f / iw);
+            pw = iw * fit;
+            ph = ih * fit;
+        }
+        std::string words;
+        if (!brand_.noticeText.empty()) {
+            const float room = picture && wide ? sw - pw - gap : sw * (wide ? 0.7f : 0.9f);
+            style.text.align = picture && wide ? graphics::TextAlign::Left : graphics::TextAlign::Center;
+            words = wrapText(brand_.noticeText, style.text, room);
+        }
+        const TextEntry* entry = words.empty() ? nullptr : text(words, style);
+        const float tw = entry ? entry->metrics.blockWidth : 0.0f, th = entry ? entry->metrics.blockHeight : 0.0f;
+        if (wide) {
+            const float total = pw + (picture && entry ? gap : 0.0f) + tw;
+            const float left = std::round(cx - total / 2.0f);
+            if (picture) {
+                compositor_.drawImage(*picture, {0, 0, static_cast<float>(picture->width), static_cast<float>(picture->height)},
+                                      {left, std::round(cy - ph / 2.0f), pw, ph}, ImageFilter::Smooth, pictureIn);
+            }
+            if (entry) drawTextBlock(words, style, left + total - tw / 2.0f, cy - th / 2.0f, wordsIn, false);
+        } else {
+            const float total = ph + (picture && entry ? gap : 0.0f) + th;
+            const float top = std::round(cy - total / 2.0f);
+            if (picture) {
+                compositor_.drawImage(*picture, {0, 0, static_cast<float>(picture->width), static_cast<float>(picture->height)},
+                                      {std::round(cx - pw / 2.0f), top, pw, ph}, ImageFilter::Smooth, pictureIn);
+            }
+            if (entry) drawTextBlock(words, style, cx, top + total - th, wordsIn, false);
+        }
+    }
+
     void drawStudioCard(const Overlay& overlay, std::int64_t frame) {
         const float w = static_cast<float>(width_), h = static_cast<float>(height_);
         compositor_.drawFill({0, 0, w, h}, {0, 0, 0, 1});

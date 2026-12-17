@@ -576,24 +576,46 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
             if (overlay.locked) result.cut.overlays.push_back(overlay);
         }
     }
-    // The studio card covers the first shot and ends on its cut, a bar line.
+    // The opening cards: the content notice, then the studio card, each
+    // ending on a beat so the cut to what follows is on the music.
     double calloutsNotBefore = options.calloutsNotBeforeSeconds;
-    const bool cardKept = std::any_of(result.cut.overlays.begin(), result.cut.overlays.end(),
-                                      [](const Overlay& o) { return o.kind == OverlayKind::StudioCard; });
-    if (options.studioCard && options.profile == PacingProfile::Trailer && !cardKept && result.cut.clips.size() > 2) {
+    const auto hasOverlay = [&](OverlayKind kind) {
+        return std::any_of(result.cut.overlays.begin(), result.cut.overlays.end(), [kind](const Overlay& o) { return o.kind == kind; });
+    };
+    const bool opening = options.profile == PacingProfile::Trailer && result.cut.clips.size() > 2;
+    const auto beatAfter = [&](double seconds) {
+        std::size_t beat = first;
+        while (beat < last && (grid.beats[beat] - result.musicIn).seconds() < seconds) ++beat;
+        return beatFrame(beat);
+    };
+    const std::int64_t body = result.cut.bodyFrames();
+    std::int64_t openingEnd = 0;
+    if (options.noticeSeconds > 0.0 && opening && !hasOverlay(OverlayKind::Notice)) {
+        Overlay notice;
+        notice.id = "notice";
+        notice.kind = OverlayKind::Notice;
+        notice.timelineFrame = 0;
+        // Never more than a third of the edit: a short teaser keeps its footage.
+        notice.durationFrames = std::clamp<std::int64_t>(beatAfter(options.noticeSeconds - 0.1), 1, std::max<std::int64_t>(body / 3, 1));
+        openingEnd = notice.endFrame();
+        result.cut.overlays.push_back(std::move(notice));
+    }
+    if (options.studioCard && opening && !hasOverlay(OverlayKind::StudioCard)) {
         Overlay card;
         card.id = "studio_card";
         card.kind = OverlayKind::StudioCard;
-        card.timelineFrame = 0;
-        // About two seconds: the first shot if it is that short, else part of it,
-        // ending on a beat so the cut to the footage is on the music.
-        std::size_t endBeat = first;
-        while (endBeat < last && (grid.beats[endBeat] - result.musicIn).seconds() < 1.9) ++endBeat;
-        card.durationFrames = std::clamp<std::int64_t>(beatFrame(endBeat), 1, result.cut.clips.front().durationFrames);
-        calloutsNotBefore += static_cast<double>(card.durationFrames) / rate.perSecond();
+        card.timelineFrame = openingEnd;
+        // About two seconds. Alone, it covers the first shot (or part of it)
+        // and cuts to the footage with that shot's cut; after a notice it
+        // follows on the next beats.
+        const double start = static_cast<double>(openingEnd) / rate.perSecond();
+        const std::int64_t end = beatAfter(start + 1.9);
+        const std::int64_t limit = openingEnd == 0 ? result.cut.clips.front().durationFrames : std::max<std::int64_t>(body / 2, openingEnd + 1);
+        card.durationFrames = std::clamp<std::int64_t>(end, openingEnd + 1, limit) - openingEnd;
+        openingEnd = card.endFrame();
         result.cut.overlays.push_back(std::move(card));
     }
-    const std::int64_t body = result.cut.bodyFrames();
+    calloutsNotBefore += static_cast<double>(openingEnd) / rate.perSecond();
     const std::size_t bars = (last - first) / 4;
     const std::size_t calloutCount = std::min<std::size_t>(options.callouts.size(), options.profile == PacingProfile::Loop ? 1 : bars / 4);
     for (std::size_t i = 0; i < calloutCount; ++i) {
@@ -611,8 +633,8 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
         const std::size_t endBeat = std::min(beat + 6, last);
         overlay.durationFrames = std::max<std::int64_t>(1, beatFrame(endBeat) - overlay.timelineFrame);
         const bool clash = std::any_of(result.cut.overlays.begin(), result.cut.overlays.end(), [&](const Overlay& o) {
-            return o.id == overlay.id || (o.kind != OverlayKind::StudioCard && overlay.timelineFrame < o.endFrame() &&
-                                          o.timelineFrame < overlay.endFrame());
+            return o.id == overlay.id || (o.kind != OverlayKind::StudioCard && o.kind != OverlayKind::Notice &&
+                                          overlay.timelineFrame < o.endFrame() && o.timelineFrame < overlay.endFrame());
         });
         if (!clash && overlay.endFrame() <= body) result.cut.overlays.push_back(std::move(overlay));
     }

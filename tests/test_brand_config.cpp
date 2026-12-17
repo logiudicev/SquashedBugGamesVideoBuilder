@@ -1,5 +1,6 @@
 #include "core/BrandConfig.hpp"
 
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
@@ -63,6 +64,16 @@ TEST_CASE("problems are reported with the key that caused them", "[brand]") {
     CHECK_THAT(parseBrandConfig(R"({"schema_version":99})", kRepo).error, ContainsSubstring("newer"));
     CHECK_THAT(parseBrandConfig(R"({"end_card":{"hold_seconds":0}})", kRepo).error,
                ContainsSubstring("hold_seconds"));
+    CHECK_THAT(parseBrandConfig(R"({"content_notice":{"seconds":30}})", kRepo).error, ContainsSubstring("content_notice.seconds"));
+    CHECK_THAT(parseBrandConfig(R"({"content_notice":{"text":5}})", kRepo).error, ContainsSubstring("content_notice.text"));
+    // A rating picture that is not there is worth a warning, not a refusal.
+    const BrandLoadResult missing = parseBrandConfig(R"({"content_notice":{"image":"no/such/rating.png"}})", kRepo);
+    REQUIRE(missing.ok());
+    CHECK(missing.config->hasNotice());
+    CHECK(std::any_of(missing.warnings.begin(), missing.warnings.end(),
+                      [](const std::string& w) { return w.find("Rating picture") != std::string::npos; }));
+    // No notice by default.
+    CHECK_FALSE(parseBrandConfig("{}", kRepo).config->hasNotice());
     CHECK_THAT(loadBrandConfig(kRepo / "config" / "missing.json").error, ContainsSubstring("cannot open"));
 }
 
@@ -83,6 +94,10 @@ TEST_CASE("a saved profile reloads identically, with relative paths", "[brand]")
     config.studioCardBackground = dir / "logos" / "game.png";
     config.impactSounds = {dir / "logos" / "game.png", dir / "hit two.wav"};
     config.riserSounds = {dir / "rise.wav"};
+    // The content notice that opens a trailer.
+    config.noticeText = "This trailer contains intense violence and blood.";
+    config.noticeImage = dir / "logos" / "game.png";
+    config.noticeSeconds = 4.5;
 
     const fs::path file = dir / "brand.json";
     REQUIRE_FALSE(saveBrandConfig(config, file));
@@ -102,6 +117,9 @@ TEST_CASE("a saved profile reloads identically, with relative paths", "[brand]")
     CHECK(reloaded.config->studioCardBackground == config.studioCardBackground);
     CHECK(reloaded.config->impactSounds == config.impactSounds);
     CHECK(reloaded.config->riserSounds == config.riserSounds);
+    CHECK(reloaded.config->noticeText == config.noticeText);
+    CHECK(reloaded.config->noticeImage == config.noticeImage);
+    CHECK(reloaded.config->noticeSeconds == config.noticeSeconds);
     CHECK(reloaded.config->whooshSounds.empty());
     CHECK(reloaded.config->tagline == config.tagline);
     CHECK(reloaded.config->secondary == config.secondary);

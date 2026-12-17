@@ -156,6 +156,8 @@ int main(int argc, char** argv) {
         ->check(CLI::Range(0, 3));
     bool autoNoCard = false;
     autoCommand->add_flag("--no-studio-card", autoNoCard, "Do not open a trailer with the studio's logo card");
+    bool autoNoNotice = false;
+    autoCommand->add_flag("--no-notice", autoNoNotice, "Do not open a trailer with the brand's content notice");
     autoCommand->add_option("--hud", autoHud, "Screen areas to ignore: none, bars or corners")->capture_default_str();
 
     // tbr_studio spotlight <project> ...
@@ -447,6 +449,7 @@ int main(int argc, char** argv) {
             job.callouts = brand.config->featureCallouts;
             std::error_code logoError;
             job.studioCard = !autoNoCard && std::filesystem::is_regular_file(brand.config->studioLogo, logoError);
+            job.noticeSeconds = !autoNoNotice && brand.config->hasNotice() ? brand.config->noticeSeconds : 0.0;
         }
         std::string lastStage;
         job.progress = [&](double, const std::string& stage) {

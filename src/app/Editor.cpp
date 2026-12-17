@@ -66,6 +66,7 @@ const char* overlayKindName(OverlayKind kind) {
         case OverlayKind::ChapterCard: return "Chapter card";
         case OverlayKind::ProgressBar: return "Progress bar";
         case OverlayKind::Captions: return "Captions";
+        case OverlayKind::Notice: return "Content notice";
     }
     return "Overlay";
 }
@@ -1781,6 +1782,20 @@ void Editor::brandPanel() {
     changed |= fileRow("Studio card", [](BrandConfig& c) { return &c.studioCardBackground; }, PickKind::Picture);
     ImGui::PopID();
 
+    ImGui::SeparatorText("Content notice");
+    ImGui::TextDisabled("An optional card before the studio's: a notice and your\ngame's rating picture. Empty: no card.");
+    ImGui::PushID("notice");
+    changed |= ImGui::InputTextMultiline("Notice", &b.noticeText, ImVec2(0, ImGui::GetTextLineHeight() * 3.2f));
+    changed |= fileRow("Rating picture", [](BrandConfig& c) { return &c.noticeImage; }, PickKind::Picture);
+    {
+        float seconds = static_cast<float>(b.noticeSeconds);
+        if (ImGui::SliderFloat("Length", &seconds, 1.0f, 10.0f, "%.1f s")) {
+            b.noticeSeconds = seconds;
+            changed = true;
+        }
+    }
+    ImGui::PopID();
+
     ImGui::SeparatorText("Stock sounds");
     ImGui::TextDisabled("Your own whooshes, impacts and risers, used in every project\nin place of the built-in ones. Any audio files.");
     for (const SfxKind kind : {SfxKind::Whoosh, SfxKind::Impact, SfxKind::Riser}) {
@@ -1977,6 +1992,22 @@ void Editor::cardsWindow() {
         if (autoStudioCard_ && !fs::is_regular_file(b->studioLogo, ec)) {
             ImGui::TextColored(kErrorColor, "Choose a studio logo: the opening card is left out without one.");
         }
+    }
+
+    ImGui::SeparatorText("Content notice (before your studio)");
+    if (ImGui::Checkbox("Open with the content notice", &autoNotice_)) remake = true;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("A card with your notice and rating picture opens the trailer, before the studio card.");
+    if (BrandConfig* b = brand_.ok() ? &*brand_.config : nullptr) {
+        changed |= ImGui::InputTextMultiline("Notice", &b->noticeText, ImVec2(0, ImGui::GetTextLineHeight() * 3.2f));
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("For example \"This trailer contains intense violence and blood.\" Lines wrap by themselves.");
+        changed |= fileRow("Rating picture", [](BrandConfig& c) { return &c.noticeImage; }, PickKind::Picture);
+        float seconds = static_cast<float>(b->noticeSeconds);
+        if (ImGui::SliderFloat("Notice length", &seconds, 1.0f, 10.0f, "%.1f s")) {
+            b->noticeSeconds = seconds;
+            changed = true;
+        }
+        if (ImGui::IsItemDeactivatedAfterEdit()) remake = true;
+        if (autoNotice_ && !b->hasNotice()) ImGui::TextDisabled("Write a notice or choose a rating picture to show this card.");
     }
 
     if (!project.music.empty()) {
@@ -2424,6 +2455,7 @@ void Editor::startAutoEdit(bool newSeed) {
         options.callouts = b->featureCallouts;
         std::error_code logoError;
         options.studioCard = autoStudioCard_ && fs::is_regular_file(b->studioLogo, logoError);
+        options.noticeSeconds = autoNotice_ && b->hasNotice() ? b->noticeSeconds : 0.0;
     }
     // A new seed for "another version"; the project's own seed to repeat it.
     autoEdit_.seed = newSeed ? (SDL_GetPerformanceCounter() ^ (session_.project().seed * 0x9E3779B97F4A7C15ull)) % 1000000u + 1u
@@ -2554,6 +2586,8 @@ void Editor::autoEditPanel() {
     hideHudCheckbox();
     ImGui::Checkbox("Open with the studio card", &autoStudioCard_);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Trailers start with the studio's logo for about two seconds, cutting to gameplay on the beat.");
+    ImGui::Checkbox("Open with the content notice", &autoNotice_);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Before the studio card: the notice and rating picture from the Brand tab (Content notice).");
     ImGui::SliderFloat("Tempo", &autoBpm_, 0.0f, 220.0f, autoBpm_ <= 0.0f ? "detect from the music" : "%.1f BPM");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Leave on \"detect\" unless cuts land off the beat. Ctrl+click to type a value.");
     // Tap along with the music to set the tempo; halve or double what is there.
@@ -2913,7 +2947,7 @@ void Editor::popups(bool& quit) {
 }
 
 EditChoices Editor::shownChoices() const {
-    return {autoProfile_, static_cast<double>(autoLength_), autoMask_, static_cast<double>(autoBpm_), autoBarShift_, autoStudioCard_, autoHideHud_};
+    return {autoProfile_, static_cast<double>(autoLength_), autoMask_, static_cast<double>(autoBpm_), autoBarShift_, autoStudioCard_, autoHideHud_, autoNotice_};
 }
 
 void Editor::frame(const char* rendererName, bool& quit) {
@@ -2928,6 +2962,7 @@ void Editor::frame(const char* rendererName, bool& quit) {
         autoBarShift_ = kept.barShift;
         autoStudioCard_ = kept.studioCard;
         autoHideHud_ = kept.hideHud;
+        autoNotice_ = kept.notice;
         choicesShown_ = shownChoices();
     }
     finishAutoEdit();
