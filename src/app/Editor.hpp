@@ -145,7 +145,11 @@ private:
     StudioOptions options_;
     SDL_Window* window_;
     EditSession session_;
-    BrandLoadResult brand_;
+    BrandLoadResult brand_;        // what the project uses: the profile with the project's own values over it
+    BrandLoadResult globalBrand_;  // the brand profile file, used by every project
+    std::string brandApplied_;     // the project's own values brand_ was made with
+    bool brandForProject_ = false; // the Brand panel edits this project's own values, not the profile
+    bool brandScopeKnown_ = false; // brandForProject_ was set for the open project
     std::vector<Check> checks_;
     bool showChecks_ = false;
     bool showShortcuts_ = false;
@@ -272,6 +276,12 @@ private:
     void cardsWindow();
     void hideHudCheckbox();
     void saveBrandWhenChanged();
+    /// Reads the brand profile file again and remakes what the project uses.
+    void reloadBrandProfile();
+    /// What the Brand panel edits: this project's brand, or the profile itself.
+    BrandLoadResult& editedBrand() { return brandForProject_ ? brand_ : globalBrand_; }
+    /// Makes brand_ from the profile and the project's own values.
+    void remakeBrand();
     bool showBrand_ = false;   // the simple screen: the brand settings as a window of their own
     bool fullEditor_ = false;  // false: the simple screen; true: timeline, inspector and the rest
     void makePanel();          // the simple screen's one panel: footage, the edit, export

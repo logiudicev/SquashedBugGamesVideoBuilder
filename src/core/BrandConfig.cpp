@@ -4,7 +4,10 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cstdio>
+#include <functional>
+#include <map>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -106,6 +109,7 @@ void warnIfMissing(const fs::path& path, const char* what, std::vector<std::stri
 
 std::string relativeTo(const fs::path& path, const fs::path& baseDir) {
     if (path.empty()) return {};
+    if (baseDir.empty()) return pathToUtf8(path);  // kept as it is (absolute in memory)
     std::error_code ec;
     const fs::path relative = fs::relative(path, baseDir, ec);
     return pathToUtf8(ec || relative.empty() ? path : relative);
@@ -306,11 +310,11 @@ BrandLoadResult loadBrandConfig(const fs::path& file) {
     return result;
 }
 
-std::optional<std::string> saveBrandConfig(const BrandConfig& config, const fs::path& file) {
-    std::error_code ec;
-    fs::path baseDir = fs::absolute(file, ec).parent_path();
-    if (ec) baseDir = file.parent_path();
+namespace {
 
+/// The profile as JSON, with asset paths relative to `baseDir` where possible
+/// (or as they are, for an empty `baseDir`).
+nlohmann::ordered_json brandToJson(const BrandConfig& config, const fs::path& baseDir) {
     nlohmann::ordered_json root;
     root["schema_version"] = BrandConfig::kSchemaVersion;
     root["studio"] = {{"name", config.studioName}, {"logo", relativeTo(config.studioLogo, baseDir)}};
@@ -351,6 +355,60 @@ std::optional<std::string> saveBrandConfig(const BrandConfig& config, const fs::
     }
     root["export"] = {{"file_prefix", config.filePrefix}};
 
+    return root;
+}
+
+/// The keys of a profile that hold file paths, as JSON pointers; lists of paths end in "/*".
+constexpr const char* kPathKeys[] = {"/studio/logo",       "/game/logo",          "/fonts/display",          "/fonts/body",
+                                     "/default_lut",       "/end_card/background", "/studio_card/background", "/content_notice/image",
+                                     "/sounds/whoosh/*",   "/sounds/impact/*",    "/sounds/riser/*",         "/platform_badges/*/image"};
+
+/// Calls `change` on every file path in a (partial) profile.
+void forEachPath(Json& root, const std::function<void(Json&)>& change) {
+    for (const char* key : kPathKeys) {
+        const std::string text = key;
+        const auto star = text.find("/*");
+        if (star == std::string::npos) {
+            const Json::json_pointer pointer(text);
+            if (root.contains(pointer) && root[pointer].is_string()) change(root[pointer]);
+            continue;
+        }
+        const Json::json_pointer list(text.substr(0, star));
+        if (!root.contains(list) || !root[list].is_array()) continue;
+        const std::string rest = text.substr(star + 2);  // "" or "/image"
+        for (Json& item : root[list]) {
+            if (rest.empty()) {
+                if (item.is_string()) change(item);
+            } else if (item.is_object() && item.contains(rest.substr(1)) && item[rest.substr(1)].is_string()) {
+                change(item[rest.substr(1)]);
+            }
+        }
+    }
+}
+
+/// The members of `edited` that differ from `base`, recursing into objects.
+Json difference(const Json& base, const Json& edited) {
+    if (!base.is_object() || !edited.is_object()) return edited;
+    Json out = Json::object();
+    for (const auto& [key, value] : edited.items()) {
+        const auto there = base.find(key);
+        if (there == base.end()) {
+            out[key] = value;
+        } else if (*there != value) {
+            out[key] = there->is_object() && value.is_object() ? difference(*there, value) : value;
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+std::optional<std::string> saveBrandConfig(const BrandConfig& config, const fs::path& file) {
+    std::error_code ec;
+    fs::path baseDir = fs::absolute(file, ec).parent_path();
+    if (ec) baseDir = file.parent_path();
+    const nlohmann::ordered_json root = brandToJson(config, baseDir);
+
     // Write beside the target and rename, so a crash never leaves half a file.
     fs::path temp = file;
     temp += ".tmp";
@@ -366,6 +424,86 @@ std::optional<std::string> saveBrandConfig(const BrandConfig& config, const fs::
         return "cannot replace " + pathToUtf8(file) + ": " + ec.message();
     }
     return std::nullopt;
+}
+
+BrandLoadResult applyBrandOverrides(const BrandConfig& base, std::string_view overrides) {
+    if (overrides.empty()) {
+        BrandLoadResult same;
+        same.config = base;
+        return same;
+    }
+    Json merged = Json::parse(brandToJson(base, {}).dump());
+    try {
+        const Json patch = Json::parse(overrides);
+        if (!patch.is_object()) {
+            BrandLoadResult bad;
+            bad.error = "the project's brand values must be an object";
+            return bad;
+        }
+        merged.merge_patch(patch);
+    } catch (const Json::parse_error& e) {
+        BrandLoadResult bad;
+        bad.error = std::string("the project's brand values are not valid JSON: ") + e.what();
+        return bad;
+    }
+    BrandLoadResult result = parseBrandConfig(merged.dump(), {});
+    if (!result.ok()) result.error = "the project's brand values: " + result.error;
+    return result;
+}
+
+std::string brandOverridesBetween(const BrandConfig& base, const BrandConfig& edited) {
+    const Json a = Json::parse(brandToJson(base, {}).dump()), b = Json::parse(brandToJson(edited, {}).dump());
+    const Json diff = difference(a, b);
+    return diff.empty() ? std::string{} : diff.dump();
+}
+
+std::string brandOverridePaths(std::string_view overrides, const fs::path& baseDir, bool toAbsolute) {
+    if (overrides.empty()) return {};
+    Json root = Json::parse(overrides);
+    forEachPath(root, [&](Json& value) {
+        const std::string text = value.get<std::string>();
+        if (text.empty()) return;
+        value = toAbsolute ? pathToUtf8(resolvePath(text, baseDir)) : relativeTo(pathFromUtf8(text), baseDir);
+    });
+    return root.dump();
+}
+
+std::vector<std::string> brandOverrideNames(std::string_view overrides) {
+    std::vector<std::string> names;
+    if (overrides.empty()) return names;
+    Json root;
+    try {
+        root = Json::parse(overrides);
+    } catch (const Json::parse_error&) {
+        return names;
+    }
+    if (!root.is_object()) return names;
+    const auto words = [](std::string text) {
+        std::replace(text.begin(), text.end(), '_', ' ');
+        return text;
+    };
+    const auto add = [&](std::string name) {
+        if (std::find(names.begin(), names.end(), name) == names.end()) names.push_back(std::move(name));
+    };
+    // Sections that read as one thing are named once; the others by their keys.
+    const std::map<std::string, std::string, std::less<>> whole = {
+        {"colors", "colors"}, {"fonts", "fonts"}, {"sounds", "stock sounds"}, {"content_notice", "content notice"},
+        {"export", "file names"}, {"end_card", "end card"}, {"studio_card", "studio card background"},
+        {"platform_badges", "platform badges"}, {"calls_to_action", "calls to action"}, {"feature_callouts", "feature callouts"},
+        {"default_lut", "color grade"}, {"default_call_to_action", "usual call to action"}};
+    for (const auto& [section, value] : root.items()) {
+        if (const auto found = whole.find(section); found != whole.end()) {
+            add(found->second);
+        } else if (value.is_object() && !value.empty()) {
+            for (const auto& entry : value.items()) {
+                const std::string& key = entry.key();
+                add(section == "game" && key == "tagline" ? "tagline" : words(section) + " " + words(key));
+            }
+        } else {
+            add(words(section));
+        }
+    }
+    return names;
 }
 
 }  // namespace tbr

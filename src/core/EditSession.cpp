@@ -252,6 +252,13 @@ bool EditSession::setSourceCovers(const std::string& sourceId, const std::vector
     return commit();
 }
 
+bool EditSession::setBrandOverrides(const std::string& overrides) {
+    if (overrides == project_.brandOverrides) return false;
+    begin(overrides.empty() ? "Use the brand profile" : "Change this project's brand", false);
+    project_.brandOverrides = overrides;
+    return commit();
+}
+
 bool EditSession::setSourceMarks(const std::string& sourceId, std::vector<SourceMark> marks) {
     if (!project_.findSource(sourceId)) return false;
     if (marks.size() > kMaxSourceMarks) return false;

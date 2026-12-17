@@ -103,6 +103,25 @@ struct BrandLoadResult {
 /// resolve relative paths.
 [[nodiscard]] BrandLoadResult parseBrandConfig(std::string_view json, const std::filesystem::path& baseDir);
 
+/// A project's own brand values over the profile: a part of a profile's JSON
+/// (the same sections and keys), merged in with JSON merge-patch rules, so
+/// sections combine and lists are replaced whole. File paths in it are
+/// absolute (see brandOverridePaths). Empty text changes nothing.
+[[nodiscard]] BrandLoadResult applyBrandOverrides(const BrandConfig& base, std::string_view overrides);
+
+/// The brand values a project needs to turn `base` into `edited`: only what
+/// differs, as text for applyBrandOverrides; empty when nothing does.
+[[nodiscard]] std::string brandOverridesBetween(const BrandConfig& base, const BrandConfig& edited);
+
+/// The same brand values with their file paths made absolute (resolved
+/// against `baseDir`) or relative to `baseDir`, for reading and writing a
+/// project file. Throws nlohmann::json::exception on text that is not JSON.
+[[nodiscard]] std::string brandOverridePaths(std::string_view overrides, const std::filesystem::path& baseDir, bool toAbsolute);
+
+/// What a project's own brand values change, in words for people
+/// ("game title", "colors"), in the order they appear; empty for none.
+[[nodiscard]] std::vector<std::string> brandOverrideNames(std::string_view overrides);
+
 /// Writes the profile back as formatted JSON, with asset paths made relative
 /// to the file's directory where possible. Returns an error message on failure.
 [[nodiscard]] std::optional<std::string> saveBrandConfig(const BrandConfig& config,

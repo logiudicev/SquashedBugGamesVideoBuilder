@@ -1,5 +1,6 @@
 #include "core/Project.hpp"
 
+#include "core/BrandConfig.hpp"
 #include "core/JsonRead.hpp"
 #include "core/PathText.hpp"
 
@@ -312,6 +313,17 @@ Project readProject(const Node& root, const fs::path& baseDir) {
         project.edit.hideHud = edit.boolean("hide_hud", true);
         project.edit.notice = edit.boolean("notice", true);
     }
+    if (root.has("brand")) {
+        const Node brand = root.at("brand");
+        brand.requireObject();
+        if (!brand.raw().empty()) {
+            project.brandOverrides = brandOverridePaths(brand.raw().dump(), baseDir, true);
+            // Mistakes are named now, not at the first render.
+            if (const BrandLoadResult checked = applyBrandOverrides(BrandConfig{}, project.brandOverrides); !checked.ok()) {
+                brand.fail("has a mistake: " + checked.error.substr(checked.error.find(": ") + 2));
+            }
+        }
+    }
     root.each("sources", [&](const Node& item) {
         item.requireObject();
         ProjectSource source;
@@ -610,6 +622,9 @@ const Cut* Project::findCut(const std::string& id) const {
 
 std::string validateProject(const Project& project) {
     if (!project.frameRate.exact()) return "frame_rate is not a supported frame rate";
+    if (!project.brandOverrides.empty()) {
+        if (const BrandLoadResult checked = applyBrandOverrides(BrandConfig{}, project.brandOverrides); !checked.ok()) return "brand: " + checked.error;
+    }
     for (const double level : {project.gameSoundGainDb, project.effectsGainDb, project.soundsGainDb}) {
         if (!(level >= -96.0 && level <= 24.0)) return "mix levels must be between -96 and 24 dB";
     }
@@ -877,6 +892,9 @@ std::string projectToJson(const Project& project, const fs::path& baseDir) {
         }
     }
     // Written only when something was chosen, so ordinary files stay short.
+    if (!project.brandOverrides.empty()) {
+        root["brand"] = OrderedJson::parse(brandOverridePaths(project.brandOverrides, baseDir, false));
+    }
     if (project.edit != EditChoices{}) {
         root["auto_edit"] = {{"kind", project.edit.kind},       {"seconds", project.edit.seconds},
                              {"ignore_hud", project.edit.ignoreHud}, {"bpm", project.edit.bpm},
