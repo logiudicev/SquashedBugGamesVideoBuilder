@@ -802,12 +802,16 @@ void Editor::footageMarksSummary() {
         for (const SourceMark& mark : source.marks) (mark.kind == MarkKind::Never ? never : mark.kind == MarkKind::Must ? must : allowed) += 1;
     }
     if (never + must + allowed == 0) return;
-    ImGui::SameLine();
     std::string text;
     if (never > 0) text = std::to_string(never) + (never == 1 ? " part never used" : " parts never used");
     if (must > 0) text += (text.empty() ? "" : ", ") + std::to_string(must) + " must be used";
     if (allowed > 0) text += (text.empty() ? "" : ", ") + std::to_string(allowed) + " allowed";
-    ImGui::TextDisabled("%s", text.c_str());
+    // Beside the buttons when it fits, below them when the panel is narrow.
+    ImGui::SameLine();
+    if (ImGui::CalcTextSize(text.c_str()).x > ImGui::GetContentRegionAvail().x) ImGui::NewLine();
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextWrapped("%s", text.c_str());
+    ImGui::PopStyleColor();
 }
 
 void Editor::footageMarksList(const ProjectSource& source) {
