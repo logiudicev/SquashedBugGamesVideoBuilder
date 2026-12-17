@@ -117,6 +117,11 @@ public:
     [[nodiscard]] bgfx::TextureHandle endLive(bool& flipped, std::uint32_t frameSeed = 0);
 
 private:
+    /// The bgfx view for one of this compositor's passes, in its own block.
+    [[nodiscard]] bgfx::ViewId view(bgfx::ViewId offset) const {
+        return static_cast<bgfx::ViewId>(1 + 16 * (viewBlock_ < 0 ? 0 : viewBlock_) + offset);
+    }
+    int viewBlock_ = -1;
     void submitOutput(bool dither, std::uint32_t frameSeed);
     void ensureTargets(int width, int height);
     void destroyTargets();

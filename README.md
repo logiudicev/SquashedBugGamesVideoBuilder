@@ -384,6 +384,8 @@ The timeline follows the playhead while it plays, and a title can arrive with a
 Adjusting by hand:
 
 - **Choose a format** above the preview: every output shape keeps its own framing.
+- **Compare** beside it shows the same moment in a second shape (for example 9:16
+  next to 16:9), so you can check the framing and text of both while you edit or play.
 - **Click a shot** to change it in the Inspector: where it starts in the footage, its
   length, speed, slow motion on its key moment, the transition it arrives with,
   framing, sound, and whether the footage is pixel art. On the timeline a diamond marks a transition and a colored
