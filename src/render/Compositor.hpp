@@ -118,8 +118,9 @@ public:
 
 private:
     /// The bgfx view for one of this compositor's passes, in its own block.
+    static constexpr int kViewBlockSize = 16;
     [[nodiscard]] bgfx::ViewId view(bgfx::ViewId offset) const {
-        return static_cast<bgfx::ViewId>(1 + 16 * (viewBlock_ < 0 ? 0 : viewBlock_) + offset);
+        return static_cast<bgfx::ViewId>(1 + kViewBlockSize * (viewBlock_ < 0 ? 0 : viewBlock_) + offset);
     }
     int viewBlock_ = -1;
     void submitOutput(bool dither, std::uint32_t frameSeed);

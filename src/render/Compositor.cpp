@@ -26,8 +26,7 @@ constexpr bgfx::ViewId kViewReadback = 11;
 // it, the marking window): each gets a block of views of its own, or their
 // targets would overwrite one another. View 0 clears the window and 255 is
 // the interface, which comes last and shows what the blocks drew.
-constexpr int kViewBlockSize = 16;
-constexpr int kViewBlocks = 14;  // blocks start at 1, 17, ... 209; the last ends at 224
+constexpr int kViewBlocks = 14;  // blocks of Compositor::kViewBlockSize start at 1, 17, ... 209; the last ends at 224
 std::mutex viewBlockMutex;
 std::array<bool, kViewBlocks> viewBlockUsed{};
 
