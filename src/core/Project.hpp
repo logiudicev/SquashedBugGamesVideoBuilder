@@ -166,6 +166,13 @@ enum class Anchor { TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bot
 /// Letters brings them in one letter after another, each rising into place.
 enum class TextAnimation { Auto, Fade, Slam, Rise, Glitch, Wipe, Letters };
 
+/// Where a text or picture sits in one output shape, in place of its usual place.
+struct OverlayPlacement {
+    Anchor anchor = Anchor::Bottom;
+    double scale = 1.0;
+    bool operator==(const OverlayPlacement&) const = default;
+};
+
 struct Overlay {
     std::string id;
     OverlayKind kind = OverlayKind::Text;
@@ -178,7 +185,12 @@ struct Overlay {
     std::int64_t timelineFrame = 0;
     std::int64_t durationFrames = 0;
     bool locked = false;
+    /// By output shape ("9:16", "1:1", ...): its own position and size there,
+    /// because a 16:9 layout does not always survive a 9:16 frame.
+    std::map<std::string, OverlayPlacement> perShape;
     [[nodiscard]] std::int64_t endFrame() const { return timelineFrame + durationFrames; }
+    /// This overlay as it is placed in `aspect`: with that shape's own position and size, if it has them.
+    [[nodiscard]] Overlay placedFor(AspectClass aspect) const;
     bool operator==(const Overlay&) const = default;
 };
 

@@ -98,6 +98,24 @@ TEST_CASE("a project survives saving and loading unchanged", "[project]") {
     CHECK(marksJson.find("\"marks\"") == marksJson.rfind("\"marks\""));
     CHECK(marksJson.find("\"kind\": \"must\"") != std::string::npos);
 
+    // Per-shape places round trip, and only overlays that have them write them.
+    {
+        Project placed = project;
+        placed.cuts.front().overlays.front().perShape["9:16"] = {Anchor::Top, 0.75};
+        placed.cuts.front().overlays.front().perShape["1:1"] = {Anchor::BottomRight, 1.5};
+        REQUIRE_FALSE(saveProject(placed, file));
+        const ProjectLoadResult again = loadProject(file);
+        REQUIRE(again.ok());
+        CHECK(*again.project == placed);
+        const Overlay& o = again.project->cuts.front().overlays.front();
+        CHECK(o.placedFor(AspectClass::Vertical9x16).anchor == Anchor::Top);
+        CHECK(o.placedFor(AspectClass::Vertical9x16).scale == 0.75);
+        CHECK(o.placedFor(AspectClass::Landscape16x9).anchor == o.anchor);
+        CHECK(o.placedFor(AspectClass::Landscape16x9).scale == o.scale);
+        const std::string json = projectToJson(placed, dir);
+        CHECK(json.find("\"per_shape\"") == json.rfind("\"per_shape\""));
+    }
+
     // Every arrival animation keeps its name through a save.
     for (TextAnimation animation : {TextAnimation::Auto, TextAnimation::Fade, TextAnimation::Slam, TextAnimation::Rise,
                                     TextAnimation::Glitch, TextAnimation::Wipe, TextAnimation::Letters}) {
@@ -200,6 +218,20 @@ TEST_CASE("mistakes are reported with the exact location", "[project]") {
                ContainsSubstring("sources[0].marks[0].out_ticks must be after in_ticks"));
     CHECK_THAT(errorOf(R"({"schema_version":1,"sources":[{"id":"a","file":"x.mp4","marks":[{"kind":"must","out_ticks":9}]}]})"),
                ContainsSubstring("sources[0].marks[0].in_ticks is missing"));
+    CHECK_THAT(errorOf(R"({"schema_version":1,"cuts":[{"id":"m","overlays":[{"id":"o","text":"A","timeline_frame":0,"duration_frames":5,"per_shape":{"21:9":{}}}]}]})"),
+               ContainsSubstring("per_shape.21:9 is not an output shape"));
+    CHECK_THAT(errorOf(R"({"schema_version":1,"cuts":[{"id":"m","overlays":[{"id":"o","text":"A","timeline_frame":0,"duration_frames":5,"per_shape":{"9:16":{"scale":40}}}]}]})"),
+               ContainsSubstring("per_shape.9:16.scale must be between 0.1 and 10"));
+    {
+        // A shape given only a new size keeps the usual position, and the other way round.
+        const ProjectLoadResult partial = parseProject(
+            R"({"schema_version":1,"cuts":[{"id":"m","overlays":[{"id":"o","text":"A","anchor":"left","scale":2,"timeline_frame":0,"duration_frames":5,"per_shape":{"9:16":{"scale":0.5},"1:1":{"anchor":"top"}}}]}]})",
+            fs::temp_directory_path());
+        REQUIRE(partial.ok());
+        const Overlay& o = partial.project->cuts.front().overlays.front();
+        CHECK(o.perShape.at("9:16") == OverlayPlacement{Anchor::Left, 0.5});
+        CHECK(o.perShape.at("1:1") == OverlayPlacement{Anchor::Top, 2.0});
+    }
     CHECK_THAT(loadProject("/no/such/file.tbrproj").error, ContainsSubstring("cannot open"));
 
     // An invalid project built in memory is refused rather than written.

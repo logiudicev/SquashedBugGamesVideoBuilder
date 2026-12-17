@@ -400,7 +400,9 @@ Adjusting by hand:
   the frame anyway, click a shot and set **Mode** to **Fill the frame**. Click a shot to see **Following the hero** under Framing;
   **Stop following** holds the crop still so you can place it by hand.
 - **Add text** puts a callout at the playhead; click it to edit the words, style,
-  position and timing. With nothing selected the Inspector shows the project: name,
+  position and timing. A text that sits well in 16:9 but not in a tall frame: choose
+  9:16 above the preview, tick **Place it differently in 9:16** and give it its own
+  position and size there. With nothing selected the Inspector shows the project: name,
   music, end card.
 - **A HUD the game cannot hide** is found and hidden by itself when the edit is made:
   interface that stays put while the game moves is trimmed off or blurred, and the

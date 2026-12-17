@@ -296,3 +296,35 @@ TEST_CASE("the studio's own pictures go behind the end card and the studio card"
     CHECK(magentaCorners(backed) == 4);  // fills the frame, edge to edge
     CHECK(report.warnings.empty());
 }
+
+TEST_CASE("a text placed differently in one shape moves there and only there", "[render][placement]") {
+    Fixture f;
+    const auto whiteRows = [](const media::Image& image, int y0, int y1) {
+        int count = 0;
+        for (int y = y0; y < y1; ++y) {
+            for (int x = 0; x < image.width; ++x) count += image.at(x, y)[0] > 245 && image.at(x, y)[1] > 245 && image.at(x, y)[2] > 245;
+        }
+        return count;
+    };
+    media::Image tall, moved, wide;
+    RenderReport report;
+    REQUIRE(renderStill(f.project, f.brand, f.options("9x16-1080p"), 35, tall, report).empty());
+    // Centered as usual: white over the color bars in the middle (the test
+    // pattern's own white is below them), none in the top quarter.
+    CHECK(whiteRows(tall, 700, 980) > 3000);
+    CHECK(whiteRows(tall, 0, 480) == 0);
+
+    f.project.cuts[0].overlays[0].perShape["9:16"] = {Anchor::Top, 0.6};
+    REQUIRE(renderStill(f.project, f.brand, f.options("9x16-1080p"), 35, moved, report).empty());
+    // In 9:16 it is now at the top and smaller; the middle is clear of it.
+    CHECK(whiteRows(moved, 0, 480) > 1000);
+    CHECK(whiteRows(moved, 700, 980) == 0);
+    CHECK(whiteRows(moved, 0, 480) < whiteRows(tall, 700, 980));
+    // 16:9 keeps the usual place.
+    REQUIRE(renderStill(f.project, f.brand, f.options("16x9-1080p"), 35, wide, report).empty());
+    int middle = 0;
+    for (int y = 440; y < 640; ++y) {
+        for (int x = 700; x < 1220; ++x) middle += wide.at(x, y)[0] > 245 && wide.at(x, y)[1] > 245 && wide.at(x, y)[2] > 245;
+    }
+    CHECK(middle > 5000);
+}
