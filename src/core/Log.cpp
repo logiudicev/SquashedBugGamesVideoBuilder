@@ -48,6 +48,13 @@ std::filesystem::path currentFile() {
 
 std::filesystem::path openSessionFile(const std::filesystem::path& folder, std::string_view kind, int keep) {
     namespace fs = std::filesystem;
+    // Close the file in use first: Windows will not delete an open file, and
+    // it may be one of the old ones cleared away below.
+    {
+        const std::lock_guard lock(g_mutex);
+        g_file.close();
+        g_path.clear();
+    }
     std::error_code ec;
     fs::create_directories(folder, ec);
     if (!fs::is_directory(folder, ec)) return {};
