@@ -11,6 +11,7 @@
 
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -43,6 +44,9 @@ struct AutoEditJobResult {
     std::vector<Chapter> chapters;  ///< A spotlight's intro and moves; empty for trailers.
     double bpm = 0.0;          ///< 0 when the project has no music.
     double beatConfidence = 0.0;
+    /// For each capture analyzed (by source id): the stretches the edit skips
+    /// as still or dark, unless they are marked "allow" or "must use".
+    std::map<std::string, std::vector<std::pair<Time, Time>>> skipped;
 };
 
 [[nodiscard]] AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options);

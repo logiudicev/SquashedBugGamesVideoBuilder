@@ -30,7 +30,7 @@ struct Name {
 
 constexpr Name<FramingMode> kFramingModes[] = {
     {FramingMode::Fill, "fill"}, {FramingMode::BlurFit, "blur_fit"}, {FramingMode::Fit, "fit"}};
-constexpr Name<MarkKind> kMarkKinds[] = {{MarkKind::Never, "never"}, {MarkKind::Must, "must"}};
+constexpr Name<MarkKind> kMarkKinds[] = {{MarkKind::Never, "never"}, {MarkKind::Must, "must"}, {MarkKind::Allow, "allow"}};
 constexpr Name<ColorOverride> kColorOverrides[] = {
     {ColorOverride::Auto, "auto"}, {ColorOverride::BT709, "bt709"}, {ColorOverride::BT601, "bt601"}};
 constexpr Name<RangeOverride> kRangeOverrides[] = {

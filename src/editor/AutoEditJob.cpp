@@ -123,6 +123,7 @@ AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
         }
         analyses.push_back(std::make_unique<analysis::FootageAnalysis>(std::move(*analyzed.analysis)));
         sources.push_back({source.id, analyses.back().get(), source.marks});
+        result.skipped[source.id] = analyses.back()->unusableRanges();
     }
 
     AutoEditOptions edit;

@@ -29,7 +29,8 @@ Project sample(const fs::path& dir) {
     project.sources[0].trim = EdgeTrim{0.15, 0.0, 0.05, 0.02};
     project.sources[0].covers = {{0.5, 0.75, 0.25, 0.125}};
     project.sources[0].marks = {{MarkKind::Never, Time{kTicksPerSecond * 3}, Time{kTicksPerSecond * 5 + 11}},
-                                {MarkKind::Must, Time{kTicksPerSecond * 40}, Time{kTicksPerSecond * 42}}};
+                                {MarkKind::Must, Time{kTicksPerSecond * 40}, Time{kTicksPerSecond * 42}},
+                                {MarkKind::Allow, Time{kTicksPerSecond * 50}, Time{kTicksPerSecond * 61}}};
 
     Cut cut;
     cut.id = "main";
@@ -194,7 +195,7 @@ TEST_CASE("mistakes are reported with the exact location", "[project]") {
     CHECK_THAT(errorOf(head + R"({"id":"c","source":"a","timeline_frame":0,"duration_frames":10,"ramp":{"enabled":true,"slow_at_frame":5,"slow_frames":40}})" + tail),
                ContainsSubstring("ramp.slow_frames must be between 1 and the clip's length"));
     CHECK_THAT(errorOf(R"({"schema_version":1,"sources":[{"id":"a","file":"x.mp4","marks":[{"kind":"maybe","in_ticks":0,"out_ticks":9}]}]})"),
-               ContainsSubstring("expected one of: never, must"));
+               ContainsSubstring("expected one of: never, must, allow"));
     CHECK_THAT(errorOf(R"({"schema_version":1,"sources":[{"id":"a","file":"x.mp4","marks":[{"kind":"never","in_ticks":9,"out_ticks":9}]}]})"),
                ContainsSubstring("sources[0].marks[0].out_ticks must be after in_ticks"));
     CHECK_THAT(errorOf(R"({"schema_version":1,"sources":[{"id":"a","file":"x.mp4","marks":[{"kind":"must","out_ticks":9}]}]})"),

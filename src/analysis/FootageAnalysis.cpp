@@ -210,6 +210,20 @@ bool FootageAnalysis::usableOver(Time start, Time length) const {
     return true;
 }
 
+std::vector<std::pair<Time, Time>> FootageAnalysis::unusableRanges() const {
+    std::vector<std::pair<Time, Time>> ranges;
+    for (std::size_t i = 0; i < windows.size(); ++i) {
+        if (windows[i].usable) continue;
+        const Time start = windowLength * static_cast<std::int64_t>(i);
+        if (!ranges.empty() && ranges.back().second == start) {
+            ranges.back().second = start + windowLength;
+        } else {
+            ranges.emplace_back(start, start + windowLength);
+        }
+    }
+    return ranges;
+}
+
 void FootageAnalysis::centerOver(Time start, Time length, double& x, double& y) const {
     x = y = 0.5;
     if (windows.empty() || length <= Time{}) return;

@@ -52,6 +52,9 @@ struct FootageAnalysis {
     [[nodiscard]] double intensityOver(Time start, Time length) const;
     /// True if every window touching [start, start + length) is usable.
     [[nodiscard]] bool usableOver(Time start, Time length) const;
+    /// The stretches skipped as unusable (still, dark), as [start, end) in
+    /// time order, with neighboring windows joined.
+    [[nodiscard]] std::vector<std::pair<Time, Time>> unusableRanges() const;
     /// Intensity-weighted position of the action over the range.
     void centerOver(Time start, Time length, double& x, double& y) const;
     /// Where to center a crop that keeps `cropWidth` (0 to 1) of the picture's

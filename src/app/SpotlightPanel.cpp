@@ -475,8 +475,22 @@ void Editor::markerWindow() {
             }
         }
         if (footageMarks) {
+            // What the program skips as still or dark: a darker band with stripes.
+            if (const auto found = skipped_.find(source->id); found != skipped_.end()) {
+                for (const auto& [from, to] : found->second) {
+                    const float a = x(from), b = std::max(x(to), x(from) + 2.0f);
+                    draw->AddRectFilled(ImVec2(a, p0.y), ImVec2(b, p0.y + height), IM_COL32(25, 25, 28, 255));
+                    draw->PushClipRect(ImVec2(a, p0.y), ImVec2(b, p0.y + height), true);
+                    for (float stripe = a - height; stripe < b; stripe += 6.0f) {
+                        draw->AddLine(ImVec2(stripe, p0.y + height), ImVec2(stripe + height, p0.y), IM_COL32(90, 90, 95, 255));
+                    }
+                    draw->PopClipRect();
+                }
+            }
             for (const SourceMark& mark : source->marks) {
-                const ImU32 color = mark.kind == MarkKind::Never ? IM_COL32(220, 60, 50, 255) : IM_COL32(70, 200, 110, 255);
+                const ImU32 color = mark.kind == MarkKind::Never  ? IM_COL32(220, 60, 50, 255)
+                                    : mark.kind == MarkKind::Must ? IM_COL32(70, 200, 110, 255)
+                                                                  : IM_COL32(80, 150, 240, 255);
                 draw->AddRectFilled(ImVec2(x(mark.in), p0.y), ImVec2(std::max(x(mark.out), x(mark.in) + 2.0f), p0.y + height), color);
             }
         }
@@ -501,7 +515,8 @@ void Editor::markerWindow() {
         }
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip(chapters       ? "Red: chapters. Blue: the hook. Yellow: what is marked."
-                              : footageMarks ? "Red: never used. Green: must be used. Yellow: what is marked."
+                              : footageMarks ? "Red: never used. Green: must be used. Blue: allowed.\n"
+                                               "Striped: skipped as still or dark (Allow or Must use brings it back). Yellow: what is marked."
                                              : "Red: this move's clips. Gray: other moves'. Yellow: what is marked.");
         }
     }
@@ -545,7 +560,8 @@ void Editor::markerWindow() {
         }
         marks.push_back({kind, *markIn_, *markOut_});
         session_.setSourceMarks(source->id, marks);
-        status(std::format("{}: {} - {}", kind == MarkKind::Never ? "Never used" : "Must be used", clock(*markIn_), clock(*markOut_)));
+        status(std::format("{}: {} - {}", kind == MarkKind::Never ? "Never used" : kind == MarkKind::Must ? "Must be used" : "Allowed",
+                           clock(*markIn_), clock(*markOut_)));
         markIn_.reset();
         markOut_.reset();
     };
@@ -602,6 +618,7 @@ void Editor::markerWindow() {
         if (chapters && ImGui::IsKeyPressed(ImGuiKey_C, false)) addChapter();
         if (footageMarks && ImGui::IsKeyPressed(ImGuiKey_N, false)) addMark(MarkKind::Never);
         if (footageMarks && ImGui::IsKeyPressed(ImGuiKey_M, false)) addMark(MarkKind::Must);
+        if (footageMarks && ImGui::IsKeyPressed(ImGuiKey_A, false)) addMark(MarkKind::Allow);
         if (!footageMarks && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))) add();
     }
     if (ImGui::Button(markerPlaying_ ? "Pause##marker" : "Play##marker", ImVec2(ImGui::GetFontSize() * 4.5f, 0))) togglePlay();
@@ -619,6 +636,11 @@ void Editor::markerWindow() {
         ImGui::SameLine();
         if (ImGui::Button("Must use (M)")) addMark(MarkKind::Must);
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Puts this part in the automatic edit, on one of its strongest moments.");
+        ImGui::SameLine();
+        if (ImGui::Button("Allow (A)")) addMark(MarkKind::Allow);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip("Lets the automatic edit use this part although it looks still or dark\n(a slow, moody moment, a dark level). It is not forced in.");
+        }
     } else if (ImGui::Button(chapters ? "Use as the hook (Enter)" : "Add to the move (Enter)")) {
         add();
     }
@@ -651,7 +673,9 @@ void Editor::markerWindow() {
     } else if (chapters) {
         ImGui::TextDisabled("Space plays, the arrows step (Shift: ten frames). C adds a chapter here; I and O mark the opening hook.");
     } else if (footageMarks) {
-        ImGui::TextDisabled("Space plays, the arrows step (Shift: ten frames). I and O mark a part; N never uses it, M must use it.");
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("Space plays, the arrows step (Shift: ten frames). I and O mark a part; N never uses it, M must use it, A allows it.");
+        ImGui::PopStyleColor();
     } else if (!target) {
         ImGui::TextColored(kHintColor, "Choose the move these clips show.");
     } else {
@@ -669,19 +693,46 @@ void Editor::footageMarksButton(const std::string& sourceId) {
 }
 
 void Editor::footageMarksSummary() {
-    int never = 0, must = 0;
+    int never = 0, must = 0, allowed = 0;
     for (const ProjectSource& source : session_.project().sources) {
-        for (const SourceMark& mark : source.marks) (mark.kind == MarkKind::Never ? never : must) += 1;
+        for (const SourceMark& mark : source.marks) (mark.kind == MarkKind::Never ? never : mark.kind == MarkKind::Must ? must : allowed) += 1;
     }
-    if (never + must == 0) return;
+    if (never + must + allowed == 0) return;
     ImGui::SameLine();
     std::string text;
     if (never > 0) text = std::to_string(never) + (never == 1 ? " part never used" : " parts never used");
     if (must > 0) text += (text.empty() ? "" : ", ") + std::to_string(must) + " must be used";
+    if (allowed > 0) text += (text.empty() ? "" : ", ") + std::to_string(allowed) + " allowed";
     ImGui::TextDisabled("%s", text.c_str());
 }
 
 void Editor::footageMarksList(const ProjectSource& source) {
+    // What the program skips here, and a way to let it all back in.
+    if (const auto found = skipped_.find(source.id); found != skipped_.end() && !found->second.empty()) {
+        std::vector<std::pair<Time, Time>> open;  // skipped stretches no mark covers yet
+        double seconds = 0;
+        for (const auto& range : found->second) {
+            seconds += (range.second - range.first).seconds();
+            const bool marked = std::any_of(source.marks.begin(), source.marks.end(),
+                                            [&](const SourceMark& m) { return m.in < range.second && range.first < m.out; });
+            if (!marked) open.push_back(range);
+        }
+        ImGui::TextDisabled("Skipped as still or dark: %d %s, %.1f s.", static_cast<int>(found->second.size()),
+                            found->second.size() == 1 ? "part" : "parts", seconds);
+        if (!open.empty()) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Allow all skipped parts")) {
+                std::vector<SourceMark> marks = source.marks;
+                for (const auto& [from, to] : open) {
+                    if (marks.size() >= kMaxSourceMarks) break;
+                    marks.push_back({MarkKind::Allow, from, to});
+                }
+                if (marks.size() - source.marks.size() < open.size()) status("Some skipped parts were left: a capture can have at most " + std::to_string(kMaxSourceMarks) + " marks.", true);
+                session_.setSourceMarks(source.id, marks);
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Lets the automatic edit use every skipped part of this capture.\nUseful when the game is slow or dark by design.");
+        }
+    }
     if (source.marks.empty()) {
         ImGui::TextDisabled("No marks on this capture: the automatic edit picks by action alone.");
         return;
@@ -690,8 +741,10 @@ void Editor::footageMarksList(const ProjectSource& source) {
     for (std::size_t i = 0; i < source.marks.size(); ++i) {
         const SourceMark& mark = source.marks[i];
         ImGui::PushID(static_cast<int>(i));
-        ImGui::TextColored(mark.kind == MarkKind::Never ? ImVec4(0.95f, 0.45f, 0.4f, 1.0f) : ImVec4(0.4f, 0.85f, 0.5f, 1.0f), "%s",
-                           mark.kind == MarkKind::Never ? "Never use" : "Must use");
+        ImGui::TextColored(mark.kind == MarkKind::Never  ? ImVec4(0.95f, 0.45f, 0.4f, 1.0f)
+                           : mark.kind == MarkKind::Must ? ImVec4(0.4f, 0.85f, 0.5f, 1.0f)
+                                                         : ImVec4(0.45f, 0.65f, 1.0f, 1.0f),
+                           "%s", mark.kind == MarkKind::Never ? "Never use" : mark.kind == MarkKind::Must ? "Must use" : "Allowed");
         ImGui::SameLine();
         ImGui::Text("%s - %s", clock(mark.in).c_str(), clock(mark.out).c_str());
         ImGui::SameLine();

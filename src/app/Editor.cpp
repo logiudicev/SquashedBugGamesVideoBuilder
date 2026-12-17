@@ -420,6 +420,7 @@ void Editor::forgetProjectState() {
     spotlightRemake_ = false;
     showMarker_ = markerPlaying_ = false;
     markerMove_.clear();
+    skipped_.clear();
     markerSource_.clear();
     markIn_.reset();
     markOut_.reset();
@@ -2538,6 +2539,8 @@ void Editor::finishAutoEdit() {
         if (result.error != "canceled") status(result.error, true);
         return;
     }
+    // What the footage analysis skipped stays true even if the project changed meanwhile.
+    for (const auto& [id, ranges] : result.skipped) skipped_[id] = ranges;
     if (session_.project().sources != autoEdit_.sourcesAtStart || session_.project().music != autoEdit_.musicAtStart ||
         session_.cut().clips != autoEdit_.clipsAtStart || session_.project().mode != autoEdit_.modeAtStart ||
         session_.project().spotlight != autoEdit_.spotlightAtStart || session_.project().devlog != autoEdit_.devlogAtStart) {
@@ -2691,7 +2694,7 @@ void Editor::shortcutsWindow() {
             {"Mouse wheel on the picture", "Zoom in on the picture; drag to move, double-click to see it all"},
             {"Ctrl + / Ctrl - / Ctrl 0", "Larger, smaller or normal text everywhere"},
             {"I / O in a marking window", "Mark where a part starts / ends"},
-            {"N / M in Mark footage", "The marked part is never used / must be used"},
+            {"N / M / A in Mark footage", "The marked part is never used / must be used / allowed"},
             {"Ctrl click on a slider", "Type an exact value"},
             {"F1", "Show or hide this list"},
         };

@@ -382,3 +382,19 @@ TEST_CASE("crops stay with the hero where the game keeps one place for them", "[
     CHECK_FALSE(even.heroPosition());
     CHECK(even.heroCropCenterOver(Time{}, even.windowLength, cropWidth) == even.cropCenterOver(Time{}, even.windowLength, cropWidth));
 }
+
+TEST_CASE("skipped stretches are reported as joined time ranges", "[footage][marks]") {
+    FootageAnalysis a;
+    for (const bool usable : {true, false, false, true, false, true, true, false}) {
+        FootageWindow w;
+        w.usable = usable;
+        a.windows.push_back(w);
+    }
+    const Time q = a.windowLength;
+    const auto ranges = a.unusableRanges();
+    REQUIRE(ranges.size() == 3);
+    CHECK(ranges[0] == std::pair{q, q * 3});
+    CHECK(ranges[1] == std::pair{q * 4, q * 5});
+    CHECK(ranges[2] == std::pair{q * 7, q * 8});  // up to the end of the capture
+    CHECK(FootageAnalysis{}.unusableRanges().empty());
+}

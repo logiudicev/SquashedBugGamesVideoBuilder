@@ -379,6 +379,20 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
     // About how long the opening cards (content notice, studio card) cover the picture.
     const auto coveredUntil = static_cast<std::int64_t>(
         rate.perSecond() * (options.profile == PacingProfile::Trailer ? std::max(options.noticeSeconds, 0.0) + (options.studioCard ? 1.9 : 0.0) : 0.0));
+    // Skipped (still, dark) footage may be used where every skipped window is marked "allow".
+    const auto allowedOver = [&](std::size_t s, Time in, Time length) {
+        const FootageAnalysis& footage = *sources[s].analysis;
+        if (in < Time{} || length <= Time{} || in + length > footage.duration()) return false;
+        for (std::size_t w = footage.windowAt(in), lastWindow = footage.windowAt(in + length - Time{1}); w <= lastWindow; ++w) {
+            if (footage.windows[w].usable) continue;
+            const Time middle = footage.windowLength * static_cast<std::int64_t>(w) + Time{footage.windowLength.ticks() / 2};
+            const bool allowed = std::any_of(sources[s].marks.begin(), sources[s].marks.end(), [&](const SourceMark& mark) {
+                return mark.kind == MarkKind::Allow && mark.in <= middle && middle < mark.out;
+            });
+            if (!allowed) return false;
+        }
+        return true;
+    };
     const auto neverUse = [&](std::size_t s, Time in, Time out) {
         return std::any_of(sources[s].marks.begin(), sources[s].marks.end(),
                            [&](const SourceMark& mark) { return mark.kind == MarkKind::Never && mark.in < out && in < mark.out; });
@@ -474,7 +488,7 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
             const FootageAnalysis& footage = *sources[s].analysis;
             if (neverUse(s, in, in + length) || overlaps(used, s, in, in + length)) return;
             // A must-use part goes in even where the footage looks unusable (calm, a menu).
-            if (!marked && !footage.usableOver(in, length)) return;
+            if (!marked && !footage.usableOver(in, length) && !allowedOver(s, in, length)) return;
             const std::size_t firstWindow = footage.windowAt(in), lastWindow = footage.windowAt(in + length - Time{1});
             double sum = 0;
             for (std::size_t w = firstWindow; w <= lastWindow; ++w) sum += footage.windows[w].intensity;

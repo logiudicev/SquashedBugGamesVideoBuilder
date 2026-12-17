@@ -240,6 +240,8 @@ private:
     void forgetProjectState();  // another project is coming: nothing of this one may linger
     void startNewProject();
     std::vector<std::string> autoNotes_;
+    /// By source id: what the last automatic edit skipped as still or dark (shown in Mark footage).
+    std::map<std::string, std::vector<std::pair<Time, Time>>> skipped_;
     bool autoEditWanted_ = false;  // footage or music arrived: build the edit without being asked
     [[nodiscard]] bool cutIsAutomatic() const;  // nothing on the timeline was placed or kept by hand
     double autoFoundBpm_ = 0.0;
