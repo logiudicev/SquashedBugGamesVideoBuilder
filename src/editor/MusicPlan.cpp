@@ -73,4 +73,11 @@ bool isPlainPlan(const std::vector<MusicPiece>& pieces) {
     return pieces.empty() || (pieces.size() == 1 && pieces.front().track == 0 && pieces.front().sourceIn == Time{});
 }
 
+SongMoment songAt(const std::vector<MusicPiece>& plan, Time joined) {
+    if (plan.empty()) return {0, joined};
+    std::size_t k = 0;
+    while (k + 1 < plan.size() && plan[k + 1].at <= joined) ++k;
+    return {plan[k].track, plan[k].sourceIn + (joined - plan[k].at)};
+}
+
 }  // namespace tbr::editor

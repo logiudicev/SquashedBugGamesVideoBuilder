@@ -6,6 +6,7 @@
 #include "app/Doctor.hpp"
 #include "app/ExportQueue.hpp"
 #include "app/FileBrowser.hpp"
+#include "app/SoundPictures.hpp"
 #include "app/SpeechModel.hpp"
 #include "app/StudioApp.hpp"
 #include "audio/AudioOutput.hpp"
@@ -233,6 +234,7 @@ private:
         std::vector<std::filesystem::path> hudLooked;   // the captures it looked through
     };
     AutoEditState autoEdit_;
+    SoundPictures soundPictures_;  // waveforms and beats for the timeline
     int autoProfile_ = 1;       // Trailer
     float autoLength_ = 0.0f;   // 0 = the profile's own length
     int autoMask_ = 0;

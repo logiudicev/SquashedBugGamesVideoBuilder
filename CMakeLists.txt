@@ -290,6 +290,7 @@ add_library(tbr_autoedit STATIC
   src/editor/AutoEditJob.hpp
   src/editor/AutoEditor.cpp
   src/editor/MusicPlan.cpp
+  src/editor/SoundPicture.cpp
   src/editor/MusicPlan.hpp
   src/editor/SpotlightEditor.cpp
   src/editor/DevLogEditor.cpp
@@ -306,6 +307,7 @@ add_executable(tbr_studio
   src/app/Doctor.cpp
   src/app/Doctor.hpp
   src/app/Editor.cpp
+  src/app/SoundPictures.cpp
   src/app/SpotlightPanel.cpp
   src/app/DevLogPanel.cpp
   src/app/SpeechModel.cpp
@@ -376,6 +378,7 @@ if(TBR_BUILD_TESTS)
     tests/test_media.cpp
     tests/test_qrcode.cpp
     tests/test_music_plan.cpp
+    tests/test_sound_picture.cpp
     tests/test_output_preset.cpp
     tests/test_project.cpp
     tests/test_spotlight_editor.cpp

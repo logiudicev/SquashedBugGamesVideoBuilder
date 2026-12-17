@@ -375,6 +375,11 @@ Seeing better:
 
 The text size and the formats ticked in Export are remembered the next time you start.
 Point at a shot that is too narrow to read and a note says what it is.
+Under the shots, the **music row** shows the song as this cut plays it: its waveform
+from where the cut starts the music (joined songs follow one another), and its beats,
+with taller lines on the bar lines the shots cut on. Point at it for the song, the
+moment in it and the tempo. Your own sounds show their waveforms too. A short
+timeline panel squeezes the rows to keep them all in view.
 The timeline follows the playhead while it plays, and a title can arrive with a
 **Glitch** or **Wipe** as well as a slam, rise or fade (**Arrives** in the Inspector).
 
@@ -388,7 +393,7 @@ Adjusting by hand:
 - **Add picture...** puts any picture file on screen at the playhead (an award, a
   rating badge, a second logo); position, size and timing work as for text.
 - **Add sound...** puts any sound file on the timeline at the playhead: a voice-over,
-  a stinger, a one-off effect. It appears as a green bar under the shots. Drag it to
+  a stinger, a one-off effect. It appears as a green bar, with its waveform, under the music. Drag it to
   move it (it sticks to cuts and the playhead; hold Shift to place it freely), drag its
   end to shorten it, press Delete to remove it. Click it for its level and for **Lower
   the music while it plays**, which is on by default so a voice is heard over the

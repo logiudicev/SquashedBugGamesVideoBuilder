@@ -36,4 +36,16 @@ void trimMusicPlan(std::vector<MusicPiece>& pieces, Time end);
 /// Whether the plan is just the first song from its start: the same as no plan.
 [[nodiscard]] bool isPlainPlan(const std::vector<MusicPiece>& pieces);
 
+/// Which song is playing at a moment of the joined music, and where in it.
+struct SongMoment {
+    std::size_t track = 0;  ///< As MusicPiece::track.
+    Time at{};              ///< In the song's own time.
+};
+
+/// What plays at `joined` (Project::musicIn plus the time on the timeline).
+/// No plan: the first song as it is. With a plan: the piece that holds that
+/// moment; the last piece plays on (it loops by being joined again, so the
+/// plan always reaches the end of the video).
+[[nodiscard]] SongMoment songAt(const std::vector<MusicPiece>& plan, Time joined);
+
 }  // namespace tbr::editor

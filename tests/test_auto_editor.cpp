@@ -672,3 +672,23 @@ TEST_CASE("of a long song, the passage that ends where a section ends is used", 
     REQUIRE(flat.error.empty());
     CHECK(flat.musicIn == Time::fromSecondsRounded(8.0));
 }
+
+TEST_CASE("slow music starts and ends on its own bar lines, not halfway through a bar", "[autoedit]") {
+    // At 90 BPM the edit cuts on half-beats; the music's bars are still four
+    // of its own beats. Here the first downbeat is the third beat heard.
+    Setup s;
+    s.options.beats = music(150.0, 90.0);
+    s.options.beats.firstDownbeat = 2;
+    const AutoEditResult result = autoEdit(s.sources, s.options);
+    INFO(result.error);
+    REQUIRE(result.error.empty());
+    const double beat = 60.0 / 90.0;
+    const auto beatsFromStart = [&](double seconds) { return (seconds - 0.5) / beat; };
+    // Every bar line is beat 2, 6, 10, ... of the music.
+    const double startBeat = beatsFromStart(result.musicIn.seconds());
+    CHECK(std::fabs(startBeat - std::round(startBeat)) < 1e-3);
+    CHECK(static_cast<long>(std::lround(startBeat)) % 4 == 2);
+    const double endBeat = beatsFromStart(result.musicIn.seconds() + static_cast<double>(result.cut.bodyFrames()) / 60.0);
+    CHECK(std::fabs(endBeat - std::round(endBeat)) < 0.05);
+    CHECK(static_cast<long>(std::lround(endBeat)) % 4 == 2);
+}
