@@ -318,6 +318,15 @@ bool EditSession::setSourceCovers(const std::string& sourceId, const std::vector
     return commit();
 }
 
+bool EditSession::setSourceIgnore(const std::string& sourceId, const std::vector<CoverRect>& areas) {
+    if (!sourceId.empty() && !project_.findSource(sourceId)) return false;
+    begin("Mark areas that are not action", false);
+    for (ProjectSource& source : project_.sources) {
+        if (sourceId.empty() || source.id == sourceId) source.ignore = areas;
+    }
+    return commit();
+}
+
 bool EditSession::setBrandOverrides(const std::string& overrides) {
     if (overrides == project_.brandOverrides) return false;
     begin(overrides.empty() ? "Use the brand profile" : "Change this project's brand", false);

@@ -20,6 +20,7 @@ TEST_CASE("preferences survive being saved and read back", "[preferences]") {
     preferences.exportThumbnail = false;
     preferences.fullEditor = true;
     preferences.builtInFileWindow = true;
+    preferences.savedAreas = {{"Titans", {{0.0, 0.0, 0.3, 0.1}, {0.8, 0.9, 0.2, 0.1}}}, {"Kart", {}}};
     REQUIRE_FALSE(savePreferences(preferences, file));
     CHECK(loadPreferences(file) == preferences);
 
@@ -48,5 +49,18 @@ TEST_CASE("missing or damaged preferences fall back to the defaults", "[preferen
     CHECK_FALSE(odd.exportThumbnail);
     REQUIRE(odd.exportPresets.has_value());
     CHECK(*odd.exportPresets == std::vector<std::string>{"a"});
+    fs::remove_all(folder);
+}
+
+TEST_CASE("saved areas that are damaged are skipped or kept in range", "[preferences]") {
+    const fs::path folder = fs::temp_directory_path() / "tbr_preferences_test3";
+    fs::remove_all(folder);
+    fs::create_directories(folder);
+    std::ofstream(folder / "p.json") << R"({"saved_areas":[{"name":"ok","areas":[{"x":2,"y":-1,"width":0.5,"height":"tall"}]},
+        {"name":""},{"areas":[]},5]})";
+    const Preferences read = loadPreferences(folder / "p.json");
+    REQUIRE(read.savedAreas.size() == 1);
+    CHECK(read.savedAreas[0].name == "ok");
+    CHECK(read.savedAreas[0].areas == std::vector<CoverRect>{{1.0, 0.0, 0.5, 0.0}});
     fs::remove_all(folder);
 }

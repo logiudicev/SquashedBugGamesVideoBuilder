@@ -84,6 +84,8 @@ public:
     RelinkResult relink(const std::vector<std::filesystem::path>& folders);
     /// Sets the areas to blur out on one capture, or on all when `sourceId` is empty.
     bool setSourceCovers(const std::string& sourceId, const std::vector<CoverRect>& covers, bool coalesce = false);
+    /// Sets the areas that are not action on one capture, or on all when `sourceId` is empty.
+    bool setSourceIgnore(const std::string& sourceId, const std::vector<CoverRect>& areas);
     /// This project's own brand values (see Project::brandOverrides); "" for none.
     bool setBrandOverrides(const std::string& overrides);
     /// Replaces a capture's never-use and must-use marks (kept in time order).

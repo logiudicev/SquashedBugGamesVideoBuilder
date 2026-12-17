@@ -372,6 +372,11 @@ Project readProject(const Node& root, const fs::path& baseDir) {
             source.covers.push_back({cover.number("x", 0.0, 1.0, 0.0), cover.number("y", 0.0, 1.0, 0.0),
                                      cover.number("width", 0.0, 1.0, 0.0), cover.number("height", 0.0, 1.0, 0.0)});
         });
+        item.each("ignore", [&](const Node& area) {
+            area.requireObject();
+            source.ignore.push_back({area.number("x", 0.0, 1.0, 0.0), area.number("y", 0.0, 1.0, 0.0),
+                                     area.number("width", 0.0, 1.0, 0.0), area.number("height", 0.0, 1.0, 0.0)});
+        });
         item.each("marks", [&](const Node& mark) {
             mark.requireObject();
             SourceMark one;
@@ -708,6 +713,12 @@ std::string validateProject(const Project& project) {
                 if (!(value >= 0.0 && value <= 1.0)) return where + ".covers values must be between 0 and 1";
             }
         }
+        if (source.ignore.size() > kMaxCovers) return where + ".ignore may hold at most " + std::to_string(kMaxCovers) + " areas";
+        for (const CoverRect& area : source.ignore) {
+            for (const double value : {area.x, area.y, area.width, area.height}) {
+                if (!(value >= 0.0 && value <= 1.0)) return where + ".ignore values must be between 0 and 1";
+            }
+        }
         if (source.marks.size() > kMaxSourceMarks) return where + ".marks may hold at most " + std::to_string(kMaxSourceMarks) + " parts";
         for (const SourceMark& mark : source.marks) {
             if (mark.in < Time{}) return where + ".marks must not start before zero";
@@ -983,8 +994,13 @@ std::string projectToJson(const Project& given, const fs::path& baseDir) {
                                      {"left", source.trim.left},
                                      {"right", source.trim.right}}},
                                    {"covers", std::move(covers)}});
-        // Written only when there are marks, so ordinary files stay short.
+        // Written only when there are marks or areas, so ordinary files stay short.
         if (!marks.empty()) root["sources"].back()["marks"] = std::move(marks);
+        if (!source.ignore.empty()) {
+            OrderedJson areas = OrderedJson::array();
+            for (const CoverRect& area : source.ignore) areas.push_back({{"x", area.x}, {"y", area.y}, {"width", area.width}, {"height", area.height}});
+            root["sources"].back()["ignore"] = std::move(areas);
+        }
     }
     root["sounds"] = OrderedJson::array();
     for (const ProjectSound& sound : project.sounds) {

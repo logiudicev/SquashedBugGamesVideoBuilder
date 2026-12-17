@@ -115,6 +115,9 @@ AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
         if (trim.bottom > 0) analyze.masks.push_back({0.0, 1.0 - trim.bottom, 1.0, trim.bottom});
         if (trim.left > 0) analyze.masks.push_back({0.0, 0.0, trim.left, 1.0});
         if (trim.right > 0) analyze.masks.push_back({1.0 - trim.right, 0.0, trim.right, 1.0});
+        // Blurred areas cannot show action, and the areas marked as not action are not judged.
+        for (const CoverRect& area : source.covers) analyze.masks.push_back({area.x, area.y, area.width, area.height});
+        for (const CoverRect& area : source.ignore) analyze.masks.push_back({area.x, area.y, area.width, area.height});
         analyze.progress = [&](double p) { return report(0.85 * (static_cast<double>(i) + p) / count, stage); };
         analysis::AnalyzeResult analyzed = analysis::analyzeFootageCached(source.file, options.cacheDir, analyze);
         if (!analyzed.ok()) {
