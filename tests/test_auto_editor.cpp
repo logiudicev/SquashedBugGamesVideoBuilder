@@ -603,3 +603,35 @@ TEST_CASE("a locked clip that shows a must-use part counts, and marks never move
     CHECK(showing == 1);
     for (const std::string& note : again.notes) CHECK_THAT(note, !Catch::Matchers::ContainsSubstring("must use"));
 }
+
+TEST_CASE("allow marks let the edit use footage it would skip, without forcing it in", "[autoedit][marks]") {
+    // Only s3 may be used, and it runs short: its "menu" at 12-16 s is wanted.
+    Setup s;
+    for (std::size_t i = 0; i < s.sources.size(); ++i) {
+        if (i != 2) s.sources[i].marks = {{MarkKind::Never, Time{}, seconds(90.0)}};
+    }
+    const auto inMenu = [&](const Clip& clip) {
+        return clip.source == "s3" && clip.sourceIn < seconds(16.0) && seconds(12.0) < clip.sourceIn + sourceLength(clip);
+    };
+    const AutoEditResult skipped = autoEdit(s.sources, s.options);
+    REQUIRE(skipped.error.empty());
+    CHECK(std::none_of(skipped.cut.clips.begin(), skipped.cut.clips.end(), inMenu));
+
+    s.sources[2].marks = {{MarkKind::Allow, seconds(12.0), seconds(16.0)}};
+    const AutoEditResult allowed = autoEdit(s.sources, s.options);
+    REQUIRE(allowed.error.empty());
+    REQUIRE(validateProject(s.asProject(allowed.cut)).empty());
+    CHECK(std::any_of(allowed.cut.clips.begin(), allowed.cut.clips.end(), inMenu));
+    // Allowing one menu does not open the others (36-40 s, 56-60 s, ... are still skipped).
+    for (const Clip& clip : allowed.cut.clips) {
+        if (inMenu(clip)) continue;
+        CHECK(s.analyses[2].usableOver(clip.sourceIn, sourceLength(clip)));
+    }
+
+    // With plenty of footage, an allowed calm part is only used if it earns its place: never forced.
+    Setup plenty;
+    plenty.sources[2].marks = {{MarkKind::Allow, seconds(12.0), seconds(16.0)}};
+    const AutoEditResult free = autoEdit(plenty.sources, plenty.options);
+    REQUIRE(free.error.empty());
+    for (const std::string& note : free.notes) CHECK_THAT(note, !Catch::Matchers::ContainsSubstring("must use"));
+}

@@ -68,6 +68,7 @@ inline constexpr std::size_t kMaxCovers = 8;
 enum class MarkKind {
     Never,  ///< Keep out of every edit (a bug, a spoiler, a loading screen).
     Must,   ///< Put in the edit (a moment that has to be seen).
+    Allow,  ///< May be used although the program skips it as still or dark; not forced in.
 };
 struct SourceMark {
     MarkKind kind = MarkKind::Never;
