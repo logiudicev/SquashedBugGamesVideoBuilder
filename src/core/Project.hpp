@@ -124,7 +124,16 @@ enum class TransitionType {
     Shake,      ///< The picture shakes as the new shot lands.
     RgbSplit,   ///< The color channels pull apart and snap back.
     HitStop,    ///< A white frame, then the new shot holds still for a moment before moving.
+    ZoomThrough,  ///< The camera rushes into the old shot and out of the new one.
+    ColorFlash,   ///< A flash in the brand's accent color.
+    DipToWhite,   ///< Fades to white and back: softer and longer than a flash.
+    Strobe,       ///< A few quick white flickers around the cut.
+    Shutter,      ///< Black bars close from above and below, then open on the new shot.
+    Blinds,       ///< Bands in the accent color sweep shut and open again.
+    DropIn,       ///< The new shot drops in from above and bounces to rest.
+    Impact,       ///< A hit: white flash, the colors split and the picture shakes.
 };
+inline constexpr int kTransitionTypeCount = static_cast<int>(TransitionType::Impact) + 1;
 
 struct Transition {
     TransitionType type = TransitionType::Cut;
@@ -135,6 +144,25 @@ struct Transition {
 /// The default length of each kind of transition, in seconds.
 [[nodiscard]] double defaultTransitionSeconds(TransitionType type);
 [[nodiscard]] const char* transitionLabel(TransitionType type);
+/// One line on what it looks like, for tooltips.
+[[nodiscard]] const char* transitionHint(TransitionType type);
+
+/// The families of transitions the automatic edit picks from.
+enum class TransitionStyle {
+    Mixed,    ///< A bit of everything that suits a game trailer.
+    Punchy,   ///< Whips, zooms, drops and hits: movement.
+    Smooth,   ///< Dips, color flashes, shutters and blinds: no jolts.
+    Glitchy,  ///< Glitches, color splits and strobes.
+    Custom,   ///< The ones chosen by hand (EditChoices::transitionPick).
+};
+inline constexpr int kTransitionStyleCount = 5;
+[[nodiscard]] const char* transitionStyleLabel(TransitionStyle style);
+/// A set of transition types as bits (bit n is TransitionType n).
+[[nodiscard]] constexpr std::uint32_t transitionBit(TransitionType type) { return 1u << static_cast<unsigned>(type); }
+/// The types a style picks from, in a fixed order. For Custom, those in `pick`.
+[[nodiscard]] std::vector<TransitionType> transitionPool(TransitionStyle style, std::uint32_t pick);
+/// The default hand-picked set: the same as Mixed.
+[[nodiscard]] std::uint32_t defaultTransitionPick();
 
 /// A change of speed inside a clip: fast up to the key moment, slow motion
 /// through it, then normal. See core/SpeedRamp.hpp.
@@ -224,6 +252,14 @@ enum class SfxKind {
     Impact,  ///< Starts on its frame: for flashes, title slams and hard hits.
     Riser,   ///< Ends on its frame: builds into a drop or the end card.
 };
+
+/// The sound that goes with a transition, and how loud (dB), when one does:
+/// a whoosh for movement, an impact for flashes and hits.
+struct TransitionSound {
+    SfxKind kind;
+    double gainDb;
+};
+[[nodiscard]] std::optional<TransitionSound> transitionSound(TransitionType type);
 
 struct SoundEffect {
     std::string id;
@@ -355,6 +391,16 @@ struct EditChoices {
     bool studioCard = true;  ///< Open with the studio card.
     bool hideHud = true;     ///< Find the game's fixed interface and trim or blur it.
     bool notice = true;      ///< Open with the brand's content notice, when it has one.
+    /// How many cuts get a transition effect: 0 none (hard cuts only), 1 a
+    /// few (where a new section starts), 2 some, 3 lots.
+    int transitions = 1;
+    int transitionStyle = 0;  ///< A TransitionStyle.
+    std::uint32_t transitionPick = defaultTransitionPick();  ///< For the Custom style.
+    double transitionLength = 1.0;  ///< Times each one's usual length, 0.5 to 2.
+    bool transitionSounds = true;   ///< A whoosh or an impact with each transition.
+    /// The biggest moment of the edit (where the fast montage starts) gets a
+    /// transition of its own, chosen from the style, whatever the amount.
+    bool transitionAtDrop = true;
     bool operator==(const EditChoices&) const = default;
 };
 

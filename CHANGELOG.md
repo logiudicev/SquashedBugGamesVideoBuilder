@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.0
+
+New:
+- Eight more transitions: zoom through, color flash (in your brand's accent color), dip to white, strobe, shutter, blinds, drop in and impact. There are now 20, each with its own sound.
+- Settings for the automatic transitions, in the Trailer panel and the full editor's Auto Edit tab: how many (none, a few, some or lots), the style (mixed, punchy, smooth, glitchy, or chosen by hand from a list of every transition), how fast they play, whether each gets a whoosh or an impact, and a big one where the montage starts. A change makes the edit again by itself, and the settings are saved with the project.
+- The Inspector lists every transition with a description of each, and a shot's transition length can be set by hand.
+
+Improved:
+- The automatic edit uses every transition of its style before it repeats one, and never puts the same one twice in a row.
+- Character spotlights use the new transitions too.
+
 ## 0.5.1
 
 Fixed:

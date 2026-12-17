@@ -1724,11 +1724,21 @@ void Editor::clipInspector(const Clip& clip) {
             session_.setClipRamp(clip.id, ramp, true);
         }
     }
-    int transition = static_cast<int>(clip.transition.type);
-    if (ImGui::Combo("Arrives with", &transition,
-                     "Cut\0Whip pan left\0Whip pan right\0Whip pan up\0Whip pan down\0Zoom punch\0Flash\0Glitch\0Dip to black\0"
-                     "Slash wipe\0Screen shake\0RGB split\0Hit-stop\0")) {
-        session_.setClipTransition(clip.id, static_cast<TransitionType>(transition));
+    if (ImGui::BeginCombo("Arrives with", transitionLabel(clip.transition.type), ImGuiComboFlags_HeightLargest)) {
+        for (int i = 0; i < kTransitionTypeCount; ++i) {
+            const auto type = static_cast<TransitionType>(i);
+            if (ImGui::Selectable(transitionLabel(type), type == clip.transition.type)) session_.setClipTransition(clip.id, type);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", transitionHint(type));
+        }
+        ImGui::EndCombo();
+    }
+    if (clip.transition.type != TransitionType::Cut) {
+        float seconds = static_cast<float>(static_cast<double>(clip.transition.frames) / fps);
+        if (ImGui::SliderFloat("Transition length", &seconds, 0.05f, 1.5f, "%.2f s")) {
+            const auto frames = std::max<std::int64_t>(2, static_cast<std::int64_t>(std::llround(seconds * fps)));
+            session_.setClipTransition(clip.id, clip.transition.type, frames, true);
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Half plays on the end of the shot before, half on the start of this one.\nIt is kept short enough to fit both.");
     }
 
     ImGui::SeparatorText((std::string("Framing for ") + std::string(aspectLabel(preset().aspect))).c_str());
@@ -3028,6 +3038,7 @@ void Editor::makePanel() {
         ImGui::BeginDisabled(running);
         ImGui::SetNextItemWidth(-FLT_MIN);
         ImGui::Combo("##kind", &autoProfile_, "Teaser (about 20 s)\0Trailer (about 60 s)\0Loop (about 12 s)\0");
+        transitionControls(false);
         ImGui::EndDisabled();
     }
     if (running) {
@@ -3255,6 +3266,67 @@ void Editor::finishAutoEdit() {
     autoPlay_ = !showMarker_;  // show the result straight away, unless clips are being marked
 }
 
+void Editor::transitionControls(bool full) {
+    if (full) ImGui::SeparatorText("Transitions");
+    const auto width = [full] {
+        if (!full) ImGui::SetNextItemWidth(-ImGui::GetFontSize() * 6.0f);
+    };
+    width();
+    ImGui::Combo("Transitions", &autoTransitions_, "None (hard cuts only)\0A few\0Some\0Lots\0");
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("How many cuts get an effect. \"A few\" marks where the music starts a new section;\n"
+                          "\"Lots\" puts one on most bar lines. Any shot's own can be changed in the Inspector.");
+    }
+    ImGui::BeginDisabled(autoTransitions_ == 0 && !autoTransitionAtDrop_);
+    std::string styles;
+    for (int i = 0; i < kTransitionStyleCount; ++i) styles.append(transitionStyleLabel(static_cast<TransitionStyle>(i))).push_back('\0');
+    width();
+    ImGui::Combo("Style", &autoTransitionStyle_, styles.c_str());
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Mixed: a bit of everything.  Punchy: whips, zooms and hits for action.\n"
+                          "Smooth: dips, color flashes and wipes.  Glitchy: digital breakups and strobes.\n"
+                          "Chosen by hand: only the ones you tick (in the full editor's Auto Edit tab).");
+    }
+    if (full) {
+        if (autoTransitionStyle_ == static_cast<int>(TransitionStyle::Custom)) {
+            ImGui::Indent();
+            if (ImGui::BeginTable("##picks", 2)) {
+                for (int i = 1; i < kTransitionTypeCount; ++i) {  // never Cut: that is no transition
+                    const auto type = static_cast<TransitionType>(i);
+                    ImGui::TableNextColumn();
+                    bool on = (autoTransitionPick_ & transitionBit(type)) != 0;
+                    if (ImGui::Checkbox(transitionLabel(type), &on)) {
+                        autoTransitionPick_ = on ? autoTransitionPick_ | transitionBit(type) : autoTransitionPick_ & ~transitionBit(type);
+                    }
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", transitionHint(type));
+                }
+                ImGui::EndTable();
+            }
+            if (transitionPool(TransitionStyle::Custom, autoTransitionPick_).empty()) ImGui::TextColored(kWarnColor, "Tick at least one, or the edit has only hard cuts.");
+            ImGui::Unindent();
+        } else {
+            std::string names;
+            for (TransitionType type : transitionPool(static_cast<TransitionStyle>(autoTransitionStyle_), autoTransitionPick_)) {
+                if (!names.empty()) names += ", ";
+                names += transitionLabel(type);
+            }
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            ImGui::TextWrapped("Uses: %s", names.c_str());
+            ImGui::PopStyleColor();
+        }
+        ImGui::SliderFloat("Speed", &autoTransitionLength_, 0.5f, 2.0f,
+                           autoTransitionLength_ < 0.9f ? "snappier (%.1fx)" : autoTransitionLength_ > 1.1f ? "slower (%.1fx)" : "usual (%.1fx)");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("How long each transition lasts, times its usual length.");
+        ImGui::Checkbox("Sound with each transition", &autoTransitionSounds_);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("A whoosh or an impact under each one, from your brand's sounds\n(Look and sound) or the built-in ones.");
+    }
+    ImGui::EndDisabled();
+    if (full) {
+        ImGui::Checkbox("A big one where the montage starts", &autoTransitionAtDrop_);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The edit's biggest moment, where the shots get fast, arrives with\nthe boldest transition of the style, even when the amount is None.");
+    }
+}
+
 void Editor::autoEditPanel() {
     ImGui::Begin("Auto Edit");
     modePicker();
@@ -3317,6 +3389,7 @@ void Editor::autoEditPanel() {
     }
     ImGui::Combo("Bars start", &autoBarShift_, "Where the program hears them\0One beat later\0Two beats later\0Three beats later\0");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Change this if cuts are on the beat but the big moments\n(the title, section changes) land on the wrong beat of the bar.");
+    if (session_.project().mode == ProjectMode::Trailer) transitionControls(true);
     ImGui::EndDisabled();
 
     if (running) {
@@ -3717,7 +3790,9 @@ void Editor::popups(bool& quit) {
 }
 
 EditChoices Editor::shownChoices() const {
-    return {autoProfile_, static_cast<double>(autoLength_), autoMask_, static_cast<double>(autoBpm_), autoBarShift_, autoStudioCard_, autoHideHud_, autoNotice_};
+    return {autoProfile_, static_cast<double>(autoLength_), autoMask_, static_cast<double>(autoBpm_), autoBarShift_, autoStudioCard_, autoHideHud_, autoNotice_,
+            autoTransitions_, autoTransitionStyle_, autoTransitionPick_, static_cast<double>(autoTransitionLength_),
+            autoTransitionSounds_, autoTransitionAtDrop_};
 }
 
 void Editor::frame(const char* rendererName, bool& quit) {
@@ -3733,6 +3808,12 @@ void Editor::frame(const char* rendererName, bool& quit) {
         autoStudioCard_ = kept.studioCard;
         autoHideHud_ = kept.hideHud;
         autoNotice_ = kept.notice;
+        autoTransitions_ = kept.transitions;
+        autoTransitionStyle_ = kept.transitionStyle;
+        autoTransitionPick_ = kept.transitionPick;
+        autoTransitionLength_ = static_cast<float>(kept.transitionLength);
+        autoTransitionSounds_ = kept.transitionSounds;
+        autoTransitionAtDrop_ = kept.transitionAtDrop;
         choicesShown_ = shownChoices();
     }
     finishAutoEdit();

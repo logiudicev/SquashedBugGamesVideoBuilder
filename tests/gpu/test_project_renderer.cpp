@@ -411,3 +411,99 @@ TEST_CASE("a missing capture is a striped, silent placeholder in the preview, an
     std::vector<float> sound;
     CHECK(renderer.mixAudio(70, sound).empty());
 }
+
+namespace {
+
+/// Two shots of the color bars, cut at frame 60, the second arriving with `type` over 20 frames.
+Project twoShots(const Project& base, TransitionType type) {
+    Project project = base;
+    Cut& cut = project.cuts.front();
+    cut.overlays.clear();
+    Clip second = cut.clips.front();
+    second.id = "c2";
+    second.sourceIn = Time::fromSeconds(1);
+    second.timelineFrame = 60;
+    second.transition = type == TransitionType::Cut ? Transition{} : Transition{type, 20};
+    cut.clips.push_back(second);
+    return project;
+}
+
+/// Mean difference per channel between two pictures of the same size, 0 to 255.
+double difference(const media::Image& a, const media::Image& b) {
+    REQUIRE(a.width == b.width);
+    REQUIRE(a.height == b.height);
+    double sum = 0.0;
+    for (int y = 0; y < a.height; y += 3) {
+        for (int x = 0; x < a.width; x += 3) {
+            for (int c = 0; c < 3; ++c) sum += std::abs(a.at(x, y)[c] - b.at(x, y)[c]);
+        }
+    }
+    return sum / (3.0 * ((a.width + 2) / 3) * ((a.height + 2) / 3));
+}
+
+}  // namespace
+
+TEST_CASE("every transition changes the picture around its cut, and only there", "[render][transitions]") {
+    Fixture f;
+    f.brand.primary = {0, 200, 40, 255};  // a green no color bar has: an accent is easy to tell
+    RenderOptions options = f.options("16x9-1080p");
+    options.preset.width = 480;
+    options.preset.height = 270;
+    RenderReport report;
+    const auto still = [&](TransitionType type, std::int64_t frame) {
+        media::Image out;
+        const std::string error = renderStill(twoShots(f.project, type), f.brand, options, frame, out, report);
+        INFO(error);
+        REQUIRE(error.empty());
+        return out;
+    };
+    const auto green = [](const std::uint8_t* p) { return p[1] > 150 && p[0] < 60 && p[2] < 90; };
+    const auto black = [](const std::uint8_t* p) { return p[0] < 20 && p[1] < 20 && p[2] < 20; };
+    const auto white = [](const std::uint8_t* p) { return p[0] > 230 && p[1] > 230 && p[2] > 230; };
+
+    const media::Image plain58 = still(TransitionType::Cut, 58), plain61 = still(TransitionType::Cut, 61);
+    const media::Image plain40 = still(TransitionType::Cut, 40), plain80 = still(TransitionType::Cut, 80);
+    for (int i = 1; i < kTransitionTypeCount; ++i) {
+        const auto type = static_cast<TransitionType>(i);
+        INFO(transitionLabel(type));
+        // Near the cut, on one side or the other, it shows.
+        const double change = std::max(difference(still(type, 58), plain58), difference(still(type, 61), plain61));
+        CHECK(change > 6.0);
+        // Well before and after it, nothing has changed.
+        CHECK(difference(still(type, 40), plain40) < 0.5);
+        CHECK(difference(still(type, 80), plain80) < 0.5);
+    }
+
+    // At the cut a shutter is closed: black from top to bottom.
+    {
+        const media::Image closed = still(TransitionType::Shutter, 60);
+        CHECK(black(closed.at(240, 5)));
+        CHECK(black(closed.at(240, 135)));
+        CHECK(black(closed.at(240, 264)));
+        // Half way in, bars cover the top and bottom, with the picture between them.
+        const media::Image half = still(TransitionType::Shutter, 54);
+        CHECK(black(half.at(240, 3)));
+        CHECK(black(half.at(240, 266)));
+        CHECK_FALSE(black(half.at(240, 135)));
+    }
+    // A color flash is the brand's accent; a dip to white is white.
+    CHECK(green(still(TransitionType::ColorFlash, 60).at(240, 135)));
+    CHECK(white(still(TransitionType::DipToWhite, 60).at(240, 135)));
+    CHECK_FALSE(white(plain61.at(240, 135)));
+    // Blinds close from the top band down, in the accent color, and cover everything at the cut.
+    {
+        const media::Image closing = still(TransitionType::Blinds, 53);
+        CHECK(green(closing.at(240, 2)));        // the top of the first band
+        CHECK_FALSE(green(closing.at(240, 268))); // the last band has hardly started
+        const media::Image closed = still(TransitionType::Blinds, 60);
+        for (int y = 2; y < 270; y += 22) CHECK(green(closed.at(240, y)));
+    }
+    // A strobe flickers: white on one frame, not on the next.
+    {
+        const bool a = white(still(TransitionType::Strobe, 58).at(240, 135));
+        const bool b = white(still(TransitionType::Strobe, 59).at(240, 135));
+        CHECK(a != b);
+    }
+    // Dropping in, the new shot is still above where it comes to rest.
+    CHECK(difference(still(TransitionType::DropIn, 62), still(TransitionType::Cut, 62)) > 6.0);
+}

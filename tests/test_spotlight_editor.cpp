@@ -280,7 +280,8 @@ TEST_CASE("intensity picks the effects; the look picks how names arrive", "[spot
         return seen;
     };
     for (const TransitionType t : transitions(Intensity::Calm, false)) {
-        CHECK((t == TransitionType::Flash || t == TransitionType::ZoomPunch || t == TransitionType::SlashWipe));
+        CHECK((t == TransitionType::Flash || t == TransitionType::ZoomPunch || t == TransitionType::SlashWipe || t == TransitionType::ColorFlash ||
+               t == TransitionType::Shutter));
     }
     CHECK(transitions(Intensity::Calm, true).empty());
     CHECK(transitions(Intensity::Punchy, true).empty());

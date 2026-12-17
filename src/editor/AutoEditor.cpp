@@ -677,35 +677,95 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
         }
     }
 
-    // --- transitions: hard cuts by default; an effect where the pace changes -------------
+    // --- transitions -------------------------------------------------------------------
     // A cut where the shots become shorter or longer marks a new section of
-    // the edit. Those few cuts, when they fall on a bar line, get an effect.
+    // the edit: with "a few", only those cuts, on a bar line and at least six
+    // seconds apart, get an effect. "Some" adds any bar line after a long run
+    // of plain cuts; "lots" takes most bar lines. The start of the fast
+    // montage, the edit's big moment, gets the boldest effect in the pool.
+    const std::int64_t beatLength = beatFrame(first + 1) - beatFrame(first);
+    const std::int64_t bodyEnd = result.cut.bodyFrames();
+    const auto riserRoom = static_cast<std::int64_t>(rate.perSecond() * 3.0);
+    // The first one-beat shot after longer ones, in the second half, starts the montage.
+    std::size_t montage = 0;
+    for (std::size_t i = 1; i < result.cut.clips.size(); ++i) {
+        const Clip& clip = result.cut.clips[i];
+        if (result.cut.clips[i - 1].durationFrames > clip.durationFrames && clip.durationFrames <= beatLength + 1 &&
+            clip.timelineFrame >= riserRoom && clip.timelineFrame * 2 >= bodyEnd) {
+            montage = i;
+            break;
+        }
+    }
     {
         std::vector<std::int64_t> barFrames;
         for (std::size_t beat = first; beat <= last; beat += 4) barFrames.push_back(beatFrame(beat));
         const auto onBar = [&](std::int64_t f) { return std::binary_search(barFrames.begin(), barFrames.end(), f); };
         const double fps = rate.perSecond();
-        const auto spacing = static_cast<std::int64_t>(fps * 6.0);  // at least six seconds apart
+        const int amount = std::clamp(options.transitionAmount, 0, 3);
+        // Least time between two effects, by amount.
+        const double spacingSeconds = amount == 1 ? 6.0 : amount == 2 ? 3.0 : 1.5;
+        const auto spacing = static_cast<std::int64_t>(fps * spacingSeconds);
         std::int64_t lastEffect = -spacing;
         std::vector<Clip>& clips = result.cut.clips;
-        constexpr TransitionType kChoices[] = {TransitionType::WhipLeft, TransitionType::WhipRight, TransitionType::ZoomPunch,
-                                               TransitionType::Flash, TransitionType::Glitch};
+        const std::vector<TransitionType>& pool = options.transitionKinds;
+        // The boldest of the pool for the big moment: a hit, then a flash of
+        // some kind, then a rush of the camera; else the pool's first.
+        std::vector<TransitionType> bold;
+        for (const TransitionType candidate : {TransitionType::Impact, TransitionType::Flash, TransitionType::ColorFlash, TransitionType::ZoomThrough,
+                                            TransitionType::Strobe, TransitionType::DipToWhite}) {
+            if (std::find(pool.begin(), pool.end(), candidate) != pool.end()) bold.push_back(candidate);
+        }
+        if (bold.empty() && !pool.empty()) bold.push_back(pool.front());
+        TransitionType previousChoice = TransitionType::Cut;
+        std::vector<TransitionType> bag;  // the effects not used since the pool was last used up
         for (std::size_t i = 1; i < clips.size(); ++i) {
             Clip& clip = clips[i];
             const Clip& previous = clips[i - 1];
             // Every candidate consumes a random number, chosen or not, so that
             // locking one clip does not reshuffle the effects elsewhere.
-            const TransitionType choice = kChoices[random.below(std::size(kChoices))];
+            std::size_t pick = random.below(std::max<std::size_t>(pool.size(), 1));
             if (clip.locked) continue;  // a locked clip keeps the transition it has
             clip.transition = {};
+            if (pool.empty()) continue;  // nothing to choose from: hard cuts only
             const bool paceChange = clip.durationFrames != previous.durationFrames;
-            if (!paceChange || !onBar(clip.timelineFrame) || clip.timelineFrame - lastEffect < spacing) continue;
-            auto frames = static_cast<std::int64_t>(std::llround(defaultTransitionSeconds(choice) * fps));
+            const bool bar = onBar(clip.timelineFrame);
+            const std::int64_t since = clip.timelineFrame - lastEffect;
+            const bool atDrop = options.transitionAtDrop && i == montage;
+            bool due = false;
+            switch (amount) {
+                case 0: break;  // only the drop's own, if wanted
+                case 1: due = paceChange && bar && since >= spacing; break;
+                case 2: due = bar && since >= spacing && (paceChange || since >= 2 * spacing); break;
+                default: due = (bar || paceChange) && since >= spacing; break;
+            }
+            if (!due && !atDrop) continue;
+            // Each effect of the pool is used once before any is used again
+            // (a shuffled bag), and never the same one twice in a row.
+            if (bag.empty()) {
+                bag = pool;
+                if (bag.size() > 1) std::erase(bag, previousChoice);
+            }
+            pick %= bag.size();
+            TransitionType choice = bag[pick];
+            const bool fromBag = !atDrop;
+            if (atDrop) {
+                // The boldest that is not the one just used.
+                choice = bold.front();
+                for (const auto& from : {bold, pool}) {
+                    const auto other = std::find_if(from.begin(), from.end(), [&](TransitionType t) { return t != previousChoice; });
+                    if (choice != previousChoice) break;
+                    if (other != from.end()) choice = *other;
+                }
+            }
+            auto frames = static_cast<std::int64_t>(std::llround(defaultTransitionSeconds(choice) * std::clamp(options.transitionLength, 0.5, 2.0) * fps));
             // The effect plays half on each side of the cut and must fit in both shots.
             frames = std::min(frames, std::min(previous.durationFrames, clip.durationFrames));
             if (frames < 4) continue;
             clip.transition = {choice, frames};
             lastEffect = clip.timelineFrame;
+            previousChoice = choice;
+            if (fromBag) bag.erase(bag.begin() + static_cast<std::ptrdiff_t>(pick));
+            else std::erase(bag, choice);
         }
     }
 
@@ -733,31 +793,17 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
             effect.gainDb = gainDb;
             result.cut.soundEffects.push_back(std::move(effect));
         };
-        const std::int64_t bodyEnd = result.cut.bodyFrames();
-        const auto riserRoom = static_cast<std::int64_t>(rate.perSecond() * 3.0);
         std::int64_t lastRiser = -riserRoom;
-        std::int64_t previousDuration = 0;
-        bool montageMarked = false;
-        for (const Clip& clip : result.cut.clips) {
-            switch (clip.transition.type) {
-                case TransitionType::WhipLeft:
-                case TransitionType::WhipRight:
-                case TransitionType::WhipUp:
-                case TransitionType::WhipDown:
-                case TransitionType::ZoomPunch: add(SfxKind::Whoosh, clip.timelineFrame, -4.0); break;
-                case TransitionType::Flash:
-                case TransitionType::Glitch: add(SfxKind::Impact, clip.timelineFrame, -6.0); break;
-                default: break;
+        for (std::size_t i = 0; i < result.cut.clips.size(); ++i) {
+            const Clip& clip = result.cut.clips[i];
+            if (options.transitionSounds) {
+                if (const auto sound = transitionSound(clip.transition.type)) add(sound->kind, clip.timelineFrame, sound->gainDb);
             }
-            // The first one-beat shot after longer ones starts the montage.
-            const std::int64_t beatFrames = beatFrame(first + 1) - beatFrame(first);
-            if (!montageMarked && previousDuration > clip.durationFrames && clip.durationFrames <= beatFrames + 1 &&
-                clip.timelineFrame >= riserRoom && clip.timelineFrame > bodyEnd / 2) {
+            // A riser builds into the montage.
+            if (montage > 0 && i == montage) {
                 add(SfxKind::Riser, clip.timelineFrame, -8.0);
                 lastRiser = clip.timelineFrame;
-                montageMarked = true;
             }
-            previousDuration = clip.durationFrames;
         }
         if (result.cut.endCard.enabled) {
             if (bodyEnd - lastRiser >= riserRoom && bodyEnd >= riserRoom) add(SfxKind::Riser, bodyEnd, -8.0);

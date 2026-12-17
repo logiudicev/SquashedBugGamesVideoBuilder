@@ -453,19 +453,19 @@ bool EditSession::setClipLocked(const std::string& clipId, bool locked) {
     return commit();
 }
 
-bool EditSession::setClipTransition(const std::string& clipId, TransitionType type) {
+bool EditSession::setClipTransition(const std::string& clipId, TransitionType type, std::int64_t wanted, bool coalesce) {
     std::vector<Clip>& clips = editCut().clips;
     const auto it = std::find_if(clips.begin(), clips.end(), [&](const Clip& clip) { return clip.id == clipId; });
     if (it == clips.end()) return false;
     const std::size_t index = static_cast<std::size_t>(it - clips.begin());
     Transition transition;
     if (type != TransitionType::Cut && index > 0) {
-        auto frames = static_cast<std::int64_t>(std::llround(defaultTransitionSeconds(type) * project_.frameRate.perSecond()));
+        auto frames = wanted > 0 ? wanted : static_cast<std::int64_t>(std::llround(defaultTransitionSeconds(type) * project_.frameRate.perSecond()));
         frames = std::min(frames, std::min(clips[index].durationFrames, clips[index - 1].durationFrames));
         if (frames >= 2) transition = {type, frames};
     }
     if (it->transition == transition) return true;
-    begin("Change transition", false);
+    begin("Change transition", coalesce);
     editCut().clips[index].transition = transition;
     return commit();
 }

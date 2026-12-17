@@ -532,3 +532,18 @@ TEST_CASE("a project never saved is backed up, and comes back unsaved", "[sessio
     CHECK_FALSE(fs::exists(backup));
     fs::remove_all(dir);
 }
+
+TEST_CASE("a transition's length can be set, and dragging it is one undo step", "[edit]") {
+    Three t;
+    REQUIRE(t.session.setClipTransition(t.c, TransitionType::Shutter));
+    CHECK(t.session.cut().clips[2].transition == Transition{TransitionType::Shutter, 21});  // 0.35 s at 60 fps
+    REQUIRE(t.session.setClipTransition(t.c, TransitionType::Shutter, 26, true));
+    REQUIRE(t.session.setClipTransition(t.c, TransitionType::Shutter, 28, true));
+    CHECK(t.session.cut().clips[2].transition.frames == 28);
+    // No longer than the shorter of the two shots (the middle one is 30 frames).
+    REQUIRE(t.session.setClipTransition(t.c, TransitionType::Shutter, 500, true));
+    CHECK(t.session.cut().clips[2].transition.frames == 30);
+    t.session.undo();
+    CHECK(t.session.cut().clips[2].transition == Transition{TransitionType::Shutter, 21});
+    CHECK(validateProject(t.session.project()).empty());
+}

@@ -829,7 +829,33 @@ private:
                               player.source->pixelArt ? ImageFilter::PixelSharp : ImageFilter::Smooth, 1.0f,
                               look.brightness * darken, effect);
         if (look.flash > 0.0f) {
-            compositor_.drawFill({0, 0, static_cast<float>(width_), static_cast<float>(height_)}, {1, 1, 1, look.flash});
+            const RgbaF color = look.accentFlash ? toRgba(brand_.primary, look.flash) : RgbaF{1, 1, 1, look.flash};
+            compositor_.drawFill({0, 0, static_cast<float>(width_), static_cast<float>(height_)}, color);
+        }
+        if (look.shutter > 0.0f) {
+            // Two black bars meet in the middle; a thin accent line leads each edge.
+            const float w = static_cast<float>(width_), h = static_cast<float>(height_);
+            const float bar = h * 0.5f * std::min(look.shutter, 1.0f);
+            const float edge = std::max(2.0f, 4.0f * unit_);
+            compositor_.drawFill({0, 0, w, bar}, {0, 0, 0, 1});
+            compositor_.drawFill({0, h - bar, w, bar}, {0, 0, 0, 1});
+            if (look.shutter < 1.0f) {
+                compositor_.drawFill({0, bar, w, edge}, toRgba(brand_.primary, 1.0f));
+                compositor_.drawFill({0, h - bar - edge, w, edge}, toRgba(brand_.primary, 1.0f));
+            }
+        }
+        if (look.blinds > 0.0f) {
+            // Six bands, each closing a little after the one above it.
+            constexpr int kBands = 6;
+            const float w = static_cast<float>(width_), h = static_cast<float>(height_);
+            const float slot = h / kBands;
+            for (int band = 0; band < kBands; ++band) {
+                const float amount = std::clamp(look.blinds * 1.5f - 0.1f * static_cast<float>(band), 0.0f, 1.0f);
+                if (amount <= 0.0f) continue;
+                // Ceil so closed bands leave no hairline gaps between them.
+                const float tall = std::ceil(slot * amount);
+                compositor_.drawFill({0, slot * static_cast<float>(band), w, tall}, toRgba(brand_.primary, 1.0f));
+            }
         }
         if (look.slash >= 0.0f) {
             // A slanted band in the accent color crosses the frame, widest at the cut.
@@ -857,6 +883,9 @@ private:
         float brightness = 1.0f;
         bool hold = false;             ///< Show the incoming shot's first picture (hit-stop).
         float slash = -1.0f;           ///< Where a slash wipe's band is, 0 to 1 across the frame; negative: none.
+        bool accentFlash = false;      ///< The flash is in the brand's accent color, not white.
+        float shutter = 0;             ///< How far black bars have closed from above and below, 0 to 1.
+        float blinds = 0;              ///< How far the accent-colored bands have closed, 0 to 1.
     };
 
     /// Where `frame` is within a transition: 0 at its start, 0.5 at the cut,
@@ -927,6 +956,57 @@ private:
                 if (!outgoing) {
                     look.hold = true;
                     if (frame == cutFrame) look.flash = 1.0f;
+                }
+                break;
+            case TransitionType::ZoomThrough:
+                // Rush into the old picture, and out of the new one, with a
+                // touch of light where the two meet.
+                look.zoom = 1.0f + 1.4f * eased;
+                look.flash = 0.35f * eased * eased;
+                break;
+            case TransitionType::ColorFlash:
+                look.accentFlash = true;
+                look.flash = outgoing ? eased * 0.9f : nearCut * nearCut;
+                break;
+            case TransitionType::DipToWhite: {
+                const float smooth = nearCut * nearCut * (3.0f - 2.0f * nearCut);
+                look.flash = smooth;
+                break;
+            }
+            case TransitionType::Strobe:
+                // Every other frame flickers white, strongest at the cut.
+                if ((frame - cutFrame) % 2 == 0 && nearCut > 0.15f) look.flash = 0.95f * std::sqrt(nearCut);
+                break;
+            case TransitionType::Shutter: {
+                const float smooth = std::min(1.0f, nearCut * 1.15f);
+                look.shutter = smooth * smooth * (3.0f - 2.0f * smooth);
+                break;
+            }
+            case TransitionType::Blinds: look.blinds = std::min(1.0f, nearCut * 1.1f); break;
+            case TransitionType::DropIn:
+                if (outgoing) {
+                    // The old picture falls away.
+                    look.slideY = -0.6f * eased;
+                    look.blurY = 0.5f * nearCut;
+                } else {
+                    // The new one drops from above and bounces to rest.
+                    const float t = std::clamp((p - 0.5f) * 2.0f, 0.0f, 1.0f);
+                    const float rest = (1.0f - t) * (1.0f - t);
+                    look.slideY = 0.6f * rest * std::cos(t * 3.0f * 3.14159265f);
+                    look.blurY = 0.4f * rest;
+                }
+                break;
+            case TransitionType::Impact:
+                if (outgoing) {
+                    look.zoom = 1.0f + 0.08f * eased;
+                } else {
+                    const float strength = 0.05f * (1.0f - p) * 2.0f;
+                    const auto offset = static_cast<float>(frame - cutFrame);
+                    look.slideX = strength * std::sin(offset * 2.9f + 0.3f);
+                    look.slideY = strength * 0.7f * std::sin(offset * 4.1f + 1.1f);
+                    look.zoom = 1.0f + strength;
+                    look.colorSplit = nearCut;
+                    look.flash = frame == cutFrame ? 1.0f : nearCut * nearCut * nearCut * nearCut * 0.8f;
                 }
                 break;
             case TransitionType::Cut: break;

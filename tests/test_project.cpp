@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <set>
 
 using namespace tbr;
 using Catch::Matchers::ContainsSubstring;
@@ -454,4 +455,87 @@ TEST_CASE("areas that are not action are checked", "[project]") {
     Project project = *good.project;
     project.sources[0].ignore.assign(kMaxCovers + 1, CoverRect{0, 0, 0.1, 0.1});
     CHECK_THAT(validateProject(project), ContainsSubstring("ignore"));
+}
+
+TEST_CASE("every transition has a name, a label, a hint, a length and a place in a style", "[project][transitions]") {
+    const fs::path dir = fs::temp_directory_path();
+    std::set<std::string> labels;
+    std::uint32_t inStyles = 0;
+    for (int style = 0; style < kTransitionStyleCount - 1; ++style) {  // the built-in ones, not Custom
+        const auto pool = transitionPool(static_cast<TransitionStyle>(style), 0);
+        CHECK(pool.size() >= 5);
+        CHECK(std::string(transitionStyleLabel(static_cast<TransitionStyle>(style))).size() > 2);
+        for (TransitionType type : pool) {
+            CHECK(type != TransitionType::Cut);
+            inStyles |= transitionBit(type);
+        }
+    }
+    for (int i = 0; i < kTransitionTypeCount; ++i) {
+        const auto type = static_cast<TransitionType>(i);
+        INFO(transitionLabel(type));
+        CHECK(labels.insert(transitionLabel(type)).second);  // told apart in the menu
+        CHECK(std::string(transitionHint(type)).size() > 10);
+        if (type == TransitionType::Cut) continue;
+        CHECK(defaultTransitionSeconds(type) >= 0.1);
+        CHECK(defaultTransitionSeconds(type) <= 0.6);
+        CHECK((inStyles & transitionBit(type)) != 0);  // the automatic edit can use every one
+        // Only the dips are silent.
+        CHECK(transitionSound(type).has_value() == (type != TransitionType::DipToBlack && type != TransitionType::DipToWhite));
+        // Each keeps its name through a save.
+        Project project;
+        project.sources.push_back({"a", dir / "a.mp4", false, 1.0, ColorOverride::Auto, RangeOverride::Auto, {}, {}, {}, {}});
+        Cut cut;
+        cut.id = "m";
+        cut.clips.push_back({});
+        cut.clips.push_back({});
+        cut.clips[0].id = "c1";
+        cut.clips[1].id = "c2";
+        for (Clip& clip : cut.clips) clip.source = "a", clip.durationFrames = 60;
+        cut.clips[1].timelineFrame = 60;
+        cut.clips[1].transition = {type, 20};
+        project.cuts.push_back(cut);
+        REQUIRE(validateProject(project).empty());
+        const ProjectLoadResult again = parseProject(projectToJson(project, dir), dir);
+        INFO(again.error);
+        REQUIRE(again.ok());
+        CHECK(again.project->cuts.front().clips[1].transition == Transition{type, 20});
+    }
+    CHECK_FALSE(transitionSound(TransitionType::Cut).has_value());
+    // Custom is exactly what was ticked, never a plain cut.
+    CHECK(transitionPool(TransitionStyle::Custom, transitionBit(TransitionType::Blinds) | transitionBit(TransitionType::Cut)) ==
+          std::vector<TransitionType>{TransitionType::Blinds});
+    CHECK(transitionPool(TransitionStyle::Custom, 0).empty());
+    CHECK(transitionPool(TransitionStyle::Custom, defaultTransitionPick()) == transitionPool(TransitionStyle::Mixed, 0));
+}
+
+TEST_CASE("the automatic transition settings survive a save, and defaults are not written", "[project][transitions]") {
+    const fs::path dir = fs::temp_directory_path();
+    Project project;
+    CHECK(projectToJson(project, dir).find("\"transitions\"") == std::string::npos);
+    project.edit.transitions = 3;
+    project.edit.transitionStyle = static_cast<int>(TransitionStyle::Custom);
+    project.edit.transitionPick = transitionBit(TransitionType::Shutter) | transitionBit(TransitionType::Impact) | transitionBit(TransitionType::WhipUp);
+    project.edit.transitionLength = 1.75;
+    project.edit.transitionSounds = false;
+    project.edit.transitionAtDrop = false;
+    const std::string json = projectToJson(project, dir);
+    CHECK(json.find("\"shutter\"") != std::string::npos);  // ticked ones by name, so they survive new types
+    const ProjectLoadResult again = parseProject(json, dir);
+    INFO(again.error);
+    REQUIRE(again.ok());
+    CHECK(again.project->edit == project.edit);
+    for (int style = 0; style < kTransitionStyleCount; ++style) {
+        Project styled;
+        styled.edit.transitionStyle = style;
+        const ProjectLoadResult loaded = parseProject(projectToJson(styled, dir), dir);
+        REQUIRE(loaded.ok());
+        CHECK(loaded.project->edit.transitionStyle == style);
+    }
+    // Out of range values are refused or brought into range, never kept as they are.
+    const ProjectLoadResult wild = parseProject(R"({"schema_version":1,"auto_edit":{"transitions":{"amount":9,"length":7}}})", dir);
+    if (wild.ok()) {
+        CHECK(wild.project->edit.transitions <= 3);
+        CHECK(wild.project->edit.transitionLength <= 2.0);
+    }
+    CHECK_FALSE(parseProject(R"({"schema_version":1,"auto_edit":{"transitions":{"pick":["no_such_effect"]}}})", dir).ok());
 }
