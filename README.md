@@ -391,7 +391,8 @@ Adjusting by hand:
   framing, sound, and whether the footage is pixel art. On the timeline a diamond marks a transition and a colored
   tick marks a sound effect (blue whoosh, red impact, green riser).
 - **Add picture...** puts any picture file on screen at the playhead (an award, a
-  rating badge, a second logo); position, size and timing work as for text.
+  rating badge, a second logo, or a moving sticker: a WebM or MOV with transparency,
+  or a GIF, which plays round and round); position, size and timing work as for text.
 - **Add sound...** puts any sound file on the timeline at the playhead: a voice-over,
   a stinger, a one-off effect. It appears as a green bar, with its waveform, under the music. Drag it to
   move it (it sticks to cuts and the playhead; hold Shift to place it freely), drag its
@@ -589,6 +590,13 @@ fonts, a color grade (`.cube`), calls to action, feature callouts, platform
 badges and their pictures, the legal line, and what exported file names start
 with. Press **Choose...** to import any file from anywhere on the computer.
 Changes show in the preview at once and are saved as you go.
+
+A logo can move: choose a video with transparency (WebM VP8 or VP9 with alpha,
+QuickTime ProRes 4444, Animation or PNG, an animated GIF or APNG) instead of a picture.
+On the studio card, the title card and the end card it plays once from where the
+card starts and then stays on its last frame; small in a corner, or as a picture placed
+with **Add picture...**, it plays round and round. Where a still is needed (the box-art
+thumbnail) its last frame is used, where an animated logo has settled.
 
 At the top of the tab, **All projects** changes the profile every project uses,
 and **This project only** keeps the change in the open project: a studio with

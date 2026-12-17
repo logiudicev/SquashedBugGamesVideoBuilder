@@ -38,7 +38,7 @@ const SDL_DialogFileFilter kProjectFilter[] = {{"TBR Trailer Studio project", "t
 const SDL_DialogFileFilter kVideoFilter[] = {{"Video", "mp4;mov;mkv;webm;avi;m4v;ts;flv"}, {"All files", "*"}};
 const SDL_DialogFileFilter kAudioFilter[] = {{"Audio", "wav;flac;mp3;ogg;opus;m4a;aac"}, {"All files", "*"}};
 
-const SDL_DialogFileFilter kPictureFilter[] = {{"Pictures", "png;jpg;jpeg;bmp;tga;webp"}, {"All files", "*"}};
+const SDL_DialogFileFilter kPictureFilter[] = {{"Pictures and moving logos", "png;jpg;jpeg;bmp;tga;webp;gif;apng;webm;mov;mp4;m4v;mkv;avi"}, {"All files", "*"}};
 const SDL_DialogFileFilter kFontFilter[] = {{"Fonts", "ttf;otf;ttc"}, {"All files", "*"}};
 const SDL_DialogFileFilter kGradeFilter[] = {{"Color grades (.cube)", "cube"}, {"All files", "*"}};
 const SDL_DialogFileFilter kSpeechModelFilter[] = {{"Speech models (ggml .bin)", "bin"}, {"All files", "*"}};
@@ -1986,6 +1986,10 @@ bool Editor::fileRow(const char* label, const BrandFileSlot& slot, PickKind kind
                 brandChanged_ = true;
             }
         });
+    }
+    if (kind == PickKind::Picture && ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("A still picture, or a moving one (WebM or MOV with transparency, GIF):\n"
+                          "a moving logo plays where it appears; on a card it plays once and stays.");
     }
     if (kind == PickKind::Font) {
         // The fonts that ship with the studio, one click away; "Choose..."
