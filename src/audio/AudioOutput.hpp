@@ -36,6 +36,9 @@ public:
     /// Drops everything queued and resets played() to zero.
     void clear();
     void setVolume(float volume) { volume_.store(volume, std::memory_order_relaxed); }
+    /// How many times the device asked for sound while playing and got less
+    /// than it wanted (a gap the listener hears). For performance diagnostics.
+    [[nodiscard]] std::int64_t underruns() const { return underruns_.load(std::memory_order_relaxed); }
 
     /// Called by the device thread. Public only for tests.
     void render(float* out, std::size_t frames);
@@ -53,6 +56,8 @@ private:
     std::atomic<std::uint32_t> generation_{0};
     std::atomic<std::uint32_t> renderGeneration_{0};
     std::atomic<float> volume_{1.0f};
+    std::atomic<std::int64_t> underruns_{0};
+    bool lastFull_ = false;  // device thread only
 };
 
 }  // namespace tbr::audio

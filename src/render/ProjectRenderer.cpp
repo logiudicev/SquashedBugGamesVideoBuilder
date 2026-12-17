@@ -100,7 +100,9 @@ public:
         timing_ = project_.timingOf(*cut_);
         if (const std::string problem = validateProject(project_); !problem.empty()) return problem;
         if (cut_->totalFrames() <= 0) return "the cut \"" + cut_->id + "\" is empty";
-        if (std::string error = compositor_.init(); !error.empty()) return error;
+        if (!options_.soundOnly) {
+            if (std::string error = compositor_.init(); !error.empty()) return error;
+        }
 
         width_ = options_.preset.width;
         height_ = options_.preset.height;
@@ -114,7 +116,13 @@ public:
             const ProjectSource* source = project_.findSource(clip.source);
             const media::ProbeResult probed = media::probe(source->file);
             if (!probed.ok() && options_.missingFootageAsPlaceholder) {
-                addPlaceholder(clip.source, *source);
+                if (options_.soundOnly) {
+                    SourcePlayer& silent = players_[clip.source];
+                    silent.source = source;
+                    silent.missing = true;
+                } else {
+                    addPlaceholder(clip.source, *source);
+                }
                 continue;
             }
             if (!probed.ok()) return probed.error;
@@ -127,6 +135,13 @@ public:
             if (source->colorRange == RangeOverride::Limited) player.info.video->range = media::ColorRange::Limited;
             if (source->colorRange == RangeOverride::Full) player.info.video->range = media::ColorRange::Full;
             std::string error;
+            if (options_.soundOnly) {
+                if (player.info.audio) {
+                    player.audio = media::AudioReader::open(player.info, error);
+                    if (!player.audio) return error;
+                }
+                continue;
+            }
             std::unique_ptr<media::VideoReader> reader = media::VideoReader::open(player.info, error);
             if (!reader) return error;
             player.video = std::make_unique<media::ConformedVideo>(std::move(reader), project_.frameRate);
@@ -150,6 +165,7 @@ public:
             music_ = media::AudioReader::open(*probed.info, error);
             if (!music_) return error;
         }
+        if (options_.soundOnly) return {};
         if (!brand_.defaultLut.empty()) {
             const CubeLutResult lut = loadCubeLut(brand_.defaultLut);
             if (lut.ok()) {
@@ -260,6 +276,7 @@ public:
         recordedListed_ = false;
         recordedFiles_.clear();
         report_.warnings.clear();
+        if (options_.soundOnly) return;  // no pictures to swap
         const auto reload = [&](GpuImage& image, const std::filesystem::path& before, const std::filesystem::path& now, const char* what,
                                 bool& transparent) {
             if (before == now) return;

@@ -39,6 +39,10 @@ struct RenderOptions {
     /// or deleted) is shown as a striped placeholder, silent, instead of
     /// stopping the whole preview. Exports leave it off and fail instead.
     bool missingFootageAsPlaceholder = false;
+    /// Only mixAudio() will be called: open the sound of every source and the
+    /// music, but no picture, and never touch the GPU. Such a renderer may
+    /// live on any thread (the preview mixes its sound on one of its own).
+    bool soundOnly = false;
     /// Render only frames [firstFrame, firstFrame + frameCount). 0 count means to the end.
     std::int64_t firstFrame = 0;
     std::int64_t frameCount = 0;
@@ -59,7 +63,8 @@ struct RenderReport {
 /// Draws frames and mixes sound of one cut on demand, in any order. This is
 /// what the interface's preview uses; renderCut and renderStill are built on
 /// it. It keeps its own copy of the project, so the caller may go on editing.
-/// Requires an initialized GpuDevice on the calling thread.
+/// Requires an initialized GpuDevice on the calling thread, unless
+/// RenderOptions::soundOnly is set.
 class CutRenderer {
 public:
     CutRenderer(const Project& project, const BrandConfig& brand, const RenderOptions& options);

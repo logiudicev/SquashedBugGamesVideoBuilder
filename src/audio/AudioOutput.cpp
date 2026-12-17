@@ -84,6 +84,7 @@ void AudioOutput::clear() {
         read_.store(write_.load(std::memory_order_acquire), std::memory_order_release);
         played_.store(0, std::memory_order_release);
         renderGeneration_.store(wanted, std::memory_order_release);
+        lastFull_ = false;  // no device thread to race with
         return;
     }
     // Wait (briefly) until the device thread has done so, so that played()
@@ -99,6 +100,7 @@ void AudioOutput::render(float* out, std::size_t frames) {
         read_.store(write_.load(std::memory_order_acquire), std::memory_order_release);
         played_.store(0, std::memory_order_release);
         renderGeneration_.store(generation, std::memory_order_release);
+        lastFull_ = false;  // emptied on purpose (pause, seek): not a gap
     }
     const std::size_t read = read_.load(std::memory_order_relaxed);
     const std::size_t available = (write_.load(std::memory_order_acquire) + capacity_ - read) % capacity_;
@@ -112,6 +114,10 @@ void AudioOutput::render(float* out, std::size_t frames) {
     // Nothing queued: silence, and the clock stands still, so the picture
     // waits for the sound instead of running ahead of it.
     std::memset(out + take * 2, 0, (frames - take) * 2 * sizeof(float));
+    // Running out after a full call is a gap the listener hears. (The end of
+    // a playback counts once too; that is fine for a diagnostic.)
+    if (take < frames && lastFull_) underruns_.fetch_add(1, std::memory_order_relaxed);
+    lastFull_ = take == frames;
     read_.store((read + take) % capacity_, std::memory_order_release);
     played_.fetch_add(static_cast<std::int64_t>(take), std::memory_order_release);
 }

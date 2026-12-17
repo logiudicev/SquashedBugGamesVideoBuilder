@@ -16,6 +16,7 @@
 #include "editor/AutoEditJob.hpp"
 #include "editor/Transcriber.hpp"
 #include "media/MediaInfo.hpp"
+#include "render/PreviewSound.hpp"
 #include "render/ProjectRenderer.hpp"
 
 #include <SDL3/SDL_dialog.h>
@@ -63,6 +64,8 @@ public:
     /// True while the picture changes without the user doing anything
     /// (playback, an edit being built, an export running). Otherwise the
     /// window only needs redrawing when something is clicked or typed.
+    /// Gaps in the preview's sound so far (see AudioOutput::underruns).
+    [[nodiscard]] std::int64_t soundGaps() const { return audio_.underruns(); }
     [[nodiscard]] bool animating() const { return playing_ || markerPlaying_ || suggestion_ || hearing_ || download_ || autoEditWanted_ || choicesRemake_ || cardsRemake_ || spotlightRemake_ || autoEdit_.running.load() || exports_.busy(); }
 
     [[nodiscard]] const BrandConfig* brand() const { return brand_.ok() ? &*brand_.config : nullptr; }
@@ -134,6 +137,7 @@ private:
 
     void ensureRenderer();
     void updatePlayback();
+    void loadSound(const RenderOptions& options);
     void play();
     void pause();
     void seek(std::int64_t frame);
@@ -203,11 +207,13 @@ private:
 
     // Playback
     audio::AudioOutput audio_;
+    PreviewSound sound_{audio_};  // after audio_: it plays through it
+    bool soundReady_ = false;     // sound_ has this edit loaded
+    bool soundClock_ = false;     // this playback follows the sound card's clock
     std::string audioProblem_;
     bool playing_ = false;
-    std::int64_t playStartFrame_ = 0, queuedFrame_ = 0;
+    std::int64_t playStartFrame_ = 0;
     std::uint64_t playStartTicks_ = 0;
-    std::vector<float> mixBuffer_;
 
     // Selection: a clip id, an overlay id, or "" for the project itself.
     std::string selectedClip_, selectedOverlay_;

@@ -96,6 +96,12 @@ void AudioReader::appendConverted(const AVFrame* frame) {
         SwrContext* raw = nullptr;
         int code = swr_alloc_set_opts2(&raw, &stereo, AV_SAMPLE_FMT_FLT, static_cast<int>(kAudioRate.num), &input,
                                        static_cast<AVSampleFormat>(frame->format), frame->sample_rate, 0, nullptr);
+        // A mono file is the same sound in both speakers at its own level,
+        // not a center channel lowered by 3 dB on each side.
+        if (code >= 0 && input.nb_channels == 1) {
+            const double bothSides[2] = {1.0, 1.0};  // [left][mono], [right][mono]
+            code = swr_set_matrix(raw, bothSides, 1);
+        }
         av_channel_layout_uninit(&input);
         if (code >= 0) code = swr_init(raw);
         if (code < 0) {

@@ -49,7 +49,7 @@ if(NOT DEFINED VCPKG_INSTALLED_DIR)
 endif()
 
 project(TBRTrailerStudio
-  VERSION 0.5.0
+  VERSION 0.5.1
   DESCRIPTION "Automated promo and trailer studio for Titans: Blood Rage"
   LANGUAGES C CXX)
 
@@ -124,6 +124,8 @@ add_library(tbr_core STATIC
   src/core/BrandConfig.hpp
   src/core/CubeLut.cpp
   src/core/FolderListing.cpp
+  src/core/ProcessPriority.cpp
+  src/core/ProcessPriority.hpp
   src/core/FolderListing.hpp
   src/core/CubeLut.hpp
   src/core/EditSession.cpp
@@ -220,11 +222,13 @@ add_library(tbr_render STATIC
   src/render/Compositor.hpp
   src/render/GpuDevice.cpp
   src/render/GpuDevice.hpp
+  src/render/PreviewSound.cpp
+  src/render/PreviewSound.hpp
   src/render/ProjectRenderer.cpp
   src/render/ProjectRenderer.hpp)
 target_link_libraries(tbr_render
-  PUBLIC tbr_core tbr_media tbr_graphics bgfx::bgfx bgfx::bx SDL3::SDL3
-  PRIVATE tbr_warnings tbr_audio)
+  PUBLIC tbr_core tbr_media tbr_graphics tbr_audio bgfx::bgfx bgfx::bx SDL3::SDL3
+  PRIVATE tbr_warnings)
 tbr_embed_shaders(tbr_render
   NAME compositor_shaders
   VARYING shaders/compositor/varying.def.sc
@@ -378,6 +382,7 @@ if(TBR_BUILD_TESTS)
     tests/test_framing.cpp
     tests/test_hud_detect.cpp
     tests/test_media.cpp
+    tests/test_wav_reading.cpp
     tests/test_qrcode.cpp
     tests/test_music_plan.cpp
     tests/test_sound_picture.cpp
@@ -415,6 +420,7 @@ if(TBR_BUILD_TESTS)
     tests/gpu/test_compositor.cpp
     tests/gpu/test_export_queue.cpp
     tests/gpu/test_make_all.cpp
+    tests/gpu/test_preview_sound.cpp
     tests/gpu/test_project_renderer.cpp)
   # The export test launches the application itself.
   add_dependencies(tbr_gpu_tests tbr_studio)

@@ -228,6 +228,7 @@ Editor::~Editor() {
     if (autoEdit_.worker.joinable()) autoEdit_.worker.join();
     exports_.cancelAll();
     rememberPreferences();
+    sound_.unload();
     audio_.stop();
 }
 
@@ -670,6 +671,8 @@ void Editor::ensureRenderer() {
     // by the renderer that is already running: typing must not stall or stop playback.
     if (renderer_ && rendererPreset_ == presetIndex_ && rendererCut_ == session_.cut().id && !session_.cut().clips.empty() &&
         renderer_->update(session_.project(), *brand_.config)) {
+        // The sound follows the same edit; it only stops if it has to open something.
+        if (!soundReady_ || !sound_.update(session_.project(), *brand_.config)) loadSound(previewOptions(preset(), kPreviewLongSide));
         rendererRevision_ = session_.revision();
         rendererStale_ = false;
         previewError_.clear();
@@ -683,6 +686,8 @@ void Editor::ensureRenderer() {
     rendererPreset_ = presetIndex_;
     rendererCut_ = session_.cut().id;
     renderer_.reset();
+    sound_.unload();
+    soundReady_ = false;
     previewError_.clear();
     totalFrames_ = session_.cut().totalFrames();
     if (session_.cut().clips.empty()) return;
@@ -700,6 +705,18 @@ void Editor::ensureRenderer() {
     totalFrames_ = renderer->totalFrames();
     frame_ = std::clamp<std::int64_t>(frame_, 0, std::max<std::int64_t>(totalFrames_ - 1, 0));
     renderer_ = std::move(renderer);
+    loadSound(options);
+}
+
+void Editor::loadSound(const RenderOptions& options) {
+    soundReady_ = false;
+    if (!audio_.running()) return;  // nothing to play it on: the preview runs silently on the wall clock
+    if (std::string error = sound_.load(session_.project(), *brand_.config, options); !error.empty()) {
+        log::warn("preview sound: {}", error);
+        status("The preview is silent: " + error, true);
+        return;
+    }
+    soundReady_ = true;
 }
 
 RenderOptions Editor::previewOptions(const OutputPreset& shape, int longSide) const {
@@ -752,16 +769,17 @@ void Editor::play() {
     if (!renderer_ || totalFrames_ <= 0) return;
     stopMarkerPlayback();  // one sound at a time
     if (frame_ >= totalFrames_ - 1) frame_ = 0;
-    audio_.clear();
     playing_ = true;
-    playStartFrame_ = queuedFrame_ = frame_;
+    playStartFrame_ = frame_;
     playStartTicks_ = SDL_GetTicksNS();
+    soundClock_ = soundReady_;
+    if (soundClock_) sound_.play(frame_);
 }
 
 void Editor::pause() {
     if (!playing_) return;
     playing_ = false;
-    audio_.clear();
+    sound_.stop();
 }
 
 void Editor::seek(std::int64_t frame) {
@@ -771,31 +789,24 @@ void Editor::seek(std::int64_t frame) {
 
 void Editor::updatePlayback() {
     if (!playing_ || !renderer_) return;
-    const Rate rate = session_.project().frameRate;
-    // Keep about a tenth of a second of sound queued ahead of the device.
-    while (queuedFrame_ < totalFrames_ && audio_.queued() < 4800) {
-        if (std::string error = renderer_->mixAudio(queuedFrame_, mixBuffer_); !error.empty()) {
-            status(error, true);
-            pause();
-            return;
-        }
-        // The preview is not mastered; keep it inside the device's range.
-        for (float& sample : mixBuffer_) sample = std::clamp(sample * 0.7f, -1.0f, 1.0f);
-        if (audio_.running() && audio_.push(mixBuffer_) < mixBuffer_.size() / 2) break;
-        ++queuedFrame_;
-        if (!audio_.running()) break;  // nothing consumes the queue; mix only to stay in step
+    if (std::string error = sound_.takeError(); !error.empty()) {
+        status(error, true);
+        pause();
+        return;
     }
+    const Rate rate = session_.project().frameRate;
+    // The sound is mixed ahead on its own thread (see PreviewSound), so a slow
+    // frame here costs the picture a frame, never the music a gap.
     std::int64_t now;
-    if (audio_.running()) {
+    if (soundClock_) {
         // The sound card is the clock: the picture shows whichever frame the
         // sample now being played belongs to.
         const Time elapsed = media::kAudioRate.timeOf(audio_.played());
         now = rate.indexAt(rate.timeOf(playStartFrame_) + elapsed);
-        if (queuedFrame_ >= totalFrames_ && audio_.queued() == 0) now = totalFrames_;
+        if (sound_.finished() && audio_.queued() == 0) now = totalFrames_;
     } else {
         const double seconds = static_cast<double>(SDL_GetTicksNS() - playStartTicks_) / 1e9;
         now = playStartFrame_ + static_cast<std::int64_t>(seconds * rate.perSecond());
-        queuedFrame_ = now;
     }
     if (now >= totalFrames_) {
         frame_ = totalFrames_ - 1;
