@@ -35,8 +35,8 @@ constexpr ImVec4 kWarnColor{1.0f, 0.78f, 0.35f, 1.0f};
 constexpr ImVec4 kOkColor{0.45f, 0.85f, 0.50f, 1.0f};
 
 const SDL_DialogFileFilter kProjectFilter[] = {{"TBR Trailer Studio project", "tbrproj"}};
-const SDL_DialogFileFilter kVideoFilter[] = {{"Video", "mp4;mov;mkv;webm;avi;m4v;ts;flv"}, {"All files", "*"}};
-const SDL_DialogFileFilter kAudioFilter[] = {{"Audio", "wav;flac;mp3;ogg;opus;m4a;aac"}, {"All files", "*"}};
+const SDL_DialogFileFilter kVideoFilter[] = {{"Video", "mp4;mov;mkv;webm;avi;m4v;ts;flv;mts;m2ts;mpg;mpeg;wmv;3gp"}, {"All files", "*"}};
+const SDL_DialogFileFilter kAudioFilter[] = {{"Audio", "wav;flac;mp3;ogg;opus;m4a;aac;aif;aiff;wma;caf"}, {"All files", "*"}};
 
 const SDL_DialogFileFilter kPictureFilter[] = {{"Pictures and moving logos", "png;jpg;jpeg;bmp;tga;webp;gif;apng;webm;mov;mp4;m4v;mkv;avi"}, {"All files", "*"}};
 const SDL_DialogFileFilter kFontFilter[] = {{"Fonts", "ttf;otf;ttc"}, {"All files", "*"}};
@@ -44,11 +44,13 @@ const SDL_DialogFileFilter kGradeFilter[] = {{"Color grades (.cube)", "cube"}, {
 const SDL_DialogFileFilter kSpeechModelFilter[] = {{"Speech models (ggml .bin)", "bin"}, {"All files", "*"}};
 const SDL_DialogFileFilter kSubtitleFilter[] = {{"Subtitles (.srt, .vtt)", "srt;vtt"}, {"All files", "*"}};
 
+/// Minutes, seconds and hundredths ("01:03.50" is a minute and three and a
+/// half seconds); the frame number is shown beside it.
 std::string timecode(std::int64_t frame, Rate rate) {
     const double fps = rate.perSecond();
-    const auto perSecond = static_cast<std::int64_t>(std::llround(fps));
-    const std::int64_t seconds = perSecond > 0 ? frame / perSecond : 0;
-    return std::format("{:02}:{:02}.{:02}", seconds / 60, seconds % 60, perSecond > 0 ? frame % perSecond : 0);
+    const std::int64_t hundredths = fps > 0.0 ? static_cast<std::int64_t>(static_cast<double>(frame) * 100.0 / fps + 1e-6) : 0;
+    const std::int64_t seconds = hundredths / 100;
+    return std::format("{:02}:{:02}.{:02}", seconds / 60, seconds % 60, hundredths % 100);
 }
 
 std::string fileLabel(const fs::path& file) { return pathToUtf8(file.filename()); }
@@ -87,16 +89,22 @@ std::string overlayLabel(const Overlay& overlay) {
 bool isVideoFile(const fs::path& file) {
     std::string ext = pathToUtf8(file.extension());
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    for (const char* known : {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".ts", ".flv"}) {
+    for (const char* known : {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".ts", ".flv", ".mts", ".m2ts", ".mpg", ".mpeg", ".wmv", ".3gp"}) {
         if (ext == known) return true;
     }
     return false;
 }
 
+/// Whether a file has sound and no picture, by looking inside it.
+bool isSoundOnly(const fs::path& file) {
+    const media::ProbeResult probed = media::probe(file);
+    return probed.ok() && probed.info->audio && !probed.info->video;
+}
+
 bool isAudioFile(const fs::path& file) {
     std::string ext = pathToUtf8(file.extension());
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    for (const char* known : {".wav", ".flac", ".mp3", ".ogg", ".opus", ".m4a", ".aac"}) {
+    for (const char* known : {".wav", ".flac", ".mp3", ".ogg", ".opus", ".m4a", ".aac", ".aif", ".aiff", ".wma", ".caf"}) {
         if (ext == known) return true;
     }
     return false;
@@ -262,6 +270,26 @@ const media::MediaInfo* Editor::sourceInfo(const std::string& sourceId) {
     auto it = probes_.find(key);
     if (it == probes_.end()) it = probes_.emplace(key, media::probe(source->file)).first;
     return it->second.ok() ? &*it->second.info : nullptr;
+}
+
+bool Editor::sourceMissing(const std::string& sourceId) {
+    const Uint64 now = SDL_GetTicks();
+    if (now - missingCheckedTicks_ > 2000 || missingCheckedRevision_ != session_.revision()) {
+        missingCheckedTicks_ = now;
+        missingCheckedRevision_ = session_.revision();
+        std::set<std::string> nowMissing;
+        std::error_code ec;
+        for (const ProjectSource& source : session_.project().sources) {
+            if (!fs::exists(source.file, ec)) nowMissing.insert(source.id);
+        }
+        // A file put back where it was is shown again without waiting for an edit.
+        if (nowMissing != missingSources_) {
+            rendererStale_ = true;
+            probes_.clear();
+        }
+        missingSources_ = std::move(nowMissing);
+    }
+    return missingSources_.contains(sourceId);
 }
 
 // --- files -------------------------------------------------------------------
@@ -515,7 +543,9 @@ void Editor::findMissingFiles(const std::vector<fs::path>& folders, bool quietWh
     }
     const RelinkResult result = session_.relink(folders);
     if (result.stillMissing.empty()) {
-        status("Found " + std::to_string(result.found) + (result.found == 1 ? " moved file" : " moved files"));
+        status(std::format("Found {} in {} new place. Save the project to keep {}.",
+                           result.found == 1 ? "1 moved file" : std::to_string(result.found) + " moved files",
+                           result.found == 1 ? "its" : "their", result.found == 1 ? "it" : "them"));
         return;
     }
     std::string names;
@@ -573,7 +603,7 @@ void Editor::addFootage(const std::string& path, bool appendClip) {
         return;
     }
     if (!probed.info->video) {
-        status(fileLabel(file) + " has no picture; to use it as music, choose it under Project > Music", true);
+        status(fileLabel(file) + " has no picture; to use it as music, choose it with Footage > Choose music", true);
         return;
     }
     if (probed.info->video->hdr) {
@@ -618,7 +648,8 @@ void Editor::fileDropped(const std::string& path) {
     const fs::path file = pathFromUtf8(path);
     if (file.extension() == ".tbrproj") {
         unlessUnsaved("open " + fileLabel(file), [this, file] { openProject(file, true); });
-    } else if (isAudioFile(file) && !isVideoFile(file)) {
+    } else if (isAudioFile(file) || (!isVideoFile(file) && isSoundOnly(file))) {
+        // A file named like neither is judged by what is in it.
         setMusicFile(file);
         status("Music set to " + fileLabel(file));
     } else {
@@ -682,6 +713,8 @@ RenderOptions Editor::previewOptions(const OutputPreset& shape, int longSide) co
     options.preset.height = std::max(2, static_cast<int>(std::lround(options.preset.height * scale / 2.0)) * 2);
     // Footage is handled at the size it is shown, not the size it was recorded.
     options.sourceHeightLimit = std::max(540, options.preset.height);
+    // A moved or deleted capture must not hide the rest of the edit.
+    options.missingFootageAsPlaceholder = true;
     return options;
 }
 
@@ -1131,9 +1164,20 @@ void Editor::timelinePanel() {
     const float em = ImGui::GetFontSize();
     timelineView_.clamp(total);
     {
-        // Zoom controls, at the right end of the row of buttons.
-        const float buttons = em * 9.5f;
-        ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - buttons - ImGui::GetStyle().WindowPadding.x));
+        // Zoom controls, at the right end of the row of buttons; on a row of
+        // their own when the window is too narrow (or the text too large) for that.
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const float buttons = ImGui::CalcTextSize(" - ").x + ImGui::CalcTextSize(" + ").x + ImGui::CalcTextSize("Show all").x +
+                              style.FramePadding.x * 6.0f + style.ItemSpacing.x * 2.0f;
+        const float rightEdge = ImGui::GetWindowWidth() - style.WindowPadding.x - buttons;
+        ImGui::SameLine();
+        const float after = ImGui::GetCursorPosX();
+        if (after <= rightEdge) {
+            ImGui::SameLine(rightEdge);
+        } else {
+            ImGui::NewLine();
+            ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), rightEdge));
+        }
         const double center = timelineView_.fractionOf(static_cast<double>(frame_), total);
         const double pivot = center >= 0.0 && center <= 1.0 ? center : 0.5;
         ImGui::BeginDisabled(timelineView_.zoom <= 1.0);
@@ -1273,11 +1317,12 @@ void Editor::timelinePanel() {
         const Clip& clip = cut.clips[i];
         const ImVec2 a(xOf(clip.timelineFrame) + 1, clipTop), b(std::max(xOf(clip.endFrame()) - 1, a.x + 3), clipTop + clipHeight);
         const bool selected = clip.id == selectedClip_;
-        draw->AddRectFilled(a, b, i % 2 == 0 ? IM_COL32(58, 62, 74, 255) : IM_COL32(68, 72, 86, 255), 3.0f);
+        const bool gone = sourceMissing(clip.source);
+        draw->AddRectFilled(a, b, gone ? IM_COL32(110, 32, 36, 255) : i % 2 == 0 ? IM_COL32(58, 62, 74, 255) : IM_COL32(68, 72, 86, 255), 3.0f);
         if (selected) draw->AddRect(a, b, accent, 3.0f, 0, 2.0f);
         draw->PushClipRect(a, b, true);
         const ProjectSource* source = session_.project().findSource(clip.source);
-        const std::string name = source ? fileLabel(source->file) : clip.source;
+        const std::string name = (source ? fileLabel(source->file) : clip.source) + (gone ? " (missing)" : "");
         const float labelX = std::max(a.x, origin.x) + 5;
         draw->AddText(ImVec2(labelX, a.y + 3), IM_COL32(255, 255, 255, 230), name.c_str());
         const std::string detail = std::format("{:.2f}s{}{}", static_cast<double>(clip.durationFrames) / rate.perSecond(),
@@ -2248,13 +2293,17 @@ bool Editor::fileRow(const char* label, const BrandFileSlot& slot, PickKind kind
         changed = true;
     }
     ImGui::EndDisabled();
+    const std::string text = file.empty() ? std::format("{}: none", label)
+                                          : std::format("{}: {}{}", label, fileLabel(file), there ? "" : " (missing)");
+    // Beside the buttons when it fits; below them, wrapped, when the panel is narrow.
     ImGui::SameLine();
-    if (file.empty()) {
-        ImGui::TextDisabled("%s: none", label);
-    } else {
-        ImGui::TextColored(there ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : kErrorColor, "%s: %s%s", label, fileLabel(file).c_str(), there ? "" : " (missing)");
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", pathToUtf8(file).c_str());
-    }
+    if (ImGui::CalcTextSize(text.c_str()).x > ImGui::GetContentRegionAvail().x) ImGui::NewLine();
+    ImGui::PushStyleColor(ImGuiCol_Text, file.empty() ? ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled)
+                                         : there      ? ImGui::GetStyleColorVec4(ImGuiCol_Text)
+                                                      : kErrorColor);
+    ImGui::TextWrapped("%s", text.c_str());
+    ImGui::PopStyleColor();
+    if (!file.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", pathToUtf8(file).c_str());
     ImGui::PopID();
     return changed;
 }
@@ -3205,6 +3254,11 @@ void Editor::autoEditPanel() {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Trailers start with the studio's logo for about two seconds, cutting to gameplay on the beat.");
     ImGui::Checkbox("Open with the content notice", &autoNotice_);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Before the studio card: the notice and rating picture from the Brand tab (Content notice).");
+    if (autoNotice_ && brand_.ok() && !brand_.config->hasNotice()) {
+        ImGui::Indent();
+        ImGui::TextDisabled("No notice yet: write one in the Brand tab.");
+        ImGui::Unindent();
+    }
     ImGui::SliderFloat("Tempo", &autoBpm_, 0.0f, 220.0f, autoBpm_ <= 0.0f ? "detect from the music" : "%.1f BPM");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Leave on \"detect\" unless cuts land off the beat. Ctrl+click to type a value.");
     // Tap along with the music to set the tempo; halve or double what is there.

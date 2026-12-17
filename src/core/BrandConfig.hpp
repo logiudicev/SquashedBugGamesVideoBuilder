@@ -1,5 +1,6 @@
 // The global brand profile: logos, calls to action, colors and fonts that
-// every project inherits. Stored as JSON (see config/brand_config.json).
+// every project inherits. Stored as JSON (see config/brand_config.json, which
+// is copied to the user's preferences folder on first run).
 #pragma once
 
 #include <cstdint>
@@ -93,6 +94,12 @@ struct BrandLoadResult {
 
     [[nodiscard]] bool ok() const { return config.has_value(); }
 };
+
+/// The program's own folder (the one with assets/ and config/). Paths in a
+/// profile written as "{app}/..." are read from it, and a saved profile names
+/// files inside it that way, so the profile survives the program moving or a
+/// new version. Set once at start, before any profile is read.
+void setBrandAppFolder(const std::filesystem::path& folder);
 
 /// Reads and validates a brand profile. Relative paths inside the file are
 /// resolved against the directory that contains it, so the profile can be

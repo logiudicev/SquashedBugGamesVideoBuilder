@@ -35,6 +35,10 @@ struct RenderOptions {
     /// uploading full-size frames for a picture shown at a quarter of the
     /// size is what makes playback stutter. 0 (exports): full size, exact.
     int sourceHeightLimit = 0;
+    /// For the editor's live preview: a capture that cannot be opened (moved
+    /// or deleted) is shown as a striped placeholder, silent, instead of
+    /// stopping the whole preview. Exports leave it off and fail instead.
+    bool missingFootageAsPlaceholder = false;
     /// Render only frames [firstFrame, firstFrame + frameCount). 0 count means to the end.
     std::int64_t firstFrame = 0;
     std::int64_t frameCount = 0;

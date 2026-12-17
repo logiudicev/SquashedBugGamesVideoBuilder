@@ -10,6 +10,7 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 
 using namespace tbr;
 namespace fs = std::filesystem;
@@ -41,6 +42,15 @@ TEST_CASE("exports run in the background, report progress and can be canceled", 
     queue.configure(TBR_SOURCE_DIR, fs::path(TBR_SOURCE_DIR) / "config" / "brand_config.json",
                     backendEnv && *backendEnv ? backendEnv : "auto");
     CHECK(queue.add(project, "main", {}, dir / "out", true) == "choose at least one format to export");
+    {
+        // A moved capture is named before anything starts.
+        Project moved = project;
+        moved.sources[0].file = dir / "moved.mp4";
+        const std::string error = queue.add(moved, "main", {*findOutputPreset("16x9-1080p")}, dir / "out", true);
+        CHECK(error.starts_with("Cannot export: moved.mp4 is missing."));
+        CHECK(queue.addStill(moved, "main", *findOutputPreset("16x9-1080p"), 0, dir / "out") == error);
+        CHECK(queue.jobs().empty());
+    }
 
     const std::vector<OutputPreset> presets = {*findOutputPreset("16x9-1080p"), *findOutputPreset("9x16-1080p")};
     REQUIRE(queue.add(project, "main", presets, dir / "out", true).empty());
@@ -117,9 +127,10 @@ TEST_CASE("exports run in the background, report progress and can be canceled", 
     part += ".part";
     CHECK_FALSE(fs::exists(part));
 
-    // A broken project fails with the reason, and the queue carries on.
+    // A capture that is there but cannot be read fails with the reason, and the queue carries on.
+    { std::ofstream(dir / "broken.mp4") << "not a movie"; }
     Project broken = project;
-    broken.sources[0].file = dir / "missing.mp4";
+    broken.sources[0].file = dir / "broken.mp4";
     REQUIRE(queue.add(broken, "main", {presets[0]}, dir / "out", true).empty());
     for (int i = 0; i < 3000 && queue.busy(); ++i) {
         queue.update();

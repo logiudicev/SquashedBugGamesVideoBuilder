@@ -371,3 +371,43 @@ TEST_CASE("a moving logo with transparency plays over the footage", "[render][al
     CHECK(through[0] + through[1] + through[2] > 60);
     CHECK_FALSE(near(through, 255, 0, 0, 40));
 }
+
+TEST_CASE("a missing capture is a striped, silent placeholder in the preview, and stops an export", "[render][missing]") {
+    Fixture f;
+    // A second shot from a capture that has been moved away.
+    f.project.sources.push_back({"gone", f.dir / "moved away.mp4", false, 1.0, ColorOverride::Auto, RangeOverride::Auto, {}, {}, {}, {}});
+    Clip gone;
+    gone.id = "c2";
+    gone.source = "gone";
+    gone.timelineFrame = 60;
+    gone.durationFrames = 30;
+    f.project.cuts[0].clips.push_back(gone);
+
+    RenderOptions exportOptions = f.options("16x9-1080p");
+    media::Image out;
+    RenderReport report;
+    CHECK_THAT(renderStill(f.project, f.brand, exportOptions, 5, out, report), Catch::Matchers::ContainsSubstring("moved away.mp4"));
+
+    RenderOptions preview = exportOptions;
+    preview.missingFootageAsPlaceholder = true;
+    CutRenderer renderer(f.project, f.brand, preview);
+    const std::string error = renderer.prepare();
+    INFO(error);
+    REQUIRE(error.empty());
+    // The capture that is there still shows.
+    REQUIRE(renderer.drawFrame(5, out).empty());
+    CHECK(near(out.at(100, 300), 191, 191, 191));
+    // The missing one: dark red stripes, never the bars.
+    REQUIRE(renderer.drawFrame(70, out).empty());
+    int light = 0, dark = 0;
+    for (int x = 0; x < out.width; x += 7) {
+        const std::uint8_t* p = out.at(x, out.height / 2);
+        CHECK(p[0] < 120);
+        CHECK(p[1] < 60);
+        (p[0] > 50 ? light : dark)++;
+    }
+    CHECK(light > 10);
+    CHECK(dark > 10);
+    std::vector<float> sound;
+    CHECK(renderer.mixAudio(70, sound).empty());
+}

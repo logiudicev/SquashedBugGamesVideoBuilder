@@ -243,7 +243,7 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 
 | Id | Requirement | Status |
 | --- | --- | --- |
-| FR-2.1 | A global brand profile, `config/brand_config.json`: studio and game names and logos, calls to action, feature callouts, platform badges, colors, fonts, default LUT, end-card settings. Paths are relative to the file. | Done |
+| FR-2.1 | A global brand profile, `brand_config.json` in the user's preferences folder (copied from the program's `config/brand_config.json` on first run, so updates and read-only installs keep it): studio and game names and logos, calls to action, feature callouts, platform badges, colors, fonts, default LUT, end-card settings. Paths are relative to the file; files that come with the program are written as `{app}/...`. | Done |
 | FR-2.2 | The profile is validated on load. Errors name the offending key. Missing logos are warnings, not failures. | Done |
 | FR-2.3 | The profile is editable in the interface and saved atomically. | Done: the Brand tab edits everything in the profile, imports its files and saves as you go |
 | FR-2.4 | A project may override any brand value without changing the global profile. The Brand tab edits either "All projects" (the profile) or "This project only" (only what differs is kept in the project, with undo); exports, thumbnails and the command line use the project's values. | Done |

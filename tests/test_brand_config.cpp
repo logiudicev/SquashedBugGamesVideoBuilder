@@ -129,6 +129,44 @@ TEST_CASE("a saved profile reloads identically, with relative paths", "[brand]")
     fs::remove_all(dir);
 }
 
+TEST_CASE("files that come with the program are saved as {app} paths, kept when it moves", "[brand]") {
+    const fs::path dir = fs::temp_directory_path() / "tbr_brand_app_test";
+    fs::remove_all(dir);
+    fs::create_directories(dir / "old" / "assets" / "brand");
+    fs::create_directories(dir / "new" / "assets" / "brand");
+    fs::create_directories(dir / "prefs");
+    fs::create_directories(dir / "mine");
+    for (const char* version : {"old", "new"}) std::ofstream(dir / version / "assets" / "brand" / "logo.png") << "x";
+    std::ofstream(dir / "mine" / "game.png") << "x";
+    struct Reset {
+        ~Reset() { setBrandAppFolder({}); }
+    } reset;
+
+    setBrandAppFolder(dir / "old");
+    BrandConfig config;
+    config.studioLogo = dir / "old" / "assets" / "brand" / "logo.png";
+    config.gameLogo = dir / "mine" / "game.png";
+    const fs::path file = dir / "prefs" / "brand_config.json";
+    REQUIRE_FALSE(saveBrandConfig(config, file));
+    std::string text;
+    {
+        std::ifstream stream(file);
+        text.assign((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+    }
+    CHECK_THAT(text, ContainsSubstring("\"{app}/assets/brand/logo.png\""));
+    // The user's own files stay relative to the profile.
+    CHECK_THAT(text, ContainsSubstring("\"../mine/game.png\""));
+
+    // A new version in another folder: the profile now names its files.
+    setBrandAppFolder(dir / "new");
+    const BrandLoadResult reloaded = loadBrandConfig(file);
+    REQUIRE(reloaded.ok());
+    CHECK(reloaded.config->studioLogo == (dir / "new" / "assets" / "brand" / "logo.png").lexically_normal());
+    CHECK(reloaded.config->gameLogo == (dir / "mine" / "game.png").lexically_normal());
+    for (const std::string& warning : reloaded.warnings) CHECK_THAT(warning, !ContainsSubstring("logo"));
+    fs::remove_all(dir);
+}
+
 TEST_CASE("a project's own brand values go over the profile, and only differences are kept", "[brand][project-brand]") {
     const BrandLoadResult loaded = loadBrandConfig(kRepo / "config" / "brand_config.json");
     REQUIRE(loaded.ok());

@@ -58,6 +58,7 @@ struct SourcePlayer {
     Time lastTarget{-1};
     const Clip* activeClip = nullptr;
     const Clip* audioClip = nullptr;
+    bool missing = false;  ///< Could not be opened; shown as a placeholder.
 };
 
 struct TextKey {
@@ -112,6 +113,10 @@ public:
             if (players_.contains(clip.source)) continue;
             const ProjectSource* source = project_.findSource(clip.source);
             const media::ProbeResult probed = media::probe(source->file);
+            if (!probed.ok() && options_.missingFootageAsPlaceholder) {
+                addPlaceholder(clip.source, *source);
+                continue;
+            }
             if (!probed.ok()) return probed.error;
             SourcePlayer& player = players_[clip.source];
             player.source = source;
@@ -161,6 +166,34 @@ public:
         return {};
     }
 
+    /// A capture that could not be opened, in the preview: dark diagonal
+    /// stripes in place of its picture, and no sound.
+    void addPlaceholder(const std::string& id, const ProjectSource& source) {
+        SourcePlayer& player = players_[id];
+        player.source = &source;
+        player.missing = true;
+        media::VideoStreamInfo video;
+        video.width = 1920;
+        video.height = 1080;
+        player.info.video = video;
+        const int w = 480, h = 270;
+        player.pixels = media::Image(w, h);
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                const bool stripe = ((x + y) / 24) % 2 == 0;
+                std::uint8_t* pixel = player.pixels.at(x, y);
+                pixel[0] = stripe ? 70 : 28;
+                pixel[1] = stripe ? 22 : 18;
+                pixel[2] = stripe ? 26 : 20;
+                pixel[3] = 255;
+            }
+        }
+        player.gpu = compositor_.createImage(w, h);
+        compositor_.updateImage(player.gpu, player.pixels);
+        player.uploaded = true;
+        report_.warnings.push_back("Missing footage, shown as stripes: " + pathToUtf8(source.file));
+    }
+
     std::int64_t totalFrames() const { return cut_->totalFrames(); }
 
     /// What prepare() opened, by the things that would make it open something else.
@@ -169,6 +202,7 @@ public:
             std::filesystem::path file;
             ColorOverride matrix{};
             RangeOverride range{};
+            bool missing = false;
             bool operator==(const Source&) const = default;
         };
         std::map<std::string, Source> sources;
@@ -178,7 +212,7 @@ public:
     [[nodiscard]] Opened opened() const {
         Opened result;
         for (const auto& [id, player] : players_) {
-            if (player.source) result.sources[id] = {player.source->file, player.source->colorMatrix, player.source->colorRange};
+            if (player.source) result.sources[id] = {player.source->file, player.source->colorMatrix, player.source->colorRange, player.missing};
         }
         result.music = project_.music;
         result.lut = brand_.defaultLut;
@@ -199,7 +233,10 @@ public:
             const ProjectSource* source = project.findSource(clip.source);
             const auto found = was.sources.find(clip.source);
             if (!source || found == was.sources.end()) return false;
-            if (found->second != Opened::Source{source->file, source->colorMatrix, source->colorRange}) return false;
+            if (found->second != Opened::Source{source->file, source->colorMatrix, source->colorRange, found->second.missing}) return false;
+            // A missing capture that is back where it was is opened again.
+            std::error_code ec;
+            if (found->second.missing && std::filesystem::exists(source->file, ec)) return false;
         }
         return true;
     }
@@ -695,6 +732,10 @@ private:
     /// Decodes the picture for `frame` of `clip` and puts it on the GPU.
     std::string uploadClipFrame(const Clip& clip, std::int64_t frame) {
         SourcePlayer& player = players_.at(clip.source);
+        if (player.missing) {
+            backdrop_ = &player;
+            return {};
+        }
         const Time target = sourceTimeAt(clip, player, frame);
         if (player.activeClip != &clip || target < player.lastTarget) {
             if (!player.video->seekTo(target)) return player.video->reader().error();

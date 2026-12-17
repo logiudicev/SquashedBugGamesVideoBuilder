@@ -29,6 +29,7 @@
 #include <atomic>
 #include <mutex>
 #include <thread>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -322,6 +323,11 @@ private:
     void makePanel();          // the simple screen's one panel: footage, the edit, export
     void exportBody();         // formats, the Export button and the list of exports
     std::map<std::string, media::ProbeResult> probes_;
+    // Sources whose file is gone, for marking their clips; checked every few seconds.
+    std::set<std::string> missingSources_;
+    Uint64 missingCheckedTicks_ = 0;
+    std::uint64_t missingCheckedRevision_ = 0;
+    bool sourceMissing(const std::string& sourceId);
 
     // Character spotlight (SpotlightPanel.cpp)
     void modePicker();          // what the project makes: a trailer or a spotlight
