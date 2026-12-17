@@ -71,7 +71,7 @@ DevLogOptions options() {
     return o;
 }
 
-const AutoEditSource kRecording{"rec", nullptr};
+const AutoEditSource kRecording{"rec", nullptr, {}};
 
 bool coveredByCard(const Cut& cut, std::int64_t frame) {
     return std::any_of(cut.overlays.begin(), cut.overlays.end(), [&](const Overlay& o) {
@@ -210,7 +210,7 @@ TEST_CASE("the picture stays in step with the voice through every cut, zoom and 
     log.chapters = {{"Intro", Time{}}, {"Quick news", sec(3.0)}, {"New enemies", sec(61.0)}, {"Bosses", sec(150.0)}};
     const VoiceLevels levels = voice(240.0, {{12.0, 14.0}, {33.0, 34.5}, {60.0, 62.5}, {100.0, 101.0}, {149.0, 152.0}, {200.0, 205.0}});
     const analysis::FootageAnalysis footage = gameplay(300.0);
-    const std::vector<AutoEditSource> cutaways{{"game", &footage}};
+    const std::vector<AutoEditSource> cutaways{{"game", &footage, {}}};
     const DevLogResult result = devlogEdit(log, levels, kRecording, cutaways, options());
     REQUIRE(result.error.empty());
     const Cut& cut = result.cut;
@@ -301,7 +301,7 @@ TEST_CASE("a ten-minute dev log builds", "[devlog]") {
     for (double t = 7.0; t < 590.0; t += 9.0) pauses.push_back({t, t + (++n % 3 == 0 ? 2.0 : 0.5)});
     const VoiceLevels levels = voice(600.0, pauses);
     const analysis::FootageAnalysis footage = gameplay(400.0);
-    const DevLogResult result = devlogEdit(log, levels, kRecording, {{"game", &footage}}, options());
+    const DevLogResult result = devlogEdit(log, levels, kRecording, {{"game", &footage, {}}}, options());
     REQUIRE(result.error.empty());
     CHECK(result.cut.chapters.size() >= 3);  // proposed at long pauses
     CHECK(std::any_of(result.notes.begin(), result.notes.end(), [](const std::string& note) { return note.starts_with("Pauses cut"); }));

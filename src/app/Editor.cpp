@@ -1417,6 +1417,10 @@ void Editor::clipInspector(const Clip& clip) {
             ImGui::SameLine();
             if (ImGui::Button("Use these patches for all footage")) session_.setSourceCovers("", source->covers);
         }
+
+        ImGui::TextDisabled("Parts the automatic edit must never use, or must use:");
+        footageMarksList(*source);
+        footageMarksButton(source->id);
     }
     bool locked = clip.locked;
     if (ImGui::Checkbox("Lock (keep when the edit is regenerated)", &locked)) session_.setClipLocked(clip.id, locked);
@@ -2328,6 +2332,11 @@ void Editor::makePanel() {
     if (ImGui::Button("Add footage...")) showDialog(DialogKind::AddFootage);
     ImGui::SameLine();
     if (ImGui::Button("Choose music...")) showDialog(DialogKind::ChooseMusic);
+    if (!spotlight && !devlog && !project.sources.empty()) {
+        ImGui::SameLine();
+        footageMarksButton(project.sources.front().id);
+        footageMarksSummary();
+    }
     if (!project.music.empty()) moreMusicEditor();
 
     if (spotlight) {
@@ -2580,6 +2589,10 @@ void Editor::autoEditPanel() {
     } else {
         ImGui::Combo("Kind", &autoProfile_, "Teaser (about 20 s)\0Trailer (about 60 s)\0Loop (about 12 s)\0");
         ImGui::SliderFloat("Length", &autoLength_, 0.0f, 120.0f, autoLength_ <= 0.0f ? "usual for this kind" : "%.0f s");
+        if (!noFootage) {
+            footageMarksButton(session_.project().sources.front().id);
+            footageMarksSummary();
+        }
     }
     ImGui::Combo("Not action", &autoMask_, "Nothing\0Bars at top and bottom\0The four corners\0");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Parts of the screen to disregard when judging how much is happening,\nso health bars and timers do not count as action.");
@@ -2677,6 +2690,8 @@ void Editor::shortcutsWindow() {
             {"Drag the end of a shot", "Make it longer or shorter"},
             {"Mouse wheel on the picture", "Zoom in on the picture; drag to move, double-click to see it all"},
             {"Ctrl + / Ctrl - / Ctrl 0", "Larger, smaller or normal text everywhere"},
+            {"I / O in a marking window", "Mark where a part starts / ends"},
+            {"N / M in Mark footage", "The marked part is never used / must be used"},
             {"Ctrl click on a slider", "Type an exact value"},
             {"F1", "Show or hide this list"},
         };

@@ -261,7 +261,7 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 | FR-3.3a | A HUD the game cannot hide: per-capture edge trims (the rest is enlarged to fill the frame) and up to 8 blur patches for elements too far in from the edge to trim. Both apply in every format, the preview and the export. | Done |
 | FR-3.3b | Automatic HUD detection: interface that stays put while the game moves is found by sampling every capture, then trimmed (strips across the top or bottom) or blurred (isolated read-outs, and panels that come and go beside the fixed HUD). On by default in `make`; a button in the editor; `--detect-hud` on `new`. | Done |
 | FR-3.4 | Rejection of unusable footage: static screens, near-black frames, fades, very low activity. Rejected ranges are shown on the source and can be re-enabled. | Rejection done, with a quarter-second margin around each rejected stretch; display and override M7 |
-| FR-3.5 | Manual marks: you can mark any range of a source as "must use", "never use", or tag it (for example "gore", "boss", "finisher"). Marks outrank scores. | M7 (locking a shot covers "must use" today) |
+| FR-3.5 | Manual marks: you can mark any range of a source as "must use", "never use", or tag it (for example "gore", "boss", "finisher"). Marks outrank scores. | Done for "must use" and "never use" (Mark footage..., `sources[].marks`); tags not yet |
 | FR-3.6 | Results are cached beside the project. Changing a mask re-scores without decoding again where possible. | Cache done; a mask change re-analyzes |
 
 ### FR-4 Music analysis and automatic editing

@@ -27,7 +27,7 @@ SpotlightOptions options120() {
     return options;
 }
 
-const std::vector<AutoEditSource> kSources = {{"a", nullptr}, {"b", nullptr}};
+const std::vector<AutoEditSource> kSources = {{"a", nullptr, {}}, {"b", nullptr, {}}};
 
 Spotlight oneMove(double cutSpeed, std::vector<MoveInstance> instances) {
     Spotlight spotlight;

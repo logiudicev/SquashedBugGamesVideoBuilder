@@ -132,7 +132,7 @@ TEST_CASE("captions follow the voice through the dev log's cuts", "[captions][de
     options.recordingFile = "/r/talk.mp4";
     log.wordsFrom = options.recordingFile;
     const VoiceLevels levels = voice(70.0, pauses);
-    const DevLogResult result = devlogEdit(log, levels, {"rec", nullptr}, {}, options);
+    const DevLogResult result = devlogEdit(log, levels, {"rec", nullptr, {}}, {}, options);
     REQUIRE(result.error.empty());
     const Cut& cut = result.cut;
     const auto captions = std::find_if(cut.overlays.begin(), cut.overlays.end(), [](const Overlay& o) { return o.kind == OverlayKind::Captions; });
@@ -170,18 +170,18 @@ TEST_CASE("captions follow the voice through the dev log's cuts", "[captions][de
     // Captions on without words: no overlay, and a note says what to do.
     DevLog bare = log;
     bare.words.clear();
-    const DevLogResult without = devlogEdit(bare, levels, {"rec", nullptr}, {}, options);
+    const DevLogResult without = devlogEdit(bare, levels, {"rec", nullptr, {}}, {}, options);
     CHECK(std::none_of(without.cut.overlays.begin(), without.cut.overlays.end(), [](const Overlay& o) { return o.kind == OverlayKind::Captions; }));
     CHECK(std::any_of(without.notes.begin(), without.notes.end(), [](const std::string& n) { return n.find("Hear the words") != std::string::npos; }));
     // Words heard in another recording are not used.
     DevLog stale = log;
     stale.wordsFrom = "/r/older-take.mp4";
-    const DevLogResult old = devlogEdit(stale, levels, {"rec", nullptr}, {}, options);
+    const DevLogResult old = devlogEdit(stale, levels, {"rec", nullptr, {}}, {}, options);
     CHECK(std::none_of(old.cut.overlays.begin(), old.cut.overlays.end(), [](const Overlay& o) { return o.kind == OverlayKind::Captions; }));
     // Captions off: none, and the lower third stays at the bottom.
     DevLog off = log;
     off.captions = false;
-    const DevLogResult plain = devlogEdit(off, levels, {"rec", nullptr}, {}, options);
+    const DevLogResult plain = devlogEdit(off, levels, {"rec", nullptr, {}}, {}, options);
     CHECK(std::none_of(plain.cut.overlays.begin(), plain.cut.overlays.end(), [](const Overlay& o) { return o.kind == OverlayKind::Captions; }));
     for (const Overlay& o : plain.cut.overlays) {
         if (o.kind == OverlayKind::MoveName) CHECK(o.anchor == Anchor::BottomLeft);

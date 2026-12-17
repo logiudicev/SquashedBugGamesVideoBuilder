@@ -252,6 +252,20 @@ bool EditSession::setSourceCovers(const std::string& sourceId, const std::vector
     return commit();
 }
 
+bool EditSession::setSourceMarks(const std::string& sourceId, std::vector<SourceMark> marks) {
+    if (!project_.findSource(sourceId)) return false;
+    if (marks.size() > kMaxSourceMarks) return false;
+    for (const SourceMark& mark : marks) {
+        if (mark.in < Time{} || mark.out <= mark.in) return false;
+    }
+    std::stable_sort(marks.begin(), marks.end(), [](const SourceMark& a, const SourceMark& b) { return a.in < b.in; });
+    begin("Mark part of the footage", false);
+    for (ProjectSource& source : project_.sources) {
+        if (source.id == sourceId) source.marks = std::move(marks);
+    }
+    return commit();
+}
+
 std::string EditSession::appendClip(const std::string& sourceId, Time sourceIn, std::int64_t durationFrames) {
     if (!project_.findSource(sourceId)) return {};
     begin("Add clip", false);

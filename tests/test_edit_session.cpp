@@ -337,3 +337,24 @@ TEST_CASE("a project opened by a relative path knows its folder", "[edit]") {
     CHECK(reopened.file() == session.file());
     std::filesystem::current_path(before);
 }
+
+TEST_CASE("marks on footage are kept in time order and undo in one step", "[edit][marks]") {
+    Three t;
+    const std::vector<SourceMark> marks = {{MarkKind::Must, Time::fromSeconds(20), Time::fromSeconds(22)},
+                                           {MarkKind::Never, Time::fromSeconds(2), Time::fromSeconds(4)}};
+    REQUIRE(t.session.setSourceMarks(t.source, marks));
+    const std::vector<SourceMark>& kept = t.session.project().findSource(t.source)->marks;
+    REQUIRE(kept.size() == 2);
+    CHECK(kept[0].kind == MarkKind::Never);
+    CHECK(kept[1].kind == MarkKind::Must);
+    CHECK(t.session.undoLabel() == "Mark part of the footage");
+    // Refused: an unknown capture, a mark that ends before it starts, too many marks.
+    CHECK_FALSE(t.session.setSourceMarks("nope", marks));
+    CHECK_FALSE(t.session.setSourceMarks(t.source, {{MarkKind::Never, Time::fromSeconds(5), Time::fromSeconds(5)}}));
+    CHECK_FALSE(t.session.setSourceMarks(t.source, std::vector<SourceMark>(kMaxSourceMarks + 1, {MarkKind::Never, Time{}, Time{1}})));
+    CHECK(t.session.project().findSource(t.source)->marks.size() == 2);
+    t.session.undo();
+    CHECK(t.session.project().findSource(t.source)->marks.empty());
+    t.session.redo();
+    CHECK(t.session.project().findSource(t.source)->marks.size() == 2);
+}

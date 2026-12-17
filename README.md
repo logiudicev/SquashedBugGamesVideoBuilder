@@ -323,6 +323,9 @@ The short way:
 3. Press **Space** to watch it. Not quite right? **Another version** keeps the rhythm
    and changes the shots; **Ctrl+Z** brings the previous one back. Tick **Lock** on
    the shots you like and they stay through every further version.
+   A moment that has to be in it, or a stretch that must never be (a bug, a spoiler)?
+   Press **Mark footage...**, play the capture, mark the part with **I** and **O**, then
+   press **M** (must use) or **N** (never use) and **Generate again**.
 4. In **Export**, tick the formats and press **Export**. Files are written in the
    background as `<prefix>_<project>_<cut>_<format>_<fps>fps_v01.mp4` and never overwrite
    each other.
