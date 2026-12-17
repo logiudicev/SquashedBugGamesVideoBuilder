@@ -137,6 +137,13 @@ AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
     edit.callouts = options.callouts;
     edit.studioCard = options.studioCard;
     edit.noticeSeconds = options.noticeSeconds;
+    // The transition choices are the project's own (Auto Edit: Transitions).
+    edit.transitionAmount = project.edit.transitions;
+    edit.transitionKinds = transitionPool(static_cast<TransitionStyle>(std::clamp(project.edit.transitionStyle, 0, kTransitionStyleCount - 1)),
+                                          project.edit.transitionPick);
+    edit.transitionLength = project.edit.transitionLength;
+    edit.transitionSounds = project.edit.transitionSounds;
+    edit.transitionAtDrop = project.edit.transitionAtDrop;
     // The song credit occupies the bottom of the frame for the first six seconds.
     if (!project.music.empty() && project.musicCredit.visible()) edit.calloutsNotBeforeSeconds = 6.0;
     if (options.keepLocked && options.cutIndex < project.cuts.size()) edit.keepLockedFrom = &project.cuts[options.cutIndex];

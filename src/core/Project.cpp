@@ -55,7 +55,13 @@ constexpr Name<TransitionType> kTransitions[] = {
     {TransitionType::WhipUp, "whip_up"},    {TransitionType::WhipDown, "whip_down"},   {TransitionType::ZoomPunch, "zoom_punch"},
     {TransitionType::Flash, "flash"},       {TransitionType::Glitch, "glitch"},        {TransitionType::DipToBlack, "dip_to_black"},
     {TransitionType::SlashWipe, "slash_wipe"}, {TransitionType::Shake, "shake"},       {TransitionType::RgbSplit, "rgb_split"},
-    {TransitionType::HitStop, "hit_stop"}};
+    {TransitionType::HitStop, "hit_stop"}, {TransitionType::ZoomThrough, "zoom_through"}, {TransitionType::ColorFlash, "color_flash"},
+    {TransitionType::DipToWhite, "dip_to_white"}, {TransitionType::Strobe, "strobe"}, {TransitionType::Shutter, "shutter"},
+    {TransitionType::Blinds, "blinds"}, {TransitionType::DropIn, "drop_in"}, {TransitionType::Impact, "impact"}};
+static_assert(std::size(kTransitions) == kTransitionTypeCount, "every transition needs a name in the file");
+constexpr Name<TransitionStyle> kTransitionStyles[] = {{TransitionStyle::Mixed, "mixed"},     {TransitionStyle::Punchy, "punchy"},
+                                                       {TransitionStyle::Smooth, "smooth"},   {TransitionStyle::Glitchy, "glitchy"},
+                                                       {TransitionStyle::Custom, "custom"}};
 constexpr Name<SfxKind> kSfxKinds[] = {{SfxKind::Whoosh, "whoosh"}, {SfxKind::Impact, "impact"}, {SfxKind::Riser, "riser"}};
 constexpr Name<TextAnimation> kTextAnimations[] = {
     {TextAnimation::Auto, "auto"}, {TextAnimation::Fade, "fade"}, {TextAnimation::Slam, "slam"}, {TextAnimation::Rise, "rise"},
@@ -344,6 +350,28 @@ Project readProject(const Node& root, const fs::path& baseDir) {
         project.edit.studioCard = edit.boolean("studio_card", true);
         project.edit.hideHud = edit.boolean("hide_hud", true);
         project.edit.notice = edit.boolean("notice", true);
+        if (edit.has("transitions")) {
+            const Node t = edit.at("transitions");
+            t.requireObject();
+            project.edit.transitions = static_cast<int>(t.integer("amount", 0, 3, 1));
+            project.edit.transitionStyle = static_cast<int>(readEnum(t, "style", kTransitionStyles, TransitionStyle::Mixed));
+            if (t.has("pick")) {
+                std::uint32_t bits = 0;
+                t.each("pick", [&](const Node& item) {
+                    if (!item.raw().is_string()) item.fail("must be text");
+                    const std::string name = item.raw().get<std::string>();
+                    bool known = false;
+                    for (const auto& each : kTransitions) {
+                        if (name == each.text && each.value != TransitionType::Cut) bits |= transitionBit(each.value), known = true;
+                    }
+                    if (!known) item.fail("is not a transition this version knows");
+                });
+                project.edit.transitionPick = bits;
+            }
+            project.edit.transitionLength = t.number("length", 0.5, 2.0, 1.0);
+            project.edit.transitionSounds = t.boolean("sounds", true);
+            project.edit.transitionAtDrop = t.boolean("at_drop", true);
+        }
     }
     if (root.has("brand")) {
         const Node brand = root.at("brand");
@@ -528,6 +556,14 @@ double defaultTransitionSeconds(TransitionType type) {
         case TransitionType::Shake: return 0.40;
         case TransitionType::RgbSplit: return 0.25;
         case TransitionType::HitStop: return 0.20;
+        case TransitionType::ZoomThrough: return 0.30;
+        case TransitionType::ColorFlash: return 0.25;
+        case TransitionType::DipToWhite: return 0.45;
+        case TransitionType::Strobe: return 0.30;
+        case TransitionType::Shutter: return 0.35;
+        case TransitionType::Blinds: return 0.40;
+        case TransitionType::DropIn: return 0.40;
+        case TransitionType::Impact: return 0.35;
     }
     return 0.0;
 }
@@ -570,8 +606,107 @@ const char* transitionLabel(TransitionType type) {
         case TransitionType::Shake: return "Screen shake";
         case TransitionType::RgbSplit: return "RGB split";
         case TransitionType::HitStop: return "Hit-stop";
+        case TransitionType::ZoomThrough: return "Zoom through";
+        case TransitionType::ColorFlash: return "Color flash";
+        case TransitionType::DipToWhite: return "Dip to white";
+        case TransitionType::Strobe: return "Strobe";
+        case TransitionType::Shutter: return "Shutter";
+        case TransitionType::Blinds: return "Blinds";
+        case TransitionType::DropIn: return "Drop in";
+        case TransitionType::Impact: return "Impact";
     }
     return "?";
+}
+
+const char* transitionHint(TransitionType type) {
+    switch (type) {
+        case TransitionType::Cut: return "A plain cut.";
+        case TransitionType::WhipLeft:
+        case TransitionType::WhipRight:
+        case TransitionType::WhipUp:
+        case TransitionType::WhipDown: return "A fast camera swing, blurred with speed.";
+        case TransitionType::ZoomPunch: return "Pushes in on the old shot and lands close on the new one.";
+        case TransitionType::Flash: return "A white flash on the cut.";
+        case TransitionType::Glitch: return "The picture breaks up into jumping bands.";
+        case TransitionType::DipToBlack: return "Fades down to black and up again.";
+        case TransitionType::SlashWipe: return "A slanted band in the accent color slashes across.";
+        case TransitionType::Shake: return "The new shot lands with a jolt.";
+        case TransitionType::RgbSplit: return "The colors pull apart and snap back.";
+        case TransitionType::HitStop: return "A white frame, then the new shot freezes for a beat.";
+        case TransitionType::ZoomThrough: return "The camera rushes into the old shot and out of the new one.";
+        case TransitionType::ColorFlash: return "A flash in the brand's accent color.";
+        case TransitionType::DipToWhite: return "Fades up to white and down again: softer than a flash.";
+        case TransitionType::Strobe: return "A few quick white flickers around the cut.";
+        case TransitionType::Shutter: return "Black bars close from above and below, then open on the new shot.";
+        case TransitionType::Blinds: return "Bands in the accent color sweep shut and open again.";
+        case TransitionType::DropIn: return "The new shot drops in from above and bounces to rest.";
+        case TransitionType::Impact: return "A hit: a white flash, split colors and a shake.";
+    }
+    return "";
+}
+
+const char* transitionStyleLabel(TransitionStyle style) {
+    switch (style) {
+        case TransitionStyle::Mixed: return "Mixed";
+        case TransitionStyle::Punchy: return "Punchy";
+        case TransitionStyle::Smooth: return "Smooth";
+        case TransitionStyle::Glitchy: return "Glitchy";
+        case TransitionStyle::Custom: return "Chosen by hand";
+    }
+    return "?";
+}
+
+std::vector<TransitionType> transitionPool(TransitionStyle style, std::uint32_t pick) {
+    using T = TransitionType;
+    switch (style) {
+        case TransitionStyle::Mixed:
+            return {T::WhipLeft, T::WhipRight, T::ZoomPunch, T::Flash, T::Glitch, T::ZoomThrough, T::ColorFlash, T::Shutter, T::DropIn, T::Impact};
+        case TransitionStyle::Punchy:
+            return {T::WhipLeft, T::WhipRight, T::WhipUp, T::WhipDown, T::ZoomPunch, T::ZoomThrough, T::SlashWipe, T::Shake, T::HitStop, T::DropIn, T::Impact};
+        case TransitionStyle::Smooth: return {T::DipToBlack, T::DipToWhite, T::ColorFlash, T::Shutter, T::Blinds};
+        case TransitionStyle::Glitchy: return {T::Glitch, T::RgbSplit, T::Strobe, T::Flash, T::Impact};
+        case TransitionStyle::Custom: {
+            std::vector<TransitionType> chosen;
+            for (int i = 1; i < kTransitionTypeCount; ++i) {  // never Cut
+                if (pick & transitionBit(static_cast<T>(i))) chosen.push_back(static_cast<T>(i));
+            }
+            return chosen;
+        }
+    }
+    return {};
+}
+
+std::uint32_t defaultTransitionPick() {
+    std::uint32_t bits = 0;
+    for (const TransitionType type : transitionPool(TransitionStyle::Mixed, 0)) bits |= transitionBit(type);
+    return bits;
+}
+
+std::optional<TransitionSound> transitionSound(TransitionType type) {
+    switch (type) {
+        case TransitionType::WhipLeft:
+        case TransitionType::WhipRight:
+        case TransitionType::WhipUp:
+        case TransitionType::WhipDown:
+        case TransitionType::ZoomPunch:
+        case TransitionType::SlashWipe:
+        case TransitionType::ZoomThrough: return TransitionSound{SfxKind::Whoosh, -4.0};
+        case TransitionType::Shutter: return TransitionSound{SfxKind::Whoosh, -6.0};
+        case TransitionType::RgbSplit:
+        case TransitionType::Blinds: return TransitionSound{SfxKind::Whoosh, -8.0};
+        case TransitionType::Flash:
+        case TransitionType::Glitch:
+        case TransitionType::Shake:
+        case TransitionType::DropIn: return TransitionSound{SfxKind::Impact, -6.0};
+        case TransitionType::ColorFlash:
+        case TransitionType::Strobe: return TransitionSound{SfxKind::Impact, -8.0};
+        case TransitionType::HitStop:
+        case TransitionType::Impact: return TransitionSound{SfxKind::Impact, -3.0};
+        case TransitionType::Cut:
+        case TransitionType::DipToBlack:
+        case TransitionType::DipToWhite: return std::nullopt;
+    }
+    return std::nullopt;
 }
 
 std::string songTitleFromFile(const std::filesystem::path& file) {
@@ -1059,6 +1194,20 @@ std::string projectToJson(const Project& given, const fs::path& baseDir) {
                              {"ignore_hud", project.edit.ignoreHud}, {"bpm", project.edit.bpm},
                              {"bar_shift", project.edit.barShift},   {"studio_card", project.edit.studioCard},
                              {"hide_hud", project.edit.hideHud},     {"notice", project.edit.notice}};
+        const EditChoices usual;
+        const EditChoices& e = project.edit;
+        if (e.transitions != usual.transitions || e.transitionStyle != usual.transitionStyle || e.transitionPick != usual.transitionPick ||
+            e.transitionLength != usual.transitionLength || e.transitionSounds != usual.transitionSounds ||
+            e.transitionAtDrop != usual.transitionAtDrop) {
+            OrderedJson pick = OrderedJson::array();
+            for (const TransitionType type : transitionPool(TransitionStyle::Custom, e.transitionPick)) pick.push_back(toText(kTransitions, type));
+            root["auto_edit"]["transitions"] = {{"amount", e.transitions},
+                                                {"style", toText(kTransitionStyles, static_cast<TransitionStyle>(e.transitionStyle))},
+                                                {"pick", pick},
+                                                {"length", e.transitionLength},
+                                                {"sounds", e.transitionSounds},
+                                                {"at_drop", e.transitionAtDrop}};
+        }
     }
     root["sources"] = OrderedJson::array();
     for (const ProjectSource& source : project.sources) {

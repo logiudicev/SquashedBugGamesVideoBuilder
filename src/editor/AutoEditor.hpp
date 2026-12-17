@@ -57,6 +57,15 @@ struct AutoEditOptions {
     double calloutsNotBeforeSeconds = 0.0;
     /// A cut to keep the locked clips and overlays of, exactly where they are.
     const Cut* keepLockedFrom = nullptr;
+    /// Transition effects: how many (0 none, 1 a few where a section starts,
+    /// 2 some, 3 lots), which kinds, how long, and whether each brings its sound.
+    int transitionAmount = 1;
+    std::vector<TransitionType> transitionKinds = tbr::transitionPool(TransitionStyle::Mixed, 0);
+    double transitionLength = 1.0;
+    bool transitionSounds = true;
+    /// The start of the fast montage (the edit's big moment) gets the boldest
+    /// transition in the pool, whatever the amount (except none).
+    bool transitionAtDrop = true;
 };
 
 struct AutoEditResult {

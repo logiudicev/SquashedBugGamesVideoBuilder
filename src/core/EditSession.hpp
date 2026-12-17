@@ -111,8 +111,10 @@ public:
     bool setClipLocked(const std::string& clipId, bool locked);
     /// Sets the clip's speed ramp. A ramped clip's own sound is muted, since it cannot follow the picture.
     bool setClipRamp(const std::string& clipId, const SpeedRamp& ramp, bool coalesce = false);
-    /// Sets how the clip arrives. The length is shortened to fit both shots.
-    bool setClipTransition(const std::string& clipId, TransitionType type);
+    /// Sets how the clip arrives. `frames` 0 or less: the type's usual length.
+    /// The length is shortened to fit both shots. `coalesce` merges a run of
+    /// changes (dragging the length) into one undo step.
+    bool setClipTransition(const std::string& clipId, TransitionType type, std::int64_t frames = 0, bool coalesce = false);
 
     /// Adds a text overlay and returns its id.
     std::string addTextOverlay(const std::string& text, std::int64_t timelineFrame, std::int64_t durationFrames);

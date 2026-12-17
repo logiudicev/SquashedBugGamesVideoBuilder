@@ -234,6 +234,7 @@ TEST_CASE("callouts start on bar lines, do not overlap and stay inside the edit"
 
 TEST_CASE("transitions are rare, fit their shots, and each has its sound", "[autoedit]") {
     Setup s;
+    s.options.transitionAtDrop = false;  // the drop's own is checked below
     const AutoEditResult result = autoEdit(s.sources, s.options);
     REQUIRE(result.error.empty());
     const Cut& cut = result.cut;
@@ -255,11 +256,11 @@ TEST_CASE("transitions are rare, fit their shots, and each has its sound", "[aut
         CHECK(clip.timelineFrame - previousEffect >= 360);  // six seconds apart at least
         previousEffect = clip.timelineFrame;
         // Its sound sits exactly on the cut.
-        const bool moving = clip.transition.type != TransitionType::Flash && clip.transition.type != TransitionType::Glitch;
+        const auto sound = transitionSound(clip.transition.type);
         const auto matches = std::count_if(cut.soundEffects.begin(), cut.soundEffects.end(), [&](const SoundEffect& e) {
-            return e.timelineFrame == clip.timelineFrame && e.kind == (moving ? SfxKind::Whoosh : SfxKind::Impact);
+            return e.timelineFrame == clip.timelineFrame && sound && e.kind == sound->kind;
         });
-        CHECK(matches == 1);
+        CHECK(matches == (sound ? 1 : 0));
     }
     // Most cuts are plain cuts; a minute-long trailer has a handful of effects.
     CHECK(effects >= 2);
@@ -691,4 +692,159 @@ TEST_CASE("slow music starts and ends on its own bar lines, not halfway through 
     const double endBeat = beatsFromStart(result.musicIn.seconds() + static_cast<double>(result.cut.bodyFrames()) / 60.0);
     CHECK(std::fabs(endBeat - std::round(endBeat)) < 0.05);
     CHECK(static_cast<long>(std::lround(endBeat)) % 4 == 2);
+}
+
+namespace {
+
+struct Effects {
+    std::vector<std::pair<std::int64_t, TransitionType>> list;  // timeline frame, type
+    [[nodiscard]] std::size_t count() const { return list.size(); }
+};
+
+Effects effectsOf(const Cut& cut) {
+    Effects out;
+    for (const Clip& clip : cut.clips) {
+        if (clip.transition.type != TransitionType::Cut) out.list.emplace_back(clip.timelineFrame, clip.transition.type);
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("the amount of transitions goes from none to lots", "[autoedit][transitions]") {
+    Setup s;
+    s.options.transitionAtDrop = false;
+    std::size_t previous = 0;
+    for (int amount = 0; amount <= 3; ++amount) {
+        s.options.transitionAmount = amount;
+        const AutoEditResult result = autoEdit(s.sources, s.options);
+        REQUIRE(result.error.empty());
+        REQUIRE(validateProject(s.asProject(result.cut)).empty());
+        const std::size_t count = effectsOf(result.cut).count();
+        INFO("amount " << amount << ": " << count << " transitions in " << result.cut.clips.size() << " shots");
+        if (amount == 0) {
+            CHECK(count == 0);
+        } else {
+            CHECK(count >= previous);
+            CHECK(count >= 1);
+        }
+        if (amount == 3) CHECK(count > 6);  // lots really is lots
+        previous = count;
+    }
+    // Lots is clearly more than a few.
+    s.options.transitionAmount = 1;
+    const std::size_t few = effectsOf(autoEdit(s.sources, s.options).cut).count();
+    s.options.transitionAmount = 3;
+    const std::size_t lots = effectsOf(autoEdit(s.sources, s.options).cut).count();
+    CHECK(lots >= few * 2);
+}
+
+TEST_CASE("each style keeps to its own transitions, and custom to the ones ticked", "[autoedit][transitions]") {
+    Setup s;
+    s.options.transitionAmount = 3;
+    for (int style = 0; style < kTransitionStyleCount; ++style) {
+        const std::uint32_t pick = transitionBit(TransitionType::Blinds) | transitionBit(TransitionType::DropIn);
+        s.options.transitionKinds = transitionPool(static_cast<TransitionStyle>(style), pick);
+        REQUIRE_FALSE(s.options.transitionKinds.empty());
+        const AutoEditResult result = autoEdit(s.sources, s.options);
+        REQUIRE(result.error.empty());
+        const Effects effects = effectsOf(result.cut);
+        REQUIRE(effects.count() > 2);
+        std::set<TransitionType> seen;
+        for (const auto& [frame, type] : effects.list) {
+            CHECK(std::find(s.options.transitionKinds.begin(), s.options.transitionKinds.end(), type) != s.options.transitionKinds.end());
+            seen.insert(type);
+        }
+        CHECK(seen.size() >= 2);  // a variety, not one effect over and over
+        // Every one is used before any is used a third time.
+        if (effects.count() >= 2 * s.options.transitionKinds.size()) CHECK(seen.size() == s.options.transitionKinds.size());
+        // Never the same one twice in a row.
+        for (std::size_t i = 1; i < effects.count(); ++i) CHECK(effects.list[i].second != effects.list[i - 1].second);
+    }
+    // Nothing ticked: hard cuts only.
+    s.options.transitionKinds = transitionPool(TransitionStyle::Custom, 0);
+    CHECK(effectsOf(autoEdit(s.sources, s.options).cut).count() == 0);
+}
+
+TEST_CASE("the montage arrives with the style's boldest transition, even with none elsewhere", "[autoedit][transitions]") {
+    Setup s;
+    s.options.transitionAmount = 0;
+    s.options.transitionAtDrop = true;
+    const AutoEditResult result = autoEdit(s.sources, s.options);
+    REQUIRE(result.error.empty());
+    const Effects effects = effectsOf(result.cut);
+    REQUIRE(effects.count() == 1);
+    CHECK(effects.list.front().second == TransitionType::Impact);  // the boldest of Mixed
+    // It is where the shots get short, in the second half, after longer ones.
+    const auto at = std::find_if(result.cut.clips.begin(), result.cut.clips.end(),
+                                 [&](const Clip& c) { return c.timelineFrame == effects.list.front().first; });
+    REQUIRE(at != result.cut.clips.begin());
+    CHECK(at->durationFrames < std::prev(at)->durationFrames);
+    CHECK(at->timelineFrame * 2 >= result.cut.bodyFrames());
+    // A riser builds up to it (a riser is placed where it peaks), and the impact lands on it.
+    for (const SfxKind kind : {SfxKind::Riser, SfxKind::Impact}) {
+        CHECK(std::count_if(result.cut.soundEffects.begin(), result.cut.soundEffects.end(), [&](const SoundEffect& e) {
+                  return e.kind == kind && e.timelineFrame == at->timelineFrame;
+              }) == 1);
+    }
+    // Smooth has no impact: its boldest is the color flash.
+    s.options.transitionKinds = transitionPool(TransitionStyle::Smooth, 0);
+    const Effects smooth = effectsOf(autoEdit(s.sources, s.options).cut);
+    REQUIRE(smooth.count() == 1);
+    CHECK(smooth.list.front().second == TransitionType::ColorFlash);
+    // Turned off as well: no transitions at all.
+    s.options.transitionAtDrop = false;
+    CHECK(effectsOf(autoEdit(s.sources, s.options).cut).count() == 0);
+}
+
+TEST_CASE("transition sounds can be turned off, and the speed scales every transition", "[autoedit][transitions]") {
+    Setup s;
+    s.options.transitionAmount = 3;
+    const AutoEditResult with = autoEdit(s.sources, s.options);
+    s.options.transitionSounds = false;
+    const AutoEditResult without = autoEdit(s.sources, s.options);
+    REQUIRE(with.error.empty());
+    REQUIRE(without.error.empty());
+    CHECK(effectsOf(with.cut).list == effectsOf(without.cut).list);  // the same transitions...
+    std::size_t sounded = 0;
+    for (const auto& [frame, type] : effectsOf(without.cut).list) {
+        const auto at = [&](const Cut& cut) {
+            return std::count_if(cut.soundEffects.begin(), cut.soundEffects.end(), [&](const SoundEffect& e) {
+                return e.timelineFrame == frame && (e.kind == SfxKind::Whoosh || e.kind == SfxKind::Impact);
+            });
+        };
+        if (transitionSound(type)) {
+            ++sounded;
+            CHECK(at(with.cut) == 1);
+        }
+        CHECK(at(without.cut) == 0);  // ...without their sounds
+    }
+    CHECK(sounded > 0);
+    // The title's impact is not a transition sound: it stays.
+    CHECK(std::count_if(without.cut.soundEffects.begin(), without.cut.soundEffects.end(), [&](const SoundEffect& e) {
+              return e.kind == SfxKind::Impact && e.timelineFrame == without.cut.bodyFrames();
+          }) == 1);
+
+    s.options.transitionSounds = true;
+    s.options.transitionLength = 2.0;
+    const AutoEditResult slow = autoEdit(s.sources, s.options);
+    s.options.transitionLength = 0.5;
+    const AutoEditResult fast = autoEdit(s.sources, s.options);
+    REQUIRE(slow.cut.clips.size() == with.cut.clips.size());
+    REQUIRE(fast.cut.clips.size() == with.cut.clips.size());
+    int longer = 0;
+    for (std::size_t i = 0; i < with.cut.clips.size(); ++i) {
+        const Clip& usual = with.cut.clips[i];
+        if (usual.transition.type == TransitionType::Cut) continue;
+        CHECK(slow.cut.clips[i].transition.type == usual.transition.type);
+        CHECK(slow.cut.clips[i].transition.frames >= usual.transition.frames);
+        CHECK(fast.cut.clips[i].transition.frames < usual.transition.frames);
+        CHECK(fast.cut.clips[i].transition.frames >= 2);
+        if (slow.cut.clips[i].transition.frames > usual.transition.frames) ++longer;
+        // Still fits the shots on both sides.
+        CHECK(slow.cut.clips[i].transition.frames <= slow.cut.clips[i].durationFrames);
+        CHECK(slow.cut.clips[i].transition.frames <= slow.cut.clips[i - 1].durationFrames);
+    }
+    CHECK(longer > 0);
+    CHECK(validateProject(s.asProject(slow.cut)).empty());
 }

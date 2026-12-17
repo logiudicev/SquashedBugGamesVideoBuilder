@@ -260,6 +260,12 @@ private:
     bool autoStudioCard_ = true;
     bool autoNotice_ = true;
     bool autoHideHud_ = true;
+    int autoTransitions_ = 1;           // 0 none to 3 lots
+    int autoTransitionStyle_ = 0;       // a TransitionStyle
+    std::uint32_t autoTransitionPick_ = defaultTransitionPick();
+    float autoTransitionLength_ = 1.0f;
+    bool autoTransitionSounds_ = true;
+    bool autoTransitionAtDrop_ = true;
     std::vector<std::filesystem::path> hudLookedIn_;  // captures already searched for a HUD
     std::string hudNote_;                             // what was hidden, for the screen
     bool choicesRemake_ = false;         // a setting changed that the automatic edit is made from
@@ -317,6 +323,7 @@ private:
     bool cardsRemake_ = false; // a card change the automatic edit has to be made again for
     void cardsWindow();
     void hideHudCheckbox();
+    void transitionControls(bool full);  // how many effects between shots, and which
     void saveBrandWhenChanged();
     /// Reads the brand profile file again and remakes what the project uses.
     void reloadBrandProfile();

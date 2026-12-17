@@ -333,11 +333,14 @@ SpotlightResult spotlightEdit(const Spotlight& spotlight, const std::vector<Auto
         result.cut.overlays.push_back(name);
 
         // An effect as the move begins; plain cuts inside it (unless Wild).
-        constexpr TransitionType kCalm[] = {TransitionType::Flash, TransitionType::ZoomPunch, TransitionType::SlashWipe};
+        constexpr TransitionType kCalm[] = {TransitionType::Flash, TransitionType::ZoomPunch, TransitionType::SlashWipe,
+                                            TransitionType::ColorFlash, TransitionType::Shutter};
         constexpr TransitionType kPunchy[] = {TransitionType::SlashWipe, TransitionType::WhipLeft, TransitionType::WhipRight,
-                                              TransitionType::ZoomPunch, TransitionType::HitStop, TransitionType::RgbSplit};
+                                              TransitionType::ZoomPunch, TransitionType::HitStop, TransitionType::RgbSplit,
+                                              TransitionType::ZoomThrough, TransitionType::DropIn};
         constexpr TransitionType kWild[] = {TransitionType::HitStop, TransitionType::SlashWipe, TransitionType::Glitch,
-                                            TransitionType::Shake, TransitionType::RgbSplit, TransitionType::Flash};
+                                            TransitionType::Shake, TransitionType::RgbSplit, TransitionType::Flash,
+                                            TransitionType::Impact, TransitionType::Strobe};
         TransitionType choice = TransitionType::Cut;
         switch (spotlight.intensity) {
             case Intensity::Calm: choice = kCalm[random.below(std::size(kCalm))]; break;
@@ -362,18 +365,7 @@ SpotlightResult spotlightEdit(const Spotlight& spotlight, const std::vector<Auto
     addSound(SfxKind::Impact, titleCard.timelineFrame, -2.0);
     addSound(SfxKind::Impact, characterCard.timelineFrame, -3.0);
     for (const Clip& clip : result.cut.clips) {
-        switch (clip.transition.type) {
-            case TransitionType::WhipLeft:
-            case TransitionType::WhipRight:
-            case TransitionType::ZoomPunch:
-            case TransitionType::SlashWipe: addSound(SfxKind::Whoosh, clip.timelineFrame, -4.0); break;
-            case TransitionType::RgbSplit: addSound(SfxKind::Whoosh, clip.timelineFrame, -8.0); break;
-            case TransitionType::Flash:
-            case TransitionType::Glitch:
-            case TransitionType::Shake: addSound(SfxKind::Impact, clip.timelineFrame, -6.0); break;
-            case TransitionType::HitStop: addSound(SfxKind::Impact, clip.timelineFrame, -3.0); break;
-            default: break;
-        }
+        if (const auto sound = transitionSound(clip.transition.type)) addSound(sound->kind, clip.timelineFrame, sound->gainDb);
     }
     result.cut.endCard.durationFrames = std::max<std::int64_t>(1, std::llround(options.endCardSeconds * fps));
     result.cut.chapters = result.chapters;  // kept with the cut, for the export's description
