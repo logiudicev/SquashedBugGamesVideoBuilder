@@ -102,6 +102,10 @@ private:
     void menuBar(const char* rendererName, bool& quit);
     void previewPanel();
     void timelinePanel();
+    /// The cut shown, a list to show another, and new, rename and remove.
+    void cutPicker();
+    /// Shows another cut: the selection and the playhead belong to the one shown.
+    void showCut(std::size_t index);
     void inspectorPanel();
     void exportPanel();
     void autoEditPanel();
@@ -158,6 +162,9 @@ private:
     std::unique_ptr<CutRenderer> renderer_;
     std::uint64_t rendererRevision_ = 0;
     int rendererPreset_ = -1;
+    std::string rendererCut_;     // the cut the preview renderer shows
+    std::string cutNameEdit_;     // the name being typed in "Rename this cut"
+    bool exportAllCuts_ = false;  // Export makes every cut, not only the one shown
     std::string previewError_;
     int presetIndex_ = 0;  // which output format the preview shows; set in the constructor
     bool showSafeArea_ = false;

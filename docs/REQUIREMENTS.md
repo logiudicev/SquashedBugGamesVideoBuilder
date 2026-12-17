@@ -273,7 +273,7 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 | FR-4.3 | Pacing profiles, stored as data: **Teaser** (15 to 30 s), **Gameplay trailer** (60 to 90 s, three acts), **Social loop** (10 to 15 s, last frame cuts cleanly to the first). | Done as built-in profiles |
 | FR-4.4 | Generation is controlled by a 64-bit seed. Same inputs and seed give the same edit on every system. | Done |
 | FR-4.5 | The music is edited to length when the video is shorter than the track: the editor chooses a start bar and an ending (natural end, or a cut on a bar line with a tail). | Done: of the bar lines loud enough to open on, the passage that is loud throughout and strongest at the end wins, best of all one that ends just before the music drops (the end of a section); music is left over for the end card |
-| FR-4.6 | A project can hold several cuts (for example a 60 s trailer and a 15 s loop) that share sources and analysis. | M5 |
+| FR-4.6 | A project can hold several cuts (for example a 60 s trailer and a 15 s loop) that share sources and analysis. | Done: each cut keeps its own music start, music plan, version, kind and length; the timeline's cut list adds a trailer, teaser or loop (edited at once), copies, renames and removes cuts; Export can make every cut; `autoedit --cut` |
 
 ### FR-5 Timeline and manual control
 

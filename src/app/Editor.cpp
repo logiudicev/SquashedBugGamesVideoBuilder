@@ -537,7 +537,7 @@ void Editor::fileDropped(const std::string& path) {
 // --- preview and playback ------------------------------------------------------
 
 void Editor::ensureRenderer() {
-    if (renderer_ && !rendererStale_ && rendererRevision_ == session_.revision() && rendererPreset_ == presetIndex_) return;
+    if (renderer_ && !rendererStale_ && rendererRevision_ == session_.revision() && rendererPreset_ == presetIndex_ && rendererCut_ == session_.cut().id) return;
     if (!brand_.ok()) {
         previewError_ = "The brand profile could not be loaded: " + brand_.error;
         renderer_.reset();
@@ -545,7 +545,8 @@ void Editor::ensureRenderer() {
     }
     // A change that opens no new file (text, timing, levels, colors) is shown
     // by the renderer that is already running: typing must not stall or stop playback.
-    if (renderer_ && rendererPreset_ == presetIndex_ && !session_.cut().clips.empty() && renderer_->update(session_.project(), *brand_.config)) {
+    if (renderer_ && rendererPreset_ == presetIndex_ && rendererCut_ == session_.cut().id && !session_.cut().clips.empty() &&
+        renderer_->update(session_.project(), *brand_.config)) {
         rendererRevision_ = session_.revision();
         rendererStale_ = false;
         previewError_.clear();
@@ -557,6 +558,7 @@ void Editor::ensureRenderer() {
     rendererStale_ = false;
     rendererRevision_ = session_.revision();
     rendererPreset_ = presetIndex_;
+    rendererCut_ = session_.cut().id;
     renderer_.reset();
     previewError_.clear();
     totalFrames_ = session_.cut().totalFrames();
@@ -768,6 +770,87 @@ void Editor::previewPanel() {
 
 // --- timeline --------------------------------------------------------------------
 
+void Editor::showCut(std::size_t index) {
+    if (index == session_.cutIndex()) return;
+    pause();
+    session_.selectCut(index);
+    selectedClip_.clear();
+    selectedOverlay_.clear();
+    selectedEndCard_ = false;
+    frame_ = 0;
+}
+
+void Editor::cutPicker() {
+    const Project& project = session_.project();
+    const std::size_t shown = session_.cutIndex();
+    const auto kindName = [](int kind) { return kind == 0 ? "teaser" : kind == 2 ? "loop" : "trailer"; };
+    // Makes a new cut and, when there is footage, its edit at once.
+    const auto newCut = [&](int kind, bool copy) {
+        std::size_t same = 1;
+        for (const Cut& c : project.cuts) same += project.timingOf(c).kind == kind ? 1 : 0;
+        std::string name = kind == 0 ? "Teaser" : kind == 2 ? "Loop" : "Trailer";
+        if (copy) name = session_.cut().name + " copy";
+        else if (same > 1) name += " " + std::to_string(same);
+        pause();
+        if (session_.addCut(name, copy, copy ? -1 : kind, copy ? -1.0 : 0.0).empty()) {
+            status(std::format("A project can hold {} cuts at most.", kMaxCuts), true);
+            return;
+        }
+        selectedClip_.clear();
+        selectedOverlay_.clear();
+        selectedEndCard_ = false;
+        frame_ = 0;
+        if (!copy && !session_.project().sources.empty()) autoEditWanted_ = true;
+        status(copy ? "Copied the cut. Changes to it leave the other alone." : std::format("Added a {}. Its edit is made from the same footage.", kindName(kind)));
+    };
+    bool openRename = false;
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);
+    if (ImGui::BeginCombo("##cut", session_.cut().name.c_str(), ImGuiComboFlags_HeightLargest)) {
+        for (std::size_t i = 0; i < project.cuts.size(); ++i) {
+            const Cut& c = project.cuts[i];
+            const CutTiming timing = project.timingOf(c);
+            const std::string label = std::format("{}   ({}, {})##cut{}", c.name, kindName(timing.kind), timecode(c.totalFrames(), project.frameRate), i);
+            if (ImGui::Selectable(label.c_str(), i == shown)) showCut(i);
+        }
+        ImGui::Separator();
+        if (ImGui::Selectable("New trailer")) newCut(1, false);
+        if (ImGui::Selectable("New teaser")) newCut(0, false);
+        if (ImGui::Selectable("New loop")) newCut(2, false);
+        if (ImGui::Selectable("Copy this cut")) newCut(-1, true);
+        ImGui::Separator();
+        if (ImGui::Selectable("Rename this cut...")) cutNameEdit_ = session_.cut().name, openRename = true;
+        ImGui::BeginDisabled(project.cuts.size() <= 1);
+        if (ImGui::Selectable("Remove this cut")) {
+            pause();
+            const std::string gone = session_.cut().name;
+            if (session_.removeCut(shown)) {
+                selectedClip_.clear();
+                selectedOverlay_.clear();
+                selectedEndCard_ = false;
+                frame_ = 0;
+                status("Removed " + gone + " (Ctrl+Z brings it back)");
+            }
+        }
+        ImGui::EndDisabled();
+        ImGui::EndCombo();
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("The cut shown. A project can hold several (a trailer, a teaser, a loop)\nmade from the same footage, each with its own music start and length.");
+    }
+    if (openRename) ImGui::OpenPopup("rename-cut");
+    if (ImGui::BeginPopup("rename-cut")) {
+        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.0f);
+        const bool done = ImGui::InputText("##name", &cutNameEdit_, ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::SameLine();
+        if ((ImGui::Button("OK") || done) && !cutNameEdit_.empty()) {
+            session_.renameCut(session_.cutIndex(), cutNameEdit_);
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+}
+
 void Editor::timelinePanel() {
     ImGui::Begin("Timeline", nullptr, ImGuiWindowFlags_NoScrollWithMouse);
     const Cut& cut = session_.cut();
@@ -866,6 +949,8 @@ void Editor::timelinePanel() {
     ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::TextDisabled("%d clips, %s", static_cast<int>(cut.clips.size()), timecode(cut.totalFrames(), rate).c_str());
+    ImGui::SameLine();
+    cutPicker();
 
     // The strip: a ruler, a row of overlays, a row of clips and the end card.
     const std::int64_t total = std::max<std::int64_t>(cut.totalFrames(), 1);
@@ -2327,6 +2412,9 @@ void Editor::exportBody() {
         ImGui::EndTable();
     }
     ImGui::Checkbox("Draft quality (fast, for checking)", &exportDraft_);
+    if (session_.project().cuts.size() > 1) {
+        ImGui::Checkbox(std::format("Every cut ({}), not only \"{}\"", session_.project().cuts.size(), session_.cut().name).c_str(), &exportAllCuts_);
+    }
     ImGui::Checkbox("Box-art thumbnail (PNG)", &exportThumbnail_);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("A 1280 x 720 picture of the game as a big-box release,\nmade from the brand profile, for video thumbnails and posts.");
     const fs::path folder = exportFolder_.empty() ? defaultExportFolder() : exportFolder_;
@@ -2350,7 +2438,15 @@ void Editor::exportBody() {
         for (std::size_t i = 0; i < presets.size(); ++i) {
             if (exportPresets_[i]) chosen.push_back(presets[i]);
         }
-        std::string error = exports_.add(session_.project(), session_.cut().id, chosen, folder, exportDraft_);
+        std::string error;
+        if (exportAllCuts_ && session_.project().cuts.size() > 1) {
+            for (const Cut& c : session_.project().cuts) {
+                if (c.clips.empty()) continue;  // nothing to make yet
+                if (error.empty()) error = exports_.add(session_.project(), c.id, chosen, folder, exportDraft_);
+            }
+        } else {
+            error = exports_.add(session_.project(), session_.cut().id, chosen, folder, exportDraft_);
+        }
         if (error.empty() && exportThumbnail_) error = exports_.addThumbnail(session_.project(), folder);
         if (!error.empty()) status(error, true);
     }

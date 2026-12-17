@@ -148,6 +148,7 @@ std::string ExportQueue::add(const Project& project, const std::string& cutId, c
     for (const OutputPreset& preset : presets) {
         ExportJob job;
         job.label = std::string(preset.label);
+        if (const Cut* cut = project.findCut(cutId); cut && project.cuts.size() > 1) job.label = cut->name + ": " + job.label;
         job.presetId = std::string(preset.id);
         job.snapshot = snapshot;
         job.draft = draft;

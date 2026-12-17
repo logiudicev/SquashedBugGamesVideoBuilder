@@ -267,6 +267,37 @@ struct Chapter {
 };
 inline constexpr std::size_t kMaxChapters = 100;
 
+/// One stretch of one song in the joined music. Songs are joined on bar
+/// lines: each piece ends where a bar of its song ends, and the next piece
+/// starts there on a downbeat of its own song. Over Project::musicCrossfadeSeconds
+/// the incoming song fades in on what leads up to that downbeat, and the
+/// outgoing one fades out after it.
+struct MusicPiece {
+    std::size_t track = 0;  ///< 0 is Project::music, 1 the first of Project::moreMusic, ...
+    Time sourceIn{};        ///< Where in the song the piece starts.
+    Time at{};              ///< Where it starts in the joined music (Project::musicIn is in the same time).
+    Time length{};          ///< How long it plays before the next piece takes over (the crossfade is extra).
+    [[nodiscard]] Time end() const { return at + length; }
+    bool operator==(const MusicPiece&) const = default;
+};
+inline constexpr std::size_t kMaxMoreMusic = 16;
+inline constexpr std::size_t kMaxMusicPieces = 256;
+
+/// What each cut of a project has its own of, so a 60 s trailer and a 15 s
+/// loop of the same footage can each start the music where it suits them:
+/// where the music starts, how the songs are joined, the version of the
+/// automatic edit, and the kind and length of edit it is. With one cut the
+/// project's own fields (Project::musicIn...) are used and this is ignored.
+struct CutTiming {
+    Time musicIn{};
+    std::vector<MusicPiece> musicPlan;
+    std::uint64_t seed = 1;
+    int kind = 1;           ///< As EditChoices::kind.
+    double seconds = 0.0;   ///< As EditChoices::seconds.
+    bool operator==(const CutTiming&) const = default;
+};
+inline constexpr std::size_t kMaxCuts = 16;
+
 /// One edit. A project can hold several (a 60 s trailer, a 15 s loop, ...).
 struct Cut {
     std::string id;
@@ -277,6 +308,7 @@ struct Cut {
     std::vector<AudioClip> audioClips;  ///< The user's own sounds on the timeline; may overlap.
     EndCard endCard;
     std::vector<Chapter> chapters;  ///< Ascending by frame; made with a spotlight; may be empty.
+    CutTiming timing;               ///< Used when the project has more than one cut; left empty with one.
 
     /// Frames of clips, i.e. where the end card starts.
     [[nodiscard]] std::int64_t bodyFrames() const;
@@ -301,21 +333,6 @@ struct EditChoices {
     bool operator==(const EditChoices&) const = default;
 };
 
-/// One stretch of one song in the joined music. Songs are joined on bar
-/// lines: each piece ends where a bar of its song ends, and the next piece
-/// starts there on a downbeat of its own song. Over Project::musicCrossfadeSeconds
-/// the incoming song fades in on what leads up to that downbeat, and the
-/// outgoing one fades out after it.
-struct MusicPiece {
-    std::size_t track = 0;  ///< 0 is Project::music, 1 the first of Project::moreMusic, ...
-    Time sourceIn{};        ///< Where in the song the piece starts.
-    Time at{};              ///< Where it starts in the joined music (Project::musicIn is in the same time).
-    Time length{};          ///< How long it plays before the next piece takes over (the crossfade is extra).
-    [[nodiscard]] Time end() const { return at + length; }
-    bool operator==(const MusicPiece&) const = default;
-};
-inline constexpr std::size_t kMaxMoreMusic = 16;
-inline constexpr std::size_t kMaxMusicPieces = 256;
 
 /// The "now playing" credit shown in a corner near the start, music-video style.
 struct MusicCredit {
@@ -492,6 +509,12 @@ struct Project {
 
     [[nodiscard]] const ProjectSource* findSource(const std::string& id) const;
     [[nodiscard]] const Cut* findCut(const std::string& id) const;
+    /// The project's fields that each cut has its own of.
+    [[nodiscard]] CutTiming timing() const;
+    /// Sets the project's fields from a cut's own (musicIn, musicPlan, seed, edit kind and length).
+    void useTiming(const CutTiming& timing);
+    /// What `cut` uses: its own timing when the project has several cuts, the project's otherwise.
+    [[nodiscard]] CutTiming timingOf(const Cut& cut) const { return cuts.size() > 1 ? cut.timing : timing(); }
     bool operator==(const Project&) const = default;
 };
 

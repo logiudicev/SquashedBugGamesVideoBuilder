@@ -52,7 +52,7 @@ What you can run today:
 | `tbr_studio [project.tbrproj]` | Opens the editor |
 | `tbr_studio new <project.tbrproj> <captures...> <music>` | Creates a project from files |
 | `tbr_studio moments <capture.mp4>` | Shows what the automatic editor sees in a capture: its best moments, and for every quarter second the score, movement, camera travel, flashes and sound hits. Fights score high; running across the level (steady camera travel) is marked down. It also says where on screen the hero usually is, which is where vertical crops are kept |
-| `tbr_studio autoedit <project.tbrproj> --profile trailer` | Builds the edit automatically (`teaser`, `trailer` or `loop`; `--seed` for another version; `--hud bars` to ignore HUD areas) |
+| `tbr_studio autoedit <project.tbrproj> --profile trailer` | Builds the edit automatically (`teaser`, `trailer` or `loop`; `--seed` for another version; `--hud bars` to ignore HUD areas; `--cut Loop` to make another cut beside the first) |
 | `tbr_studio spotlight <project.tbrproj> --character "Kara" --move "Rising Slash=gameplay01:2-6.5, gameplay02:10-13"` | Makes the project a character spotlight: the character, a portrait (`--portrait`), and each move with the clips that show it (`--cut-speed 0.5/1/2/4`, `@2` after a move's name for its own, `--link "Wishlist=https://..."` for a QR code on the end card, `--end-card 8` for how long it holds, `--then-music song2.mp3` for songs that follow the first, joined on bar lines, the last looping). Then `autoedit` builds it to the music and prints YouTube chapter times |
 | `tbr_studio devlog <project.tbrproj> --recording talk.mp4 --episode "Devlog #12" --chapter "Combat@1:05" --chapter "Bosses@4:30"` | Makes the project a dev log: your narrated recording stays the main sound, with a hook up front, the title card, pauses cut (`--silence 0.8`), zoom punches, gameplay cut-aways (`--cutaway gameplay01.mp4`, default every other video), chapter cards, a progress bar, the episode as a lower third, and a music bed (`--duck 18` dB under the voice). `--hook 2:10-2:14` picks the opening; `--off zoom,music` turns polish off (`hook`, `title`, `trim`, `zoom`, `cutaways`, `music`, `chapters`, `bar`, `lowerthird`, `captions`), `--on` back on. `--hear-words` hears the recording's words on this computer for word-by-word captions (`--model ggml-base.en.bin`, or the model the app downloaded); `--words talk.srt` takes them from subtitles instead. `--link` and `--end-card` as for spotlights. Then `autoedit` builds it; the export report lists the chapter times |
 | `tbr_studio --doctor` | Checks every library, encoder, decoder, bundled font and the brand profile |
@@ -332,6 +332,15 @@ The short way:
    background as `<prefix>_<project>_<cut>_<format>_<fps>fps_v01.mp4` and never overwrite
    each other.
 
+**Several cuts of one project** (a 60 s trailer, a 20 s teaser and a 15 s loop for
+social posts): open the cut list at the right of the timeline buttons and choose
+**New teaser**, **New loop** or **New trailer**. The new cut is edited from the
+same footage at once, with its own music start, length and version; the cut you had
+stays as it was. **Copy this cut** starts from the one shown, to try changes on the
+side. Choosing a cut in the list shows it; **Rename this cut...** and **Remove this
+cut** (Ctrl+Z brings it back) are there too. In **Export**, tick **Every cut** to
+make all of them in one go.
+
 **A dev log** instead: choose *Dev log* at the top of the panel. Drop your narrated
 recording (a talking head or a narrated screen recording), any gameplay to cut away
 to, and a song for the bed. Pick which video is the recording, type the episode
@@ -439,6 +448,9 @@ same controls are in the Inspector under **This footage, wherever it is used**.
 ```bash
 tbr_studio autoedit trailer.tbrproj --profile trailer
 ```
+
+`--cut Loop --profile loop --length 15` makes (or remakes) a cut of that name or id
+beside the others, and `render --cut <id>` renders it.
 
 ```bash
 tbr_studio render trailer.tbrproj trailer_vertical.mp4 --preset 9x16-1080p

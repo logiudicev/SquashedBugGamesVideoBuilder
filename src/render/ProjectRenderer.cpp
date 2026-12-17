@@ -95,6 +95,7 @@ public:
         if (!cut_) {
             return options_.cutId.empty() ? "the project has no cuts" : "the project has no cut named \"" + options_.cutId + "\"";
         }
+        timing_ = project_.timingOf(*cut_);
         if (const std::string problem = validateProject(project_); !problem.empty()) return problem;
         if (cut_->totalFrames() <= 0) return "the cut \"" + cut_->id + "\" is empty";
         if (std::string error = compositor_.init(); !error.empty()) return error;
@@ -207,6 +208,7 @@ public:
     /// from the old. The open captures, the music and the text stay.
     void rebind(const Opened& was) {
         cut_ = options_.cutId.empty() ? &project_.cuts.front() : project_.findCut(options_.cutId);
+        timing_ = project_.timingOf(*cut_);
         for (auto& [id, player] : players_) {
             player.source = project_.findSource(id);
             player.activeClip = player.audioClip = nullptr;
@@ -293,14 +295,14 @@ public:
     /// downbeat, so the downbeat lands at full level on the bar line, and the
     /// outgoing song fades out after it.
     std::string readJoinedMusic(std::int64_t begin, std::size_t count) {
-        const std::vector<MusicPiece>& plan = project_.musicPlan;
+        const std::vector<MusicPiece>& plan = timing_.musicPlan;
         if (plan != planSeen_) {
             planSeen_ = plan;
             pieces_.clear();
             pieces_.resize(plan.size());
         }
         std::fill(scratch_.begin(), scratch_.begin() + static_cast<std::ptrdiff_t>(count * kAudioChannels), 0.0f);
-        const std::int64_t from = kAudioRate.indexAt(project_.musicIn) + begin;
+        const std::int64_t from = kAudioRate.indexAt(timing_.musicIn) + begin;
         const std::int64_t to = from + static_cast<std::int64_t>(count);
         const std::int64_t fade = std::max<std::int64_t>(1, kAudioRate.indexAt(Time::fromSecondsRounded(project_.musicCrossfadeSeconds)));
         for (std::size_t k = 0; k < plan.size(); ++k) {
@@ -362,7 +364,7 @@ public:
         ++mixCall_;
         if (frame != nextAudioFrame_) {
             // Not continuing from the previous call: reposition everything.
-            if (music_ && !music_->seek(kAudioRate.indexAt(project_.musicIn) + begin)) return music_->error();
+            if (music_ && !music_->seek(kAudioRate.indexAt(timing_.musicIn) + begin)) return music_->error();
             for (auto& [id, player] : players_) player.audioClip = nullptr;
             for (auto& [file, pool] : extraSounds_) {
                 for (PooledReader& each : pool.readers) each.next = -1;
@@ -378,12 +380,12 @@ public:
 
         // A dev log can leave the music bed out altogether.
         const bool musicOn = music_ && !(project_.mode == ProjectMode::DevLog && !project_.devlog.musicBed);
-        if (!project_.musicPlan.empty() && musicOn) {
+        if (!timing_.musicPlan.empty() && musicOn) {
             if (std::string error = readJoinedMusic(begin, count); !error.empty()) return error;
         }
         if (musicOn) {
             std::size_t got = count;
-            if (project_.musicPlan.empty()) {
+            if (timing_.musicPlan.empty()) {
                 got = music_->read(scratch_.data(), count);
                 if (!music_->error().empty()) return music_->error();
             }
@@ -2061,6 +2063,7 @@ private:
     }
 
     const Project& project_;
+    CutTiming timing_;  // the cut's music start and plan
     const BrandConfig& brand_;
     const RenderOptions& options_;
     RenderReport& report_;

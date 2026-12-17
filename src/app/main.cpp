@@ -153,7 +153,7 @@ int main(int argc, char** argv) {
     newCommand->add_flag("--force", newForce, "Replace the project file if it exists");
 
     // tbr_studio autoedit <project> ...
-    std::string autoProject, autoOutput, autoProfileText = "trailer", autoHud = "none";
+    std::string autoProject, autoOutput, autoProfileText = "trailer", autoHud = "none", autoCut;
     unsigned long long autoSeed = 0;
     double autoLength = 0.0, autoBpm = 0.0;
     int autoBarShift = 0, makeBarShift = 0;
@@ -161,6 +161,8 @@ int main(int argc, char** argv) {
     autoCommand->add_option("project", autoProject, "The .tbrproj file")->required();
     autoCommand->add_option("-o,--output", autoOutput, "Write the result here instead of back to the project");
     autoCommand->add_option("--profile", autoProfileText, "teaser (20 s), trailer (60 s) or loop (12 s)")->capture_default_str();
+    autoCommand->add_option("--cut", autoCut,
+                            "Which cut to make, by id or name; a cut the project does not have is added (default: the first)");
     autoCommand->add_option("--seed", autoSeed, "Which version to make (default: the project's seed)");
     autoCommand->add_option("--length", autoLength, "Length of the clips part in seconds (default: the profile's)");
     autoCommand->add_option("--bpm", autoBpm, "Use this tempo instead of detecting it");
@@ -434,20 +436,34 @@ int main(int argc, char** argv) {
             return 1;
         }
         tbr::editor::AutoEditJobOptions job;
+        int autoKind = 1;
+        if (autoProfileText == "teaser") {
+            job.profile = tbr::editor::PacingProfile::Teaser;
+            autoKind = 0;
+        } else if (autoProfileText == "loop") {
+            job.profile = tbr::editor::PacingProfile::Loop;
+            autoKind = 2;
+        } else if (autoProfileText != "trailer") {
+            std::fprintf(stderr, "--profile must be teaser, trailer or loop\n");
+            return 2;
+        }
+        if (!autoCut.empty()) {
+            // The cut to make: one the project has, or a new one (a 15 s loop beside the trailer).
+            const auto& cuts = session.project().cuts;
+            const auto found = std::find_if(cuts.begin(), cuts.end(), [&](const tbr::Cut& c) { return c.id == autoCut || c.name == autoCut; });
+            if (found != cuts.end()) {
+                session.selectCut(static_cast<std::size_t>(found - cuts.begin()));
+            } else if (session.addCut(autoCut, false, autoKind, autoLength).empty()) {
+                std::fprintf(stderr, "the project already has %zu cuts, the most it may have\n", tbr::kMaxCuts);
+                return 1;
+            }
+        }
         job.project = session.project();
         job.cacheDir = session.file().parent_path() / ".tbr_cache";
         job.seed = autoSeed != 0 ? autoSeed : session.project().seed;
         job.bodySeconds = autoLength;
         job.forcedBpm = autoBpm;
         job.downbeatShift = autoBarShift;
-        if (autoProfileText == "teaser") {
-            job.profile = tbr::editor::PacingProfile::Teaser;
-        } else if (autoProfileText == "loop") {
-            job.profile = tbr::editor::PacingProfile::Loop;
-        } else if (autoProfileText != "trailer") {
-            std::fprintf(stderr, "--profile must be teaser, trailer or loop\n");
-            return 2;
-        }
         if (autoHud == "bars") {
             job.masks = tbr::editor::maskPreset(tbr::editor::MaskPreset::TopAndBottomBars);
         } else if (autoHud == "corners") {
@@ -488,6 +504,7 @@ int main(int argc, char** argv) {
         std::printf("%d shots, %.1f s plus the end card", static_cast<int>(result.cut.clips.size()),
                     static_cast<double>(result.cut.bodyFrames()) / session.project().frameRate.perSecond());
         if (result.bpm > 0.0) std::printf(", music at %.1f BPM", result.bpm);
+        if (session.project().cuts.size() > 1) std::printf(" (cut \"%s\")", session.cut().id.c_str());
         std::printf("\nSaved %s\n", autoOutput.empty() ? autoProject.c_str() : autoOutput.c_str());
         if (const std::string chapters = tbr::youtubeChapters(result.chapters, session.project().frameRate); !chapters.empty()) {
             std::printf("YouTube chapters:\n%s", chapters.c_str());
@@ -1018,7 +1035,7 @@ int main(int argc, char** argv) {
             summary.file = tbr::pathToUtf8(moviePath.filename());
             summary.project = loaded.project->name;
             summary.cut = cut ? cut->id : renderCutId;
-            summary.seed = loaded.project->seed;
+            summary.seed = cut ? loaded.project->timingOf(*cut).seed : loaded.project->seed;
             summary.preset = std::string(preset->id);
             summary.width = preset->width;
             summary.height = preset->height;

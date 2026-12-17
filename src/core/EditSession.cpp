@@ -3,6 +3,7 @@
 #include "core/PathText.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <fstream>
 #include <system_error>
@@ -113,7 +114,69 @@ std::optional<fs::path> EditSession::newerAutosave(const fs::path& file) {
 }
 
 void EditSession::selectCut(std::size_t index) {
-    if (index < project_.cuts.size()) cutIndex_ = index;
+    if (index >= project_.cuts.size() || index == cutIndex_) return;
+    // The project's music start, version and kind of edit are the cut's own.
+    project_.cuts[cutIndex_].timing = project_.timing();
+    cutIndex_ = index;
+    project_.useTiming(project_.cuts[cutIndex_].timing);
+    // Looking at another cut changes nothing to save.
+    const bool clean = !modified();
+    const bool autosaved = revision_ == autosavedRevision_;
+    ++revision_;
+    if (clean) savedRevision_ = revision_;
+    if (autosaved) autosavedRevision_ = revision_;
+}
+
+std::string EditSession::addCut(const std::string& name, bool copyShown, int kind, double seconds) {
+    if (project_.cuts.size() >= kMaxCuts) return {};
+    // The id is in exported file names: made from the name ("Loop 2" is loop-2).
+    std::string base;
+    for (const char c : name) {
+        if (std::isalnum(static_cast<unsigned char>(c))) base += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        else if (!base.empty() && base.back() != '-') base += '-';
+        if (base.size() >= 24) break;
+    }
+    while (!base.empty() && base.back() == '-') base.pop_back();
+    if (base.empty()) base = "cut";
+    std::string id = base;
+    for (int n = 2; project_.findCut(id); ++n) id = base + "-" + std::to_string(n);
+    begin("Add a cut", false);
+    project_.cuts[cutIndex_].timing = project_.timing();
+    Cut cut;
+    if (copyShown) {
+        cut = project_.cuts[cutIndex_];
+    } else {
+        cut.timing = project_.timing();
+        cut.timing.musicPlan.clear();
+        cut.timing.seed = 1;
+    }
+    cut.id = id;
+    cut.name = name.empty() ? "Cut " + std::to_string(project_.cuts.size() + 1) : name;
+    if (kind >= 0) cut.timing.kind = kind;
+    if (seconds >= 0.0) cut.timing.seconds = seconds;
+    project_.cuts.push_back(std::move(cut));
+    cutIndex_ = project_.cuts.size() - 1;
+    project_.useTiming(project_.cuts[cutIndex_].timing);
+    if (!commit()) return {};
+    return id;
+}
+
+bool EditSession::renameCut(std::size_t index, const std::string& name) {
+    if (index >= project_.cuts.size() || name.empty() || project_.cuts[index].name == name) return false;
+    begin("Rename the cut", true);
+    project_.cuts[index].name = name;
+    return commit();
+}
+
+bool EditSession::removeCut(std::size_t index) {
+    if (index >= project_.cuts.size() || project_.cuts.size() <= 1) return false;
+    begin("Remove the cut", false);
+    project_.cuts[cutIndex_].timing = project_.timing();
+    project_.cuts.erase(project_.cuts.begin() + static_cast<std::ptrdiff_t>(index));
+    if (cutIndex_ > index || cutIndex_ >= project_.cuts.size()) cutIndex_ = cutIndex_ > 0 ? cutIndex_ - 1 : 0;
+    project_.useTiming(project_.cuts[cutIndex_].timing);
+    if (project_.cuts.size() == 1) project_.cuts.front().timing = {};
+    return commit();
 }
 
 void EditSession::begin(const std::string& label, bool coalesce) {
@@ -136,6 +199,9 @@ bool EditSession::commit() {
         clip.timelineFrame = frame;
         frame += clip.durationFrames;
     }
+    // The cut shown keeps its own music start, version and kind of edit
+    // (with one cut the project's are used, and the cut's stays empty).
+    if (project_.cuts.size() > 1) project_.cuts[cutIndex_].timing = project_.timing();
     if (!validateProject(project_).empty()) {
         // Refuse the change: put back what begin() recorded.
         if (joined_) {
