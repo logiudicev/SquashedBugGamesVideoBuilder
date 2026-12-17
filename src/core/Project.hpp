@@ -485,6 +485,10 @@ struct Project {
     std::vector<Link> links;           ///< For the end card; any mode.
     Spotlight spotlight;               ///< Used when mode is Spotlight.
     DevLog devlog;                     ///< Used when mode is DevLog.
+    /// This project's own brand values over the global brand profile (a
+    /// game's title, colors, notice...): JSON text in the profile's format,
+    /// file paths absolute in memory. Empty: the profile as it is.
+    std::string brandOverrides;
 
     [[nodiscard]] const ProjectSource* findSource(const std::string& id) const;
     [[nodiscard]] const Cut* findCut(const std::string& id) const;

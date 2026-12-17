@@ -42,7 +42,19 @@
 #include <cstdio>
 #include <format>
 #include <fstream>
+#include <optional>
 #include <string>
+
+namespace {
+
+/// The brand profile, with the project's own brand values over it when there is a project.
+tbr::BrandLoadResult projectBrand(const std::filesystem::path& brandFile, const tbr::Project* project) {
+    tbr::BrandLoadResult brand = tbr::loadBrandConfig(brandFile);
+    if (!brand.ok() || !project || project->brandOverrides.empty()) return brand;
+    return tbr::applyBrandOverrides(*brand.config, project->brandOverrides);
+}
+
+}  // namespace
 
 int main(int argc, char** argv) {
     CLI::App cli{"TBR Trailer Studio: turns gameplay captures, music and a brand profile into beat-synced trailers."};
@@ -267,6 +279,8 @@ int main(int argc, char** argv) {
     thumbCommand->add_option("output", thumbOutput, "PNG file to write")->required();
     thumbCommand->add_option("--size", thumbSize, "Width x height in pixels")->capture_default_str();
     thumbCommand->add_option("--headline", thumbHeadline, "Words beside the box, e.g. \"OUT NOW\"; use | for a new line");
+    std::string thumbProject;
+    thumbCommand->add_option("--project", thumbProject, "Use this project's own brand values (its game title, colors...) over the profile");
     thumbCommand->add_option("--turn", thumbTurn, "How far the box is turned, in degrees; negative shows the other side")
         ->check(CLI::Range(-60.0, 60.0))
         ->capture_default_str();
@@ -445,7 +459,7 @@ int main(int argc, char** argv) {
         const auto root = tbr::findResourceRoot(tbr::pathFromUtf8(rootText));
         const std::filesystem::path brandPath = !brandText.empty() ? tbr::pathFromUtf8(brandText)
                                                                    : root.value_or(std::filesystem::path{}) / "config" / "brand_config.json";
-        if (const tbr::BrandLoadResult brand = tbr::loadBrandConfig(brandPath); brand.ok()) {
+        if (const tbr::BrandLoadResult brand = projectBrand(brandPath, &session.project()); brand.ok()) {
             job.callouts = brand.config->featureCallouts;
             std::error_code logoError;
             job.studioCard = !autoNoCard && std::filesystem::is_regular_file(brand.config->studioLogo, logoError);
@@ -854,7 +868,16 @@ int main(int argc, char** argv) {
         const std::filesystem::path brandPath =
             !brandText.empty() ? tbr::pathFromUtf8(brandText)
                                : resourceRoot.value_or(std::filesystem::path{}) / "config" / "brand_config.json";
-        const tbr::BrandLoadResult brand = tbr::loadBrandConfig(brandPath);
+        std::optional<tbr::Project> thumbFor;
+        if (!thumbProject.empty()) {
+            tbr::ProjectLoadResult loaded = tbr::loadProject(tbr::pathFromUtf8(thumbProject));
+            if (!loaded.ok()) {
+                std::fprintf(stderr, "%s\n", loaded.error.c_str());
+                return 1;
+            }
+            thumbFor = std::move(*loaded.project);
+        }
+        const tbr::BrandLoadResult brand = projectBrand(brandPath, thumbFor ? &*thumbFor : nullptr);
         if (!brand.ok()) {
             std::fprintf(stderr, "%s\n", brand.error.c_str());
             return 1;
@@ -898,7 +921,7 @@ int main(int argc, char** argv) {
         const std::filesystem::path brandPath =
             !brandText.empty() ? tbr::pathFromUtf8(brandText)
                                : resourceRoot.value_or(std::filesystem::path{}) / "config" / "brand_config.json";
-        const tbr::BrandLoadResult brand = tbr::loadBrandConfig(brandPath);
+        const tbr::BrandLoadResult brand = projectBrand(brandPath, &*loaded.project);
         if (!brand.ok()) {
             std::fprintf(stderr, "%s\n", brand.error.c_str());
             return 1;

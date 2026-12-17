@@ -1,3 +1,5 @@
+#include "core/BrandConfig.hpp"
+#include "core/PathText.hpp"
 #include "core/Project.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -5,6 +7,8 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 
 using namespace tbr;
 using Catch::Matchers::ContainsSubstring;
@@ -97,6 +101,22 @@ TEST_CASE("a project survives saving and loading unchanged", "[project]") {
     const std::string marksJson = projectToJson(project, dir);
     CHECK(marksJson.find("\"marks\"") == marksJson.rfind("\"marks\""));
     CHECK(marksJson.find("\"kind\": \"must\"") != std::string::npos);
+
+    // The project's own brand values round trip, with the logo kept beside the project.
+    {
+        Project branded = project;
+        // Kept in canonical form (keys sorted), as the editor makes it.
+        branded.brandOverrides = brandOverridePaths("{\"game\":{\"title\":\"Squash Kart\",\"logo\":\"" + pathToUtf8(dir / "art" / "kart.png") + "\"}}", dir, true);
+        REQUIRE_FALSE(saveProject(branded, file));
+        const ProjectLoadResult again = loadProject(file);
+        INFO(again.error);
+        REQUIRE(again.ok());
+        CHECK(*again.project == branded);
+        std::ifstream in(file);
+        const std::string onDisk((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        CHECK(onDisk.find("\"art/kart.png\"") != std::string::npos);
+        CHECK(projectToJson(project, dir).find("\"brand\"") == std::string::npos);  // none: not written
+    }
 
     // Per-shape places round trip, and only overlays that have them write them.
     {
@@ -232,6 +252,9 @@ TEST_CASE("mistakes are reported with the exact location", "[project]") {
         CHECK(o.perShape.at("9:16") == OverlayPlacement{Anchor::Left, 0.5});
         CHECK(o.perShape.at("1:1") == OverlayPlacement{Anchor::Top, 2.0});
     }
+    CHECK_THAT(errorOf(R"({"schema_version":1,"brand":{"colors":{"primary":"red"}}})"), ContainsSubstring("brand has a mistake: \"colors.primary\" is \"red\""));
+    CHECK_THAT(errorOf(R"({"schema_version":1,"brand":["x"]})"), ContainsSubstring("brand must be an object"));
+    CHECK(parseProject(R"({"schema_version":1,"brand":{}})", fs::temp_directory_path()).project->brandOverrides.empty());
     CHECK_THAT(loadProject("/no/such/file.tbrproj").error, ContainsSubstring("cannot open"));
 
     // An invalid project built in memory is refused rather than written.

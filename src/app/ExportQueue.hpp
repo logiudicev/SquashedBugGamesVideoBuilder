@@ -66,7 +66,7 @@ private:
     void finish(ExportJob& job, ExportJob::State state, const std::string& message);
 
     std::filesystem::path root_, brandFile_;
-    [[nodiscard]] std::string filePrefix() const;
+    [[nodiscard]] std::string filePrefix(const Project& project) const;  // with the project's own brand values
     std::string backend_ = "auto";
     std::vector<ExportJob> jobs_;
     SDL_Process* process_ = nullptr;

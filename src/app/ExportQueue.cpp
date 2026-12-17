@@ -71,13 +71,17 @@ std::string ExportQueue::addThumbnail(const Project& project, const fs::path& fo
     ExportJob job;
     job.label = "Box-art thumbnail";
     job.thumbnail = true;
-    job.output = thumbnailFileName(folder, project, filePrefix());
+    job.output = thumbnailFileName(folder, project, filePrefix(project));
     // Two thumbnails queued together must not pick the same name.
     for (const ExportJob& other : jobs_) {
         if (other.thumbnail && other.output == job.output &&
             (other.state == ExportJob::State::Waiting || other.state == ExportJob::State::Running)) {
             return {};  // one is already on its way
         }
+    }
+    if (!project.brandOverrides.empty()) {
+        job.snapshot = folder / pathFromUtf8(".tbr_export_" + std::to_string(++snapshotCounter_) + "_" + std::to_string(SDL_GetTicks()) + ".tbrproj");
+        if (auto error = saveProject(project, job.snapshot)) return *error;
     }
     jobs_.push_back(std::move(job));
     return {};
@@ -96,7 +100,7 @@ std::string ExportQueue::addStill(const Project& project, const std::string& cut
     job.presetId = std::string(preset.id);
     job.snapshot = snapshot;
     job.stillFrame = frame;
-    const std::string stem = filePrefix() + "_" + safeName(project.name) + "_" + safeName(cutId) + "_" + std::string(preset.id) + "_frame" +
+    const std::string stem = filePrefix(project) + "_" + safeName(project.name) + "_" + safeName(cutId) + "_" + std::string(preset.id) + "_frame" +
                              std::format("{:05}", frame);
     job.output = folder / pathFromUtf8(stem + ".png");
     for (int version = 2; fs::exists(job.output, ec); ++version) {
@@ -115,9 +119,10 @@ void ExportQueue::configure(fs::path root, fs::path brandFile, std::string backe
     backend_ = std::move(backend);
 }
 
-std::string ExportQueue::filePrefix() const {
+std::string ExportQueue::filePrefix(const Project& project) const {
     // Read each time: the brand profile can be edited while the program runs.
-    const BrandLoadResult brand = loadBrandConfig(brandFile_);
+    BrandLoadResult brand = loadBrandConfig(brandFile_);
+    if (brand.ok() && !project.brandOverrides.empty()) brand = applyBrandOverrides(*brand.config, project.brandOverrides);
     return brand.ok() ? exportPrefix(*brand.config) : std::string("video");
 }
 
@@ -146,7 +151,7 @@ std::string ExportQueue::add(const Project& project, const std::string& cutId, c
         job.presetId = std::string(preset.id);
         job.snapshot = snapshot;
         job.draft = draft;
-        job.output = exportFileName(folder, project, cutId, preset, filePrefix());
+        job.output = exportFileName(folder, project, cutId, preset, filePrefix(project));
         job.message = cutId;  // carried to startNext through the message until the job starts
         jobs_.push_back(std::move(job));
     }
@@ -177,6 +182,8 @@ void ExportQueue::startNext() {
         if (job.thumbnail) {
             args = {pathToUtf8(program), "thumbnail", pathToUtf8(job.output), "--root", pathToUtf8(root_),
                     "--brand",           pathToUtf8(brandFile_)};
+            // The project's own brand values (another game's title, say) are in its snapshot.
+            if (!job.snapshot.empty()) args.insert(args.end(), {"--project", pathToUtf8(job.snapshot)});
         }
         std::vector<const char*> argv;
         for (const std::string& arg : args) argv.push_back(arg.c_str());
@@ -220,7 +227,7 @@ void ExportQueue::finish(ExportJob& job, ExportJob::State state, const std::stri
         return other.snapshot == job.snapshot &&
                (other.state == ExportJob::State::Waiting || other.state == ExportJob::State::Running);
     });
-    if (!stillNeeded) {
+    if (!stillNeeded && !job.snapshot.empty()) {
         std::error_code ec;
         fs::remove(job.snapshot, ec);
     }

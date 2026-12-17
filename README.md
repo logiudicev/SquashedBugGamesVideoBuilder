@@ -566,6 +566,16 @@ badges and their pictures, the legal line, and what exported file names start
 with. Press **Choose...** to import any file from anywhere on the computer.
 Changes show in the preview at once and are saved as you go.
 
+At the top of the tab, **All projects** changes the profile every project uses,
+and **This project only** keeps the change in the open project: a studio with
+two games can give each project its own title, colors, logo or notice. Only
+what differs from the profile is saved in the project (as `brand`; see
+[the project format](docs/PROJECT_FORMAT.md)), so later changes to the profile
+still reach it. The tab names what the project has its own of, and **Use the
+brand profile for everything** forgets those values (Ctrl+Z brings them back).
+Exports, the box-art thumbnail and the command line (`autoedit`, `render`,
+`thumbnail --project <file>`) all use the project's own values.
+
 On the simple screen the same settings are behind two buttons:
 
 - **Cards and text...**: the opening studio card (on or off, logo, your own

@@ -128,3 +128,81 @@ TEST_CASE("a saved profile reloads identically, with relative paths", "[brand]")
     CHECK(reloaded.config->endCardHoldSeconds == 4.0);
     fs::remove_all(dir);
 }
+
+TEST_CASE("a project's own brand values go over the profile, and only differences are kept", "[brand][project-brand]") {
+    const BrandLoadResult loaded = loadBrandConfig(kRepo / "config" / "brand_config.json");
+    REQUIRE(loaded.ok());
+    const BrandConfig& base = *loaded.config;
+    // Nothing differs: nothing to keep, and nothing changes.
+    CHECK(brandOverridesBetween(base, base).empty());
+    const BrandLoadResult same = applyBrandOverrides(base, "");
+    REQUIRE(same.ok());
+    CHECK(*same.config == base);
+
+    // Another game of the same studio: its title, a color, its notice and one call to action.
+    BrandConfig other = base;
+    other.gameTitle = "Squash Kart";
+    other.secondary = Color{0x20, 0xC0, 0x40, 0xFF};
+    other.noticeText = "Mild cartoon violence";
+    other.callsToAction = {"PLAY FREE"};
+    other.defaultCallToAction = 0;
+    other.gameLogo = kRepo / "assets" / "brand" / "kart.png";
+    const std::string overrides = brandOverridesBetween(base, other);
+    INFO(overrides);
+    CHECK_THAT(overrides, ContainsSubstring("Squash Kart"));
+    CHECK_THAT(overrides, ContainsSubstring("#20C040"));
+    CHECK_THAT(overrides, !ContainsSubstring("Squashed Bug Games"));  // the studio is the profile's
+    CHECK_THAT(overrides, !ContainsSubstring("primary"));             // unchanged colors stay out
+    const BrandLoadResult applied = applyBrandOverrides(base, overrides);
+    REQUIRE(applied.ok());
+    CHECK(*applied.config == other);
+
+    // The profile changes later: what the project did not set follows it.
+    BrandConfig newer = base;
+    newer.studioName = "Squashed Bug Studios";
+    newer.primary = Color{0x10, 0x10, 0x90, 0xFF};
+    const BrandLoadResult followed = applyBrandOverrides(newer, overrides);
+    REQUIRE(followed.ok());
+    CHECK(followed.config->studioName == "Squashed Bug Studios");
+    CHECK(followed.config->primary == newer.primary);
+    CHECK(followed.config->gameTitle == "Squash Kart");
+    CHECK(followed.config->secondary == other.secondary);
+
+    // Mistakes are named; text that is not an object is refused.
+    CHECK_THAT(applyBrandOverrides(base, R"({"colors":{"primary":"red"}})").error, ContainsSubstring("colors.primary"));
+    CHECK_THAT(applyBrandOverrides(base, "[1]").error, ContainsSubstring("must be an object"));
+    CHECK_THAT(applyBrandOverrides(base, "{").error, ContainsSubstring("not valid JSON"));
+}
+
+TEST_CASE("file paths in a project's brand values are written relative to the project", "[brand][project-brand]") {
+    const fs::path root = fs::temp_directory_path() / "tbr_brand_paths";
+    const auto text = [](const fs::path& p) { return p.lexically_normal().generic_string(); };
+    const fs::path project = root / "games" / "kart";
+    const std::string absolute = "{\"game\":{\"logo\":\"" + text(project / "art" / "logo.png") + "\",\"title\":\"Kart\"}," +
+                                 "\"sounds\":{\"impact\":[\"" + text(root / "sfx" / "hit.wav") + "\"]}," +
+                                 "\"platform_badges\":[{\"id\":\"steam\",\"label\":\"Steam\",\"image\":\"" + text(project / "badges" / "steam.png") + "\"}]}";
+    const std::string relative = brandOverridePaths(absolute, project, false);
+    INFO(relative);
+    CHECK_THAT(relative, ContainsSubstring("\"art/logo.png\""));
+    CHECK_THAT(relative, ContainsSubstring("\"../../sfx/hit.wav\""));
+    CHECK_THAT(relative, ContainsSubstring("\"badges/steam.png\""));
+    CHECK_THAT(relative, ContainsSubstring("\"Kart\""));  // not a path: untouched
+    // Read back from another folder (the project moved with its files): absolute again, in the new place.
+    const fs::path elsewhere = root / "moved" / "kart";
+    const std::string moved = brandOverridePaths(relative, elsewhere, true);
+    CHECK_THAT(moved, ContainsSubstring(text(elsewhere / "art" / "logo.png")));
+    CHECK(brandOverridePaths(relative, project, true) == brandOverridePaths(absolute, project, true));
+    CHECK(brandOverridePaths("", project, true).empty());
+}
+
+TEST_CASE("a project's own brand values are named in words", "[project-brand]") {
+    using tbr::brandOverrideNames;
+    CHECK(brandOverrideNames("").empty());
+    CHECK(brandOverrideNames("not json").empty());
+    const auto names = brandOverrideNames(R"({"colors":{"primary":"#ff0000","text":"#ffffff"},"game":{"title":"Kart","tagline":"Go"},"studio":{"name":"Two"}})");
+    REQUIRE(names.size() == 4);
+    CHECK(names[0] == "colors");
+    CHECK(names[1] == "tagline");  // keys come in the order the JSON keeps: sorted
+    CHECK(names[2] == "game title");
+    CHECK(names[3] == "studio name");
+}

@@ -108,7 +108,7 @@ Editor::Editor(const StudioOptions& options, SDL_Window* window) : options_(opti
     if (options.screenshotTimelineZoom > 1.0) timelineView_.zoom = options.screenshotTimelineZoom, timelineView_.scroll = 1e9;
     if (options.screenshotPictureZoom > 1.0f) previewZoom_ = options.screenshotPictureZoom;
     if (options.screenshotTextSize > 0.0f) setInterfaceZoom(options.screenshotTextSize);
-    brand_ = loadBrandConfig(options_.brandFile);
+    reloadBrandProfile();
     if (!brand_.ok()) log::error("brand profile: {}", brand_.error);
     checks_ = runSystemChecks({options_.root, options_.brandFile});
     exports_.configure(options_.root, options_.brandFile, options_.backend);
@@ -436,6 +436,7 @@ void Editor::forgetProjectState() {
     selectedEndCard_ = false;
     previewError_.clear();
     exportFolder_.clear();
+    brandScopeKnown_ = false;
     frame_ = 0;
 }
 
@@ -1684,7 +1685,8 @@ void Editor::soundsSection() {
 }
 
 bool Editor::fileRow(const char* label, const BrandFileSlot& slot, PickKind kind) {
-    fs::path* current = brand_.ok() ? slot(*brand_.config) : nullptr;
+    BrandLoadResult& edited = editedBrand();
+    fs::path* current = edited.ok() ? slot(*edited.config) : nullptr;
     if (!current) return false;
     fs::path& file = *current;
     bool changed = false;
@@ -1695,8 +1697,9 @@ bool Editor::fileRow(const char* label, const BrandFileSlot& slot, PickKind kind
         // The profile may be reloaded before the answer comes, so the place
         // to put it is looked up again then.
         pickFiles(kind, false, [this, slot](const std::vector<fs::path>& files) {
-            if (!brand_.ok()) return;
-            if (fs::path* target = slot(*brand_.config)) {
+            BrandLoadResult& brand = editedBrand();
+            if (!brand.ok()) return;
+            if (fs::path* target = slot(*brand.config)) {
                 *target = files.front();
                 brandChanged_ = true;
             }
@@ -1762,20 +1765,44 @@ void Editor::brandPanel() {
         ImGui::PushStyleColor(ImGuiCol_Text, kErrorColor);
         ImGui::TextWrapped("%s", brand_.error.c_str());
         ImGui::PopStyleColor();
-        if (ImGui::Button("Try again")) brand_ = loadBrandConfig(options_.brandFile);
+        if (ImGui::Button("Try again")) reloadBrandProfile();
         ImGui::SameLine();
         if (ImGui::Button("Start a new profile")) {
-            brand_ = BrandLoadResult{};
-            brand_.config = BrandConfig{};
+            globalBrand_ = BrandLoadResult{};
+            globalBrand_.config = BrandConfig{};
+            remakeBrand();
+            brandForProject_ = false;  // the new profile is saved to its file
             brandChanged_ = true;
         }
         ImGui::PopItemWidth();
         ImGui::End();
         return;
     }
-    BrandConfig& b = *brand_.config;
     bool changed = false;
-    ImGui::TextDisabled("Used by every project. Saved as you go.");
+    // Which values the edits go to: the profile every project uses, or this project's own.
+    if (ImGui::RadioButton("All projects", !brandForProject_)) brandForProject_ = false;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Changes go to the brand profile, used by every project");
+    ImGui::SameLine();
+    if (ImGui::RadioButton("This project only", brandForProject_)) brandForProject_ = true;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Changes are kept in this project; the brand profile and other projects keep theirs");
+    const std::vector<std::string> own = brandOverrideNames(session_.project().brandOverrides);
+    if (brandForProject_) {
+        ImGui::TextDisabled("Changes are kept in this project and saved with it.");
+    } else {
+        ImGui::TextDisabled("Used by every project. Saved as you go.");
+    }
+    if (!own.empty()) {
+        std::string names;
+        for (const std::string& name : own) names += (names.empty() ? "" : ", ") + name;
+        ImGui::PushStyleColor(ImGuiCol_Text, kWarnColor);
+        ImGui::TextWrapped("This project has its own %s.%s", names.c_str(),
+                           brandForProject_ ? "" : " Shown here is the profile's; this project keeps its own.");
+        ImGui::PopStyleColor();
+        if (ImGui::Button("Use the brand profile for everything")) session_.setBrandOverrides({});
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Forget this project's own brand values (Ctrl+Z brings them back)");
+    }
+    BrandLoadResult& edited = editedBrand();  // brand_ is read: the profile under it is too
+    BrandConfig& b = *edited.config;
 
     ImGui::SeparatorText("Studio");
     changed |= ImGui::InputText("Studio name", &b.studioName);
@@ -1857,8 +1884,9 @@ void Editor::brandPanel() {
         if (ImGui::Button(add.c_str())) {
             // The profile may be reloaded before the answer comes, so the list is looked up again then.
             pickFiles(PickKind::Audio, true, [this, listOf](const std::vector<fs::path>& picked) {
-                if (!brand_.ok()) return;
-                std::vector<fs::path>& target = listOf(*brand_.config);
+                BrandLoadResult& brand = editedBrand();
+                if (!brand.ok()) return;
+                std::vector<fs::path>& target = listOf(*brand.config);
                 for (const fs::path& file : picked) {
                     if (std::find(target.begin(), target.end(), file) == target.end()) target.push_back(file);
                 }
@@ -1944,7 +1972,7 @@ void Editor::brandPanel() {
     changed |= ImGui::InputTextWithHint("Names start with", automaticPrefix.c_str(), &b.filePrefix);
     ImGui::TextDisabled("For example %s_%s_main_16x9-1080p_60fps_v01.mp4", exportPrefix(b).c_str(), "My-Trailer");
 
-    for (const std::string& warning : brand_.warnings) {
+    for (const std::string& warning : edited.warnings) {
         ImGui::PushStyleColor(ImGuiCol_Text, kWarnColor);
         ImGui::TextWrapped("%s", warning.c_str());
         ImGui::PopStyleColor();
@@ -1955,8 +1983,7 @@ void Editor::brandPanel() {
         ImGui::PopStyleColor();
     }
     if (ImGui::Button("Reload from disk")) {
-        brand_ = loadBrandConfig(options_.brandFile);
-        brandChanged_ = false;
+        reloadBrandProfile();
         renderer_.reset();
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", pathToUtf8(options_.brandFile).c_str());
@@ -1967,28 +1994,55 @@ void Editor::brandPanel() {
 
 void Editor::saveBrandWhenChanged() {
     if (!studioLogoSeen_ && brand_.ok()) studioLogoSeen_ = brand_.config->studioLogo;
+    BrandLoadResult& brand = editedBrand();
     // Apply and save once the hand is off the control, not on every keystroke.
-    if (brandChanged_ && !ImGui::IsAnyItemActive() && brand_.ok()) {
+    if (brandChanged_ && !ImGui::IsAnyItemActive() && brand.ok()) {
         brandChanged_ = false;
-        BrandConfig& edited = *brand_.config;
-        // The opening card exists only with a studio logo: a new one means a new edit.
-        if (studioLogoSeen_ && *studioLogoSeen_ != edited.studioLogo) cardsRemake_ = true;
-        studioLogoSeen_ = edited.studioLogo;
+        BrandConfig& edited = *brand.config;
         // Rules the file must obey: every badge has an id, the ids differ.
         for (std::size_t i = 0; i < edited.platformBadges.size(); ++i) {
             if (edited.platformBadges[i].id.empty()) edited.platformBadges[i].id = std::format("badge{}", i + 1);
         }
         if (edited.callsToAction.empty()) edited.callsToAction.emplace_back("COMING SOON");
         edited.defaultCallToAction = std::min(edited.defaultCallToAction, edited.callsToAction.size() - 1);
-        if (const auto error = saveBrandConfig(edited, options_.brandFile)) {
+        if (brandForProject_ && globalBrand_.ok()) {
+            // Only what differs from the profile is kept, in the project (and its undo).
+            brandSaveError_.clear();
+            session_.setBrandOverrides(brandOverridesBetween(*globalBrand_.config, edited));
+        } else if (const auto error = saveBrandConfig(edited, options_.brandFile)) {
             brandSaveError_ = "Not saved: " + *error;
         } else {
             brandSaveError_.clear();
             // Reading it back refreshes the warnings (a missing logo, say).
-            if (BrandLoadResult reloaded = loadBrandConfig(options_.brandFile); reloaded.ok()) brand_ = std::move(reloaded);
+            if (BrandLoadResult reloaded = loadBrandConfig(options_.brandFile); reloaded.ok()) globalBrand_ = std::move(reloaded);
         }
-        rendererStale_ = true;
+        remakeBrand();
+        // The opening card exists only with a studio logo: a new one means a new edit.
+        if (brand_.ok()) {
+            if (studioLogoSeen_ && *studioLogoSeen_ != brand_.config->studioLogo) cardsRemake_ = true;
+            studioLogoSeen_ = brand_.config->studioLogo;
+        }
     }
+}
+
+void Editor::reloadBrandProfile() {
+    globalBrand_ = loadBrandConfig(options_.brandFile);
+    remakeBrand();
+}
+
+void Editor::remakeBrand() {
+    brandApplied_ = session_.project().brandOverrides;
+    brandChanged_ = false;
+    brand_ = globalBrand_;
+    if (globalBrand_.ok() && !brandApplied_.empty()) {
+        BrandLoadResult mixed = applyBrandOverrides(*globalBrand_.config, brandApplied_);
+        if (mixed.ok()) {
+            brand_ = std::move(mixed);  // its warnings cover the profile's files too
+        } else {
+            brand_.warnings.push_back(mixed.error);  // the profile alone, and why
+        }
+    }
+    rendererStale_ = true;
 }
 
 void Editor::cardsWindow() {
@@ -2016,7 +2070,7 @@ void Editor::cardsWindow() {
     ImGui::SeparatorText("Opening card (your studio)");
     showButton("opening", 0);
     if (ImGui::Checkbox("Open with the studio card", &autoStudioCard_)) remake = true;
-    if (BrandConfig* b = brand_.ok() ? &*brand_.config : nullptr) {
+    if (BrandConfig* b = editedBrand().ok() ? &*editedBrand().config : nullptr) {
         changed |= ImGui::InputText("Studio name", &b->studioName);
         changed |= fileRow("Studio logo", [](BrandConfig& c) { return &c.studioLogo; }, PickKind::Picture);
         changed |= fileRow("Opening background", [](BrandConfig& c) { return &c.studioCardBackground; }, PickKind::Picture);
@@ -2029,7 +2083,7 @@ void Editor::cardsWindow() {
     ImGui::SeparatorText("Content notice (before your studio)");
     if (ImGui::Checkbox("Open with the content notice", &autoNotice_)) remake = true;
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("A card with your notice and rating picture opens the trailer, before the studio card.");
-    if (BrandConfig* b = brand_.ok() ? &*brand_.config : nullptr) {
+    if (BrandConfig* b = editedBrand().ok() ? &*editedBrand().config : nullptr) {
         changed |= ImGui::InputTextMultiline("Notice", &b->noticeText, ImVec2(0, ImGui::GetTextLineHeight() * 3.2f));
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("For example \"This trailer contains intense violence and blood.\" Lines wrap by themselves.");
         changed |= fileRow("Rating picture", [](BrandConfig& c) { return &c.noticeImage; }, PickKind::Picture);
@@ -2052,7 +2106,7 @@ void Editor::cardsWindow() {
         if (creditChanged) session_.setMusicCredit(credit, true);
     }
 
-    if (BrandConfig* b = brand_.ok() ? &*brand_.config : nullptr) {
+    if (BrandConfig* b = editedBrand().ok() ? &*editedBrand().config : nullptr) {
         ImGui::SeparatorText("Text cards during the trailer");
         ImGui::TextDisabled("Shown between shots, in this order.");
         std::optional<std::size_t> remove;
@@ -2084,7 +2138,7 @@ void Editor::cardsWindow() {
         keepEndCardForSpotlight(seconds);
         cardChanged = true;
     }
-    if (BrandConfig* b = brand_.ok() ? &*brand_.config : nullptr) {
+    if (BrandConfig* b = editedBrand().ok() ? &*editedBrand().config : nullptr) {
         changed |= ImGui::InputText("Game title", &b->gameTitle);
         changed |= ImGui::InputText("Tagline", &b->tagline);
         ImGui::TextUnformatted("Call to action (the selected one is shown)");
@@ -3074,6 +3128,12 @@ void Editor::frame(const char* rendererName, bool& quit) {
     }
     if (showCards_) cardsWindow();
     saveBrandWhenChanged();
+    // Undo, opening a project or a new one can change the project's own brand values.
+    if (!brandChanged_ && session_.project().brandOverrides != brandApplied_) remakeBrand();
+    if (!brandScopeKnown_) {
+        brandScopeKnown_ = true;
+        brandForProject_ = !session_.project().brandOverrides.empty();
+    }
     if (const EditChoices now = shownChoices(); now != choicesShown_) {
         // The HUD checkbox takes care of itself; everything else changes the cut.
         EditChoices exceptHud = now;
