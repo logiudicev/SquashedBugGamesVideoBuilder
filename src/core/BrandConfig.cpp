@@ -11,6 +11,7 @@
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
 #include <system_error>
 
 namespace tbr {
@@ -58,8 +59,19 @@ void readString(const Json* object, const char* sectionName, const char* key, st
     out = value->get<std::string>();
 }
 
+/// The program's own folder (with assets/ and config/), for "{app}/..." paths.
+fs::path& appFolder() {
+    static fs::path folder;
+    return folder;
+}
+
+constexpr std::string_view kAppPrefix = "{app}/";
+
 fs::path resolvePath(const std::string& text, const fs::path& baseDir) {
     if (text.empty()) return {};
+    if (text.starts_with(kAppPrefix) && !appFolder().empty()) {
+        return (appFolder() / pathFromUtf8(text.substr(kAppPrefix.size()))).lexically_normal();
+    }
     fs::path path = pathFromUtf8(text);
     if (path.is_relative()) path = baseDir / path;
     return path.lexically_normal();
@@ -111,6 +123,17 @@ std::string relativeTo(const fs::path& path, const fs::path& baseDir) {
     if (path.empty()) return {};
     if (baseDir.empty()) return pathToUtf8(path);  // kept as it is (absolute in memory)
     std::error_code ec;
+    // A file that comes with the program is written as "{app}/...", so the
+    // profile keeps finding it when the program is moved or updated.
+    if (!appFolder().empty()) {
+        const fs::path inApp = fs::relative(path, appFolder(), ec);
+        if (!ec && !inApp.empty() && *inApp.begin() != "..") {
+            std::string text = pathToUtf8(inApp);
+            std::replace(text.begin(), text.end(), '\\', '/');
+            return std::string(kAppPrefix) + text;
+        }
+        ec.clear();
+    }
     const fs::path relative = fs::relative(path, baseDir, ec);
     return pathToUtf8(ec || relative.empty() ? path : relative);
 }
@@ -292,6 +315,8 @@ BrandLoadResult parseBrandConfig(std::string_view json, const fs::path& baseDir)
     if (!result.config) result.warnings.clear();
     return result;
 }
+
+void setBrandAppFolder(const fs::path& folder) { appFolder() = folder.lexically_normal(); }
 
 BrandLoadResult loadBrandConfig(const fs::path& file) {
     std::ifstream stream(file, std::ios::binary);

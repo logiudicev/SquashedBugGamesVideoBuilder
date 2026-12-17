@@ -2248,13 +2248,17 @@ bool Editor::fileRow(const char* label, const BrandFileSlot& slot, PickKind kind
         changed = true;
     }
     ImGui::EndDisabled();
+    const std::string text = file.empty() ? std::format("{}: none", label)
+                                          : std::format("{}: {}{}", label, fileLabel(file), there ? "" : " (missing)");
+    // Beside the buttons when it fits; below them, wrapped, when the panel is narrow.
     ImGui::SameLine();
-    if (file.empty()) {
-        ImGui::TextDisabled("%s: none", label);
-    } else {
-        ImGui::TextColored(there ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : kErrorColor, "%s: %s%s", label, fileLabel(file).c_str(), there ? "" : " (missing)");
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", pathToUtf8(file).c_str());
-    }
+    if (ImGui::CalcTextSize(text.c_str()).x > ImGui::GetContentRegionAvail().x) ImGui::NewLine();
+    ImGui::PushStyleColor(ImGuiCol_Text, file.empty() ? ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled)
+                                         : there      ? ImGui::GetStyleColorVec4(ImGuiCol_Text)
+                                                      : kErrorColor);
+    ImGui::TextWrapped("%s", text.c_str());
+    ImGui::PopStyleColor();
+    if (!file.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", pathToUtf8(file).c_str());
     ImGui::PopID();
     return changed;
 }
@@ -3205,6 +3209,11 @@ void Editor::autoEditPanel() {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Trailers start with the studio's logo for about two seconds, cutting to gameplay on the beat.");
     ImGui::Checkbox("Open with the content notice", &autoNotice_);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Before the studio card: the notice and rating picture from the Brand tab (Content notice).");
+    if (autoNotice_ && brand_.ok() && !brand_.config->hasNotice()) {
+        ImGui::Indent();
+        ImGui::TextDisabled("No notice yet: write one in the Brand tab.");
+        ImGui::Unindent();
+    }
     ImGui::SliderFloat("Tempo", &autoBpm_, 0.0f, 220.0f, autoBpm_ <= 0.0f ? "detect from the music" : "%.1f BPM");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Leave on \"detect\" unless cuts land off the beat. Ctrl+click to type a value.");
     // Tap along with the music to set the tempo; halve or double what is there.

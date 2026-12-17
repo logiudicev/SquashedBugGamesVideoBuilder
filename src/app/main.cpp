@@ -54,6 +54,28 @@ tbr::BrandLoadResult projectBrand(const std::filesystem::path& brandFile, const 
     return tbr::applyBrandOverrides(*brand.config, project->brandOverrides);
 }
 
+/// The brand profile to use: the --brand file when given, otherwise the
+/// user's own profile in the preferences folder (created from the one that
+/// comes with the program the first time), so brand edits are kept apart from
+/// the program, which may be read-only or replaced by a new version. Falls back
+/// to the program's profile when there is no preferences folder.
+std::filesystem::path brandFileFor(const std::string& brandText, const std::optional<std::filesystem::path>& root) {
+    if (!brandText.empty()) return tbr::pathFromUtf8(brandText);
+    const std::filesystem::path shipped = root.value_or(std::filesystem::path{}) / "config" / "brand_config.json";
+    if (!root) return shipped;
+    std::filesystem::path own;
+    if (char* folder = SDL_GetPrefPath("Squashed Bug Games", "TBR Trailer Studio")) {
+        own = tbr::pathFromUtf8(folder) / "brand_config.json";
+        SDL_free(folder);
+    }
+    if (own.empty()) return shipped;
+    std::error_code ec;
+    if (std::filesystem::is_regular_file(own, ec)) return own;
+    const tbr::BrandLoadResult brand = tbr::loadBrandConfig(shipped);
+    if (!brand.ok() || tbr::saveBrandConfig(*brand.config, own)) return shipped;
+    return own;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -69,7 +91,7 @@ int main(int argc, char** argv) {
     cli.add_flag("--gpu", gpu, "With --doctor: also start the GPU backend and render a 4K frame offscreen");
     cli.add_flag("--list-presets", listPresets, "Print the output formats and exit");
     cli.add_option("--root", rootText, "Folder that contains assets/ and config/ (default: found automatically)");
-    cli.add_option("--brand", brandText, "Brand profile to load (default: <root>/config/brand_config.json)");
+    cli.add_option("--brand", brandText, "Brand profile to load (default: your own, in the preferences folder)");
     cli.add_option("--backend", backend, std::string("GPU backend: ") + tbr::GpuDevice::backendNames());
     std::string projectText;
     cli.add_option("project-file", projectText, "A .tbrproj file to open in the editor");
@@ -311,6 +333,7 @@ int main(int argc, char** argv) {
     renderCommand->add_option("--encoder", renderEncoder, "Force an H.264 encoder, e.g. h264_nvenc");
 
     CLI11_PARSE(cli, argc, argv);
+    if (const auto appRoot = tbr::findResourceRoot(tbr::pathFromUtf8(rootText))) tbr::setBrandAppFolder(*appRoot);
     tbr::media::routeLogging();
 
     // Every run keeps its own log file, so a failed export can be looked
@@ -494,8 +517,7 @@ int main(int argc, char** argv) {
             return 2;
         }
         const auto root = tbr::findResourceRoot(tbr::pathFromUtf8(rootText));
-        const std::filesystem::path brandPath = !brandText.empty() ? tbr::pathFromUtf8(brandText)
-                                                                   : root.value_or(std::filesystem::path{}) / "config" / "brand_config.json";
+        const std::filesystem::path brandPath = brandFileFor(brandText, root);
         if (const tbr::BrandLoadResult brand = projectBrand(brandPath, &session.project()); brand.ok()) {
             job.callouts = brand.config->featureCallouts;
             std::error_code logoError;
@@ -892,8 +914,7 @@ int main(int argc, char** argv) {
         if (makeNoCard) make.autoArgs.emplace_back("--no-studio-card");
         {
             const auto makeRoot = tbr::findResourceRoot(tbr::pathFromUtf8(rootText));
-            const std::filesystem::path makeBrand = !brandText.empty() ? tbr::pathFromUtf8(brandText)
-                                                                       : makeRoot.value_or(std::filesystem::path{}) / "config" / "brand_config.json";
+            const std::filesystem::path makeBrand = brandFileFor(brandText, makeRoot);
             if (const tbr::BrandLoadResult brand = tbr::loadBrandConfig(makeBrand); brand.ok()) make.filePrefix = tbr::exportPrefix(*brand.config);
         }
         pass(make.commonArgs, "--root", rootText);
@@ -905,8 +926,7 @@ int main(int argc, char** argv) {
     if (*thumbCommand) {
         const auto resourceRoot = tbr::findResourceRoot(tbr::pathFromUtf8(rootText));
         const std::filesystem::path brandPath =
-            !brandText.empty() ? tbr::pathFromUtf8(brandText)
-                               : resourceRoot.value_or(std::filesystem::path{}) / "config" / "brand_config.json";
+            brandFileFor(brandText, resourceRoot);
         std::optional<tbr::Project> thumbFor;
         if (!thumbProject.empty()) {
             tbr::ProjectLoadResult loaded = tbr::loadProject(tbr::pathFromUtf8(thumbProject));
@@ -958,8 +978,7 @@ int main(int argc, char** argv) {
         }
         const auto resourceRoot = tbr::findResourceRoot(tbr::pathFromUtf8(rootText));
         const std::filesystem::path brandPath =
-            !brandText.empty() ? tbr::pathFromUtf8(brandText)
-                               : resourceRoot.value_or(std::filesystem::path{}) / "config" / "brand_config.json";
+            brandFileFor(brandText, resourceRoot);
         const tbr::BrandLoadResult brand = projectBrand(brandPath, &*loaded.project);
         if (!brand.ok()) {
             std::fprintf(stderr, "%s\n", brand.error.c_str());
@@ -1237,7 +1256,7 @@ int main(int argc, char** argv) {
     }
     const std::filesystem::path rootDir = root.value_or(std::filesystem::path{});
     const std::filesystem::path brandFile =
-        brandText.empty() ? rootDir / "config" / "brand_config.json" : tbr::pathFromUtf8(brandText);
+        brandFileFor(brandText, root);
 
     if (doctor) {
         std::printf("tbr_studio %s system check\n", tbr::kVersionString);

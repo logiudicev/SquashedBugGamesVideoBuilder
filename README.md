@@ -588,10 +588,18 @@ Build options, passed as `-D<name>=<value>` when configuring:
 
 ## 7. Add your logos and brand settings
 
-The global brand profile is [`config/brand_config.json`](config/brand_config.json).
-It holds the studio and game names, logo paths, calls to action, feature callouts,
-platform badges, colors, fonts and end-card settings. Paths in it are relative to
-the file. The program validates it on load and names the exact key when something
+The global brand profile is `brand_config.json` in your preferences folder
+(on Linux `~/.local/share/Squashed Bug Games/TBR Trailer Studio/`, on Windows
+`%APPDATA%\Squashed Bug Games\TBR Trailer Studio\`, on macOS
+`~/Library/Application Support/Squashed Bug Games/TBR Trailer Studio/`). The first
+time the program runs it copies the one that comes with it,
+[`config/brand_config.json`](config/brand_config.json), so your brand is kept apart
+from the program: a new version, or a program folder you cannot write to, leaves
+it as it is. `--brand <file>` uses another profile instead. It holds the studio and
+game names, logo paths, calls to action, feature callouts, platform badges,
+colors, fonts and end-card settings. Paths in it are relative to the file, and a
+file that comes with the program is written as `{app}/assets/...`, so it is still
+found after the program moves or updates. The program validates it on load and names the exact key when something
 is wrong.
 
 Everything in it can be changed in the editor's **Brand** tab, with no file
@@ -777,7 +785,7 @@ CMakeLists.txt, CMakePresets.json   build description and the presets CLion read
 vcpkg.json                          third-party libraries, pinned
 cmake/TbrShaders.cmake              compiles and embeds shaders at build time
 docs/REQUIREMENTS.md                requirements, design decisions, milestones, open questions
-config/brand_config.json            global brand profile
+config/brand_config.json            brand profile copied to your preferences folder on first run
 assets/fonts/                       bundled fonts (SIL Open Font License)
 assets/brand/                       your logos go here
 assets/luts/                        color grades (.cube): Arcade Punch, Gritty Metal; add your own
