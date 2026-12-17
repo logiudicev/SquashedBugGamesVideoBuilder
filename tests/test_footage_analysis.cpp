@@ -288,7 +288,8 @@ TEST_CASE("the kept pictures stay within their budget, the ones used longest ago
     const auto before = fs::last_write_time(left.front());
     REQUIRE(analyzeFootageCached(second, cache, other).ok());
     CHECK(keptPictures() == left);
-    CHECK(fs::last_write_time(left.front()) >= before);
+    const bool markedRecent = fs::last_write_time(left.front()) >= before;  // file times cannot be printed everywhere
+    CHECK(markedRecent);
 }
 
 TEST_CASE("running across the level is told apart from a fight", "[footage]") {
