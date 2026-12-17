@@ -170,7 +170,10 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
     // of a second, too long for a montage. Doubling the grid keeps every
     // original beat and bar line and adds the points between them. (It also
     // makes the edit indifferent to whether a track is "90" or "180".)
+    // The music's own bars are four beats of the grid as heard: eight of a doubled one.
+    std::size_t barBeats = 4;
     if (grid.bpm > 0.0 && grid.bpm < 110.0 && grid.beats.size() >= 2) {
+        barBeats = 8;
         BeatGrid doubled;
         doubled.bpm = grid.bpm * 2.0;
         doubled.confidence = grid.confidence;
@@ -185,9 +188,11 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
         }
         grid = std::move(doubled);
     }
-    // Bars of the (possibly doubled) grid are four of its beats, which keeps
-    // long shots and effects on the music's strong points either way.
-    auto first = static_cast<std::size_t>(std::clamp(grid.firstDownbeat, 0, 7) % 4);
+    // Cuts go on every four beats of the (possibly doubled) grid, which keeps
+    // long shots and effects on the music's strong points either way; the
+    // music starts and ends on the music's own bar lines, so its downbeats
+    // land where the shots change.
+    auto first = static_cast<std::size_t>(std::clamp(grid.firstDownbeat, 0, static_cast<int>(barBeats * 2 - 1))) % barBeats;
     if (first + 5 > grid.beats.size()) {
         result.error = "the music is too short to edit to";
         return result;
@@ -201,15 +206,15 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
     };
     // The bar line that ends a passage starting at `start`: the one nearest the wanted length.
     const auto endFor = [&](std::size_t start) {
-        std::size_t end = start + 4;
-        for (std::size_t beat = start + 4; beat < grid.beats.size(); beat += 4) {
+        std::size_t end = start + barBeats;
+        for (std::size_t beat = start + barBeats; beat < grid.beats.size(); beat += barBeats) {
             end = beat;
             if ((grid.beats[beat] - grid.beats[start]).seconds() >= wanted - 1e-6) break;
         }
         // One bar earlier may be closer to the wanted length.
-        if (end >= start + 8 && std::fabs((grid.beats[end - 4] - grid.beats[start]).seconds() - wanted) <
-                                    std::fabs((grid.beats[end] - grid.beats[start]).seconds() - wanted)) {
-            end -= 4;
+        if (end >= start + 2 * barBeats && std::fabs((grid.beats[end - barBeats] - grid.beats[start]).seconds() - wanted) <
+                                               std::fabs((grid.beats[end] - grid.beats[start]).seconds() - wanted)) {
+            end -= barBeats;
         }
         return end;
     };
@@ -223,8 +228,8 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
         const auto needed = static_cast<std::size_t>(wanted / introBeatSeconds) + 8;
         double bestScore = -1.0;
         std::size_t best = first;
-        for (std::size_t beat = first; beat + needed < grid.beats.size(); beat += 4) {
-            if (energyAt(beat, beat + 4) < 0.5) continue;
+        for (std::size_t beat = first; beat + needed < grid.beats.size(); beat += barBeats) {
+            if (energyAt(beat, beat + barBeats) < 0.5) continue;
             const std::size_t end = endFor(beat);
             const std::size_t tailBeats = std::max<std::size_t>(4, (end - beat) / 4);
             const double whole = energyAt(beat, end), tail = energyAt(end - std::min(tailBeats, end - beat), end);

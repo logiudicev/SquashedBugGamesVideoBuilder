@@ -4,6 +4,7 @@
 
 #include "analysis/BeatTracker.hpp"
 #include "analysis/HudDetect.hpp"
+#include "editor/MusicPlan.hpp"
 
 #include "core/Log.hpp"
 #include "platform/Resources.hpp"
@@ -992,7 +993,8 @@ void Editor::timelinePanel() {
     }
     const float laneHeight = em * 1.4f;
     const float rulerHeight = em * 1.2f, overlayHeight = laneHeight * static_cast<float>(std::max<std::size_t>(laneEnds.size(), 1)),
-                clipHeight = em * 3.0f, gap = em * 0.25f;
+                gap = em * 0.25f;
+    float clipHeight = em * 3.0f;
     // The user's own sounds get lanes under the shots, stacked where they overlap.
     std::vector<int> soundLanes(cut.audioClips.size(), 0);
     std::vector<std::int64_t> soundLaneEnds;
@@ -1004,7 +1006,20 @@ void Editor::timelinePanel() {
         soundLanes[i] = static_cast<int>(lane);
     }
     const float soundHeight = laneHeight * static_cast<float>(soundLaneEnds.size());
-    const float height = rulerHeight + overlayHeight + clipHeight + gap * 2 + (soundLaneEnds.empty() ? 0.0f : soundHeight + gap);
+    // The music gets a row of its own under the shots: its waveform and beats.
+    const Project& shownProject = session_.project();
+    const bool hasMusic = !shownProject.music.empty();
+    float musicHeight = hasMusic ? em * 1.8f : 0.0f;
+    const auto stripHeight = [&] {
+        return rulerHeight + overlayHeight + clipHeight + gap * 2 + (hasMusic ? musicHeight + gap : 0.0f) + (soundLaneEnds.empty() ? 0.0f : soundHeight + gap);
+    };
+    // A short panel squeezes the shots and the music rather than hide the rows under them.
+    if (const float spare = ImGui::GetContentRegionAvail().y - stripHeight(); spare < 0.0f) {
+        const float fromClips = std::min(-spare, clipHeight - em * 1.9f);
+        clipHeight -= std::max(0.0f, fromClips);
+        if (hasMusic) musicHeight -= std::clamp(-spare - std::max(0.0f, fromClips), 0.0f, musicHeight - em * 1.1f);
+    }
+    const float height = stripHeight();
     const auto xOf = [&](std::int64_t frame) {
         return origin.x + width * static_cast<float>(timelineView_.fractionOf(static_cast<double>(frame), total));
     };
@@ -1094,7 +1109,8 @@ void Editor::timelinePanel() {
         draw->AddText(ImVec2(labelX, a.y + 3), IM_COL32(255, 255, 255, 230), name.c_str());
         const std::string detail = std::format("{:.2f}s{}{}", static_cast<double>(clip.durationFrames) / rate.perSecond(),
                                                clip.ramp.enabled ? "  slow-mo" : clip.speed != 1.0 ? "  speed" : "", clip.locked ? "  locked" : "");
-        draw->AddText(ImVec2(labelX, a.y + 3 + em * 1.2f), IM_COL32(255, 255, 255, 130), detail.c_str());
+        // A squeezed row has room for the name only; the rest is in the tooltip and the inspector.
+        if (clipHeight >= em * 2.3f) draw->AddText(ImVec2(labelX, a.y + 3 + em * 1.2f), IM_COL32(255, 255, 255, 130), detail.c_str());
         draw->PopClipRect();
         if (clicked && mouse.x >= a.x && mouse.x < b.x && mouse.y >= a.y && mouse.y < b.y) clickedClip = clip.id;
         // The end of a shot can be dragged to make it longer or shorter.
@@ -1108,7 +1124,7 @@ void Editor::timelinePanel() {
             }
         }
         // A shot too narrow to read tells what it is when pointed at.
-        if (hovered && !active && b.x - a.x < em * 9.0f && mouse.x >= a.x && mouse.x < b.x && mouse.y >= a.y && mouse.y < b.y) {
+        if (hovered && !active && (b.x - a.x < em * 9.0f || clipHeight < em * 2.3f) && mouse.x >= a.x && mouse.x < b.x && mouse.y >= a.y && mouse.y < b.y) {
             ImGui::SetTooltip("Shot %d: %s\n%s, from %.1f s in the footage%s", static_cast<int>(i + 1), name.c_str(), detail.c_str(),
                               clip.sourceIn.seconds(), clip.transition.type != TransitionType::Cut ? std::format("\nArrives with: {}", transitionLabel(clip.transition.type)).c_str() : "");
         }
@@ -1143,11 +1159,23 @@ void Editor::timelinePanel() {
     }
     for (std::size_t i = 0; i < cut.audioClips.size(); ++i) {
         const AudioClip& sound = cut.audioClips[i];
-        const float laneTop = clipTop + clipHeight + gap + laneHeight * static_cast<float>(soundLanes[i]);
+        const float laneTop = clipTop + clipHeight + gap + (hasMusic ? musicHeight + gap : 0.0f) + laneHeight * static_cast<float>(soundLanes[i]);
         const ImVec2 a(xOf(sound.timelineFrame), laneTop), b(std::max(xOf(sound.endFrame()), a.x + 4), laneTop + laneHeight - 2.0f);
         const bool selected = sound.id == selectedSound_;
         draw->AddRectFilled(a, b, selected ? accent : IM_COL32(70, 130, 95, 255), 3.0f);
         draw->PushClipRect(a, b, true);
+        if (const editor::SoundPicture* picture = soundPictures_.get(sound.file, {})) {
+            // Its own waveform, from where in the file it starts.
+            const float mid = (a.y + b.y) * 0.5f, half = (b.y - a.y) * 0.45f;
+            const float level = std::min(1.0f, std::pow(10.0f, static_cast<float>(sound.gainDb) / 20.0f));
+            const double framesPerPixel = timelineView_.visibleFrames(total) / static_cast<double>(width);
+            for (float x = std::max(a.x, origin.x); x < std::min(b.x, origin.x + width); x += 1.0f) {
+                const double frame = timelineView_.frameAt(static_cast<double>(x - origin.x) / static_cast<double>(width), total);
+                const double at = sound.sourceIn.seconds() + (frame - static_cast<double>(sound.timelineFrame)) / rate.perSecond();
+                const float peak = picture->peakBetween(at, at + framesPerPixel / rate.perSecond()) * level;
+                if (peak > 0.004f) draw->AddLine(ImVec2(x, mid - peak * half), ImVec2(x, mid + peak * half + 1.0f), IM_COL32(170, 230, 190, 150));
+            }
+        }
         const std::string label = fileLabel(sound.file);
         draw->AddText(ImVec2(std::max(a.x, origin.x) + 4, a.y + (laneHeight - 2.0f - em) * 0.5f), IM_COL32(255, 255, 255, 230), label.c_str());
         draw->PopClipRect();
@@ -1161,6 +1189,74 @@ void Editor::timelinePanel() {
                 pressedStart = sound.timelineFrame;
                 pressedLength = sound.durationFrames;
             }
+        }
+    }
+    if (hasMusic) {
+        // The music as it plays in this cut: each song's waveform from where
+        // the cut starts it (songs joined by the automatic editor follow one
+        // another), with its beats; bar lines are the taller ones.
+        const float top = clipTop + clipHeight + gap, bottom = top + musicHeight;
+        const ImVec2 rowA(std::max(origin.x, xOf(0)), top), rowB(std::min(origin.x + width, xOf(total)), bottom);
+        draw->AddRectFilled(rowA, rowB, IM_COL32(30, 28, 40, 255), 3.0f);
+        editor::SoundPictureOptions musicOptions;
+        musicOptions.beats = true;
+        musicOptions.forcedBpm = shownProject.edit.bpm;
+        musicOptions.downbeatShift = shownProject.edit.barShift;
+        const auto songFile = [&](std::size_t track) {
+            return track == 0 ? shownProject.music : track - 1 < shownProject.moreMusic.size() ? shownProject.moreMusic[track - 1] : fs::path{};
+        };
+        const double fps = rate.perSecond();
+        const double musicIn = shownProject.musicIn.seconds();
+        const float mid = (top + bottom) * 0.5f, half = musicHeight * 0.42f;
+        const float level = shownProject.muted.music ? 0.35f : std::min(1.0f, std::pow(10.0f, static_cast<float>(shownProject.musicGainDb) / 20.0f));
+        const ImU32 waveColor = shownProject.muted.music ? IM_COL32(150, 150, 160, 120) : IM_COL32(185, 140, 255, 200);
+        const double framesPerPixel = timelineView_.visibleFrames(total) / static_cast<double>(width);
+        bool waiting = false;
+        for (float x = rowA.x; x < rowB.x; x += 1.0f) {
+            const double frame = timelineView_.frameAt(static_cast<double>(x - origin.x) / static_cast<double>(width), total);
+            const editor::SongMoment moment = editor::songAt(shownProject.musicPlan, Time::fromSecondsRounded(musicIn + frame / fps));
+            const editor::SoundPicture* picture = soundPictures_.get(songFile(moment.track), musicOptions);
+            if (!picture) {
+                waiting = true;
+                continue;
+            }
+            const double at = moment.at.seconds();
+            const float peak = picture->peakBetween(at, at + framesPerPixel / fps) * level;
+            if (peak > 0.004f) draw->AddLine(ImVec2(x, mid - peak * half), ImVec2(x, mid + peak * half + 1.0f), waveColor);
+        }
+        // Beats, piece by piece (one piece: the whole song from the cut's start).
+        std::vector<MusicPiece> pieces = shownProject.musicPlan;
+        if (pieces.empty()) pieces.push_back({0, Time{}, Time{}, Time::fromSeconds(24 * 3600)});
+        const double pixelsPerSecond = static_cast<double>(width) / (timelineView_.visibleFrames(total) / fps);
+        for (std::size_t k = 0; k < pieces.size(); ++k) {
+            const MusicPiece& piece = pieces[k];
+            const editor::SoundPicture* picture = soundPictures_.get(songFile(piece.track), musicOptions);
+            if (!picture) continue;
+            const analysis::BeatGrid& grid = picture->beats;
+            const bool everyBeat = grid.bpm > 0.0 && pixelsPerSecond * 60.0 / grid.bpm >= 6.0;
+            const double pieceEnd = k + 1 < pieces.size() ? piece.end().seconds() : 1e12;
+            for (std::size_t i = 0; i < grid.beats.size(); ++i) {
+                const bool bar = grid.isDownbeat(i);
+                if (!bar && !everyBeat) continue;
+                const double inSong = grid.beats[i].seconds();
+                const double joined = piece.at.seconds() + (inSong - piece.sourceIn.seconds());
+                if (inSong < piece.sourceIn.seconds() || joined >= pieceEnd) continue;
+                const double frame = (joined - musicIn) * fps;
+                if (frame < 0.0 || frame > static_cast<double>(total)) continue;
+                const float x = xOf(static_cast<std::int64_t>(std::llround(frame)));
+                if (x < origin.x || x > origin.x + width) continue;
+                draw->AddLine(ImVec2(x, bar ? top : bottom - musicHeight * 0.3f), ImVec2(x, bottom), bar ? IM_COL32(255, 255, 255, 120) : IM_COL32(255, 255, 255, 45));
+            }
+        }
+        const std::string label = fileLabel(songFile(editor::songAt(shownProject.musicPlan, shownProject.musicIn).track));
+        draw->AddText(ImVec2(rowA.x + 4, top + 1), IM_COL32(255, 255, 255, 150), waiting ? (label + "  (reading...)").c_str() : label.c_str());
+        if (hovered && !active && mouse.y >= top && mouse.y < bottom && mouse.x >= rowA.x && mouse.x < rowB.x) {
+            const double frame = timelineView_.frameAt(static_cast<double>(mouse.x - origin.x) / static_cast<double>(width), total);
+            const editor::SongMoment moment = editor::songAt(shownProject.musicPlan, Time::fromSecondsRounded(musicIn + frame / fps));
+            const editor::SoundPicture* picture = soundPictures_.get(songFile(moment.track), musicOptions);
+            const std::string tempo = picture && picture->beats.bpm > 0.0 ? std::format(", {:.1f} BPM", picture->beats.bpm) : "";
+            ImGui::SetTooltip("%s at %s%s%s\nTaller lines are bar lines; cuts land on them.", fileLabel(songFile(moment.track)).c_str(),
+                              timecode(rate.indexAt(moment.at), rate).c_str(), tempo.c_str(), shownProject.muted.music ? " (muted)" : "");
         }
     }
     if (cut.endCard.enabled) {
