@@ -119,6 +119,14 @@ Framing readFraming(const Node& node) {
             framing.follow.push_back(point.get<double>());
         }
     }
+    if (node.has("keys")) {
+        const Node keys = node.at("keys");
+        if (!keys.raw().is_array()) keys.fail("must be a list of [frame, x] pairs");
+        for (const auto& key : keys.raw()) {
+            if (!key.is_array() || key.size() != 2 || !key[0].is_number_integer() || !key[1].is_number()) keys.fail("must be a list of [frame, x] pairs");
+            framing.keys.push_back({key[0].get<std::int64_t>(), key[1].get<double>()});
+        }
+    }
     return framing;
 }
 
@@ -496,6 +504,10 @@ OrderedJson framingToJson(const Framing& framing) {
         json["follow_x"] = OrderedJson::array();
         for (const double x : framing.follow) json["follow_x"].push_back(std::round(x * 1000.0) / 1000.0);
     }
+    if (!framing.keys.empty()) {
+        json["keys"] = OrderedJson::array();
+        for (const FramingKey& key : framing.keys) json["keys"].push_back({key.frame, key.x});
+    }
     return json;
 }
 
@@ -570,13 +582,82 @@ std::string songTitleFromFile(const std::filesystem::path& file) {
 
 std::string aspectKey(AspectClass aspect) { return std::string(aspectLabel(aspect)); }
 
-double Framing::centerXAt(std::int64_t frameInClip) const {
-    if (follow.empty()) return centerX;
-    const double position = std::clamp(static_cast<double>(frameInClip) / kFollowStep, 0.0, static_cast<double>(follow.size() - 1));
+namespace {
+
+double followedAt(const Framing& framing, std::int64_t frameInClip) {
+    const std::vector<double>& follow = framing.follow;
+    if (follow.empty()) return framing.centerX;
+    const double position = std::clamp(static_cast<double>(frameInClip) / Framing::kFollowStep, 0.0, static_cast<double>(follow.size() - 1));
     const auto first = static_cast<std::size_t>(position);
     const std::size_t second = std::min(first + 1, follow.size() - 1);
     const double blend = position - static_cast<double>(first);
     return follow[first] * (1.0 - blend) + follow[second] * blend;
+}
+
+}  // namespace
+
+double Framing::centerXAt(std::int64_t frameInClip) const {
+    const double base = followedAt(*this, frameInClip);
+    if (keys.empty()) return base;
+    // How far each place set by hand moves the crop from where it would be,
+    // eased from one place to the next and held before the first and after the last.
+    const auto offset = [&](const FramingKey& key) { return key.x - followedAt(*this, key.frame); };
+    double shift = 0.0;
+    if (frameInClip <= keys.front().frame) {
+        shift = offset(keys.front());
+    } else if (frameInClip >= keys.back().frame) {
+        shift = offset(keys.back());
+    } else {
+        const auto next = std::upper_bound(keys.begin(), keys.end(), frameInClip, [](std::int64_t f, const FramingKey& k) { return f < k.frame; });
+        const FramingKey& a = *(next - 1);
+        const FramingKey& b = *next;
+        const double t = static_cast<double>(frameInClip - a.frame) / static_cast<double>(std::max<std::int64_t>(1, b.frame - a.frame));
+        const double eased = t * t * (3.0 - 2.0 * t);
+        shift = offset(a) * (1.0 - eased) + offset(b) * eased;
+    }
+    return std::clamp(base + shift, 0.0, 1.0);
+}
+
+void Framing::setKey(std::int64_t frameInClip, double x, std::int64_t snap) {
+    x = std::clamp(x, 0.0, 1.0);
+    for (FramingKey& key : keys) {
+        if (std::llabs(key.frame - frameInClip) <= snap) {
+            key.x = x;
+            return;
+        }
+    }
+    if (keys.size() >= kMaxKeys) return;
+    const auto at = std::lower_bound(keys.begin(), keys.end(), frameInClip, [](const FramingKey& k, std::int64_t f) { return k.frame < f; });
+    keys.insert(at, FramingKey{frameInClip, x});
+}
+
+std::vector<double> steadyFollow(const std::vector<double>& points, double stepSeconds, double maxSpeed) {
+    if (points.size() < 2 || stepSeconds <= 0.0) return points;
+    constexpr double kStiffness = 5.0;  // radians per second: settles in about half a second
+    constexpr int kSubsteps = 8;
+    const double dt = stepSeconds / kSubsteps;
+    const double limit = std::max(maxSpeed, 1e-6);
+    const auto pass = [&](const std::vector<double>& target) {
+        std::vector<double> out(target.size());
+        double x = target.front(), v = 0.0;
+        out.front() = x;
+        for (std::size_t i = 1; i < target.size(); ++i) {
+            for (int s = 0; s < kSubsteps; ++s) {
+                // Critically damped: pulled toward the target, damped just enough never to overshoot it.
+                const double a = kStiffness * kStiffness * (target[i] - x) - 2.0 * kStiffness * v;
+                v = std::clamp(v + a * dt, -limit, limit);
+                x += v * dt;
+            }
+            out[i] = x;
+        }
+        return out;
+    };
+    std::vector<double> forward = pass(points);
+    std::reverse(forward.begin(), forward.end());
+    std::vector<double> both = pass(forward);
+    std::reverse(both.begin(), both.end());
+    for (double& x : both) x = std::clamp(x, 0.0, 1.0);
+    return both;
 }
 
 Overlay Overlay::placedFor(AspectClass aspect) const {
@@ -844,6 +925,13 @@ std::string validateProject(const Project& project) {
                 if (framing.follow.size() > Framing::kMaxFollowPoints) return where + ".framing." + key + ".follow_x has too many points";
                 for (const double x : framing.follow) {
                     if (!(x >= 0.0 && x <= 1.0)) return where + ".framing." + key + ".follow_x values must be between 0 and 1";
+                }
+                if (framing.keys.size() > Framing::kMaxKeys) return where + ".framing." + key + ".keys has too many places";
+                for (std::size_t k = 0; k < framing.keys.size(); ++k) {
+                    const FramingKey& place = framing.keys[k];
+                    if (!(place.x >= 0.0 && place.x <= 1.0)) return where + ".framing." + key + ".keys: x must be between 0 and 1";
+                    if (place.frame < 0) return where + ".framing." + key + ".keys: a frame cannot be negative";
+                    if (k > 0 && place.frame <= framing.keys[k - 1].frame) return where + ".framing." + key + ".keys must be in frame order";
                 }
             }
         }

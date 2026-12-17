@@ -1,4 +1,8 @@
 #include "core/FramingMath.hpp"
+#include "core/Project.hpp"
+
+#include <cmath>
+#include <vector>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -125,4 +129,63 @@ TEST_CASE("trimming an edge hides a HUD by enlarging what is left", "[framing]")
     CHECK(box.y == Approx(100));
     CHECK(box.width == Approx(450));
     CHECK(box.height == Approx(800));
+}
+
+TEST_CASE("a followed path is steadied: no overshoot, no lag, never faster than the limit", "[framing][follow]") {
+    // The hero jumps from the left third to the right third at point 20 (2 s in, a point every 0.1 s).
+    std::vector<double> jump(100, 0.2);
+    for (std::size_t i = 20; i < jump.size(); ++i) jump[i] = 0.8;
+    const std::vector<double> steady = steadyFollow(jump, 0.1, 0.6);
+    REQUIRE(steady.size() == jump.size());
+    for (std::size_t i = 1; i < steady.size(); ++i) {
+        CHECK(steady[i] >= steady[i - 1] - 1e-9);                 // only ever toward the hero: no overshoot, no bounce
+        CHECK(std::fabs(steady[i] - steady[i - 1]) <= 0.06 + 1e-9);  // 0.6 widths a second at most: never a whip
+    }
+    CHECK(steady.front() > 0.19);
+    CHECK(steady.back() > 0.79);
+    CHECK(steady.back() < 0.81);
+    // Run forward and back, it is centered on the jump instead of trailing it.
+    CHECK(std::fabs(steady[20] - 0.5) < 0.12);
+
+    // A twitch from frame to frame is calmed almost away.
+    std::vector<double> twitch(100);
+    for (std::size_t i = 0; i < twitch.size(); ++i) twitch[i] = i % 2 ? 0.55 : 0.45;
+    const std::vector<double> calm = steadyFollow(twitch, 0.1, 0.6);
+    for (std::size_t i = 10; i < 90; ++i) CHECK(std::fabs(calm[i] - 0.5) < 0.02);
+
+    CHECK(steadyFollow({0.3}, 0.1).size() == 1);
+    CHECK(steadyFollow({}, 0.1).empty());
+}
+
+TEST_CASE("places set by hand pan the crop, or correct a followed path", "[framing][keys]") {
+    Framing pan;
+    pan.centerX = 0.5;
+    pan.setKey(60, 0.8);
+    pan.setKey(0, 0.2);
+    REQUIRE(pan.keys.size() == 2);
+    CHECK(pan.keys.front().frame == 0);  // kept in order
+    CHECK(pan.centerXAt(0) == 0.2);
+    CHECK(std::fabs(pan.centerXAt(30) - 0.5) < 1e-9);
+    CHECK(pan.centerXAt(60) == 0.8);
+    CHECK(pan.centerXAt(120) == 0.8);  // held after the last
+    CHECK(pan.centerXAt(-5) == 0.2);
+    double last = 0.0;
+    for (std::int64_t f = 0; f <= 60; ++f) {
+        CHECK(pan.centerXAt(f) >= last - 1e-12);  // eased, never back and forth
+        last = pan.centerXAt(f);
+    }
+    // Setting near an existing place moves it instead of adding one.
+    pan.setKey(62, 0.7, 3);
+    CHECK(pan.keys.size() == 2);
+    CHECK(pan.keys.back().x == 0.7);
+    CHECK(pan.keys.back().frame == 60);
+
+    // With a followed path, a place set by hand moves the path through it.
+    Framing followed;
+    for (int i = 0; i <= 20; ++i) followed.follow.push_back(0.3 + 0.02 * i);  // 0.3 to 0.7 over 120 frames
+    const double before = followed.centerXAt(30);
+    followed.setKey(30, before + 0.1);
+    CHECK(std::fabs(followed.centerXAt(30) - (before + 0.1)) < 1e-9);
+    CHECK(std::fabs(followed.centerXAt(90) - (followed.follow[15] + 0.1)) < 1e-9);  // the same correction, held
+    CHECK(followed.centerXAt(119) <= 1.0);
 }
