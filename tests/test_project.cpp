@@ -45,7 +45,7 @@ Project sample(const fs::path& dir) {
     a.timelineFrame = 0;
     a.durationFrames = 90;
     a.locked = true;
-    a.framing["9:16"] = Framing{FramingMode::BlurFit, 0.5, 0.5, 1.0, {}};
+    a.framing["9:16"] = Framing{FramingMode::BlurFit, 0.5, 0.5, 1.0, {}, {}};
     Clip b;
     b.id = "c2";
     b.source = "boss";
@@ -54,7 +54,7 @@ Project sample(const fs::path& dir) {
     b.durationFrames = 45;
     b.speed = 0.4;
     b.gameAudioMuted = true;
-    b.framing["9:16"] = Framing{FramingMode::Fill, 0.62, 0.5, 1.25, {}};
+    b.framing["9:16"] = Framing{FramingMode::Fill, 0.62, 0.5, 1.25, {}, {{0, 0.4}, {30, 0.7}}};
     b.transition = Transition{TransitionType::WhipLeft, 12};
     b.ramp = SpeedRamp{true, 20, 18, 0.35, 1.8};
     cut.clips = {a, b};
@@ -265,6 +265,13 @@ TEST_CASE("mistakes are reported with the exact location", "[project]") {
     CHECK_THAT(validateProject(badMark), ContainsSubstring("sources[1].marks must end after they start"));
     badMark.sources[1].marks.assign(kMaxSourceMarks + 1, SourceMark{MarkKind::Never, Time{0}, Time{1}});
     CHECK_THAT(validateProject(badMark), ContainsSubstring("marks may hold at most 64"));
+    Project badKeys = sample("/p");
+    badKeys.cuts[0].clips[1].framing["9:16"].keys = {{30, 0.4}, {10, 0.6}};
+    CHECK_THAT(validateProject(badKeys), ContainsSubstring("keys must be in frame order"));
+    badKeys.cuts[0].clips[1].framing["9:16"].keys = {{10, 1.4}};
+    CHECK_THAT(validateProject(badKeys), ContainsSubstring("x must be between 0 and 1"));
+    CHECK_THAT(errorOf(R"({"schema_version":1,"cuts":[{"id":"m","clips":[{"id":"c","source":"s","timeline_frame":0,"source_in_ticks":0,"duration_frames":10,"framing":{"9:16":{"keys":[1,2]}}}]}]})"),
+               ContainsSubstring("[frame, x] pairs"));
     const auto saved = saveProject(broken, fs::temp_directory_path() / "tbr_should_not_exist.tbrproj");
     REQUIRE(saved);
     CHECK_THAT(*saved, ContainsSubstring("was not saved"));

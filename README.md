@@ -32,9 +32,7 @@ slides into the corner at the start, music-video style.
 A few of the longer, more intense shots get a speed ramp: fast into the moment,
 slow motion through it, back to normal.
 
-Still to come: crops that follow the action within a shot, platform
-safe-zone guides, a HUD mask editor, your own sound files in place of the
-synthesized ones, and installers. The plan, the technology choices and the open
+Still to come: installers (today the downloads are archives to unpack). The plan, the technology choices and the open
 questions are in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
 
 **Tried on real material once:** four captures of the game and one track from its
@@ -412,8 +410,13 @@ Adjusting by hand:
   phone-shaped (9:16) video shows a wide, sharp piece of the picture across the
   full width over a blurred copy that fills the rest, because filling the whole
   tall frame would enlarge the footage more than two times and look soft. To fill
-  the frame anyway, click a shot and set **Mode** to **Fill the frame**. Click a shot to see **Following the hero** under Framing;
-  **Stop following** holds the crop still so you can place it by hand.
+  the frame anyway, click a shot and set **Mode** to **Fill the frame**. Click a shot to see **Following the hero** under Framing.
+  The path is steadied like a camera operator's: it never jitters and never whips across the picture.
+  To correct it, put the playhead where it goes wrong and drag **Across here**: the path passes
+  through that place, gliding between the places you set (each listed with **Go** and **Remove**).
+  **Stop following** holds the crop still so you can place it by hand; **Pan during the shot**
+  then keeps the crop where it is at the playhead, and **Across here** at another moment makes it
+  pan from one place to the next.
 - **Add text** puts a callout at the playhead; click it to edit the words, style,
   position and timing. A text that sits well in 16:9 but not in a tall frame: choose
   9:16 above the preview, tick **Place it differently in 9:16** and give it its own

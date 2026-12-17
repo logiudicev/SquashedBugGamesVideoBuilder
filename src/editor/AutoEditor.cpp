@@ -127,6 +127,9 @@ void aimCrops(Clip& clip, const analysis::FootageAnalysis& footage, Rate rate) {
             sum += framing.follow.back();
             if (f >= shotFrames) break;
         }
+        // Steady, like a camera operator: no jitter, never a whip.
+        framing.follow = steadyFollow(framing.follow, Framing::kFollowStep / rate.perSecond());
+        for (double& x : framing.follow) x = std::clamp(x, cropWidth / 2.0, 1.0 - cropWidth / 2.0);
         // The fixed position, used if following is turned off, is the middle of the path.
         if (!framing.follow.empty()) framing.centerX = sum / static_cast<double>(framing.follow.size());
         clip.framing[shape] = framing;

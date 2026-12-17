@@ -1510,16 +1510,67 @@ void Editor::clipInspector(const Clip& clip) {
     bool framingChanged = ImGui::Combo("Mode", &mode, "Fill the frame (crop)\0Whole picture, blurred surround\0Whole picture, black bars\0");
     framing.mode = static_cast<FramingMode>(mode);
     float cx = static_cast<float>(framing.centerX), cy = static_cast<float>(framing.centerY), zoom = static_cast<float>(framing.zoom);
-    if (!framing.follow.empty()) {
-        // The crop is following the hero through this shot.
-        ImGui::TextUnformatted("Following the hero across the picture.");
-        if (ImGui::Button("Stop following")) {
-            framing.follow.clear();
+    // Where the playhead is in this shot: places set by hand go there.
+    const std::int64_t here = frame_ - clip.timelineFrame;
+    const bool inside = here >= 0 && here < clip.durationFrames;
+    if (!framing.follow.empty() || !framing.keys.empty()) {
+        ImGui::TextUnformatted(!framing.follow.empty() ? (framing.keys.empty() ? "Following the hero across the picture."
+                                                                               : "Following the hero, through the places you set.")
+                                                       : "Panning between the places you set.");
+        float atHere = static_cast<float>(framing.centerXAt(std::clamp<std::int64_t>(here, 0, std::max<std::int64_t>(clip.durationFrames - 1, 0))));
+        ImGui::BeginDisabled(!inside);
+        if (ImGui::SliderFloat("Across here", &atHere, 0.0f, 1.0f, "%.2f")) {
+            framing.setKey(here, atHere, Framing::kFollowStep);
             framingChanged = true;
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Holds the crop still at the middle of its path,\nwhere you can then place it by hand with Across.");
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip(inside ? "Sets where the crop is at the playhead. The crop glides from one place you set to the next."
+                                     : "Move the playhead into this shot to set where the crop is there.");
+        }
+        for (std::size_t k = 0; k < framing.keys.size(); ++k) {
+            ImGui::PushID(static_cast<int>(k) + 2000);
+            ImGui::BulletText("At %.2f s: %.2f", static_cast<double>(framing.keys[k].frame) / fps, framing.keys[k].x);
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Go")) seek(clip.timelineFrame + framing.keys[k].frame);
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Remove")) {
+                framing.keys.erase(framing.keys.begin() + static_cast<std::ptrdiff_t>(k));
+                framingChanged = true;
+                ImGui::PopID();
+                break;
+            }
+            ImGui::PopID();
+        }
+        if (!framing.follow.empty()) {
+            if (ImGui::Button("Stop following")) {
+                framing.follow.clear();
+                framingChanged = true;
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip(framing.keys.empty() ? "Holds the crop still at the middle of its path,\nwhere you can then place it by hand with Across."
+                                                       : "The crop then pans only between the places you set.");
+            }
+        }
+        if (!framing.keys.empty()) {
+            if (!framing.follow.empty()) ImGui::SameLine();
+            if (ImGui::Button("Forget the places")) {
+                framing.keys.clear();
+                framingChanged = true;
+            }
+        }
     } else {
         framingChanged |= ImGui::SliderFloat("Across", &cx, 0.0f, 1.0f, "%.2f");
+        ImGui::BeginDisabled(!inside);
+        if (ImGui::Button("Pan during the shot")) {
+            framing.setKey(here, framing.centerX);
+            framingChanged = true;
+        }
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip(inside ? "Keeps the crop where it is at the playhead. Then move the playhead\nand set Across here again: the crop glides between the places."
+                                     : "Move the playhead into this shot first.");
+        }
     }
     framingChanged |= ImGui::SliderFloat("Up / down", &cy, 0.0f, 1.0f, "%.2f");
     framingChanged |= ImGui::SliderFloat("Zoom", &zoom, 1.0f, 4.0f, "%.2fx");

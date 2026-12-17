@@ -27,6 +27,14 @@ enum class FramingMode {
     Fit,      ///< Whole picture centered over black.
 };
 
+/// A place set by hand for the crop at one frame of a clip. Between such
+/// places the crop glides; with a followed subject, the places correct the path.
+struct FramingKey {
+    std::int64_t frame = 0;  ///< From the clip's first frame.
+    double x = 0.5;          ///< The crop's center across the picture, 0 to 1.
+    bool operator==(const FramingKey&) const = default;
+};
+
 struct Framing {
     FramingMode mode = FramingMode::Fill;
     double centerX = 0.5;  ///< 0 = left edge of the source, 1 = right edge.
@@ -38,10 +46,24 @@ struct Framing {
     std::vector<double> follow;
     static constexpr int kFollowStep = 6;
     static constexpr std::size_t kMaxFollowPoints = 4000;
+    /// Places set by hand, in frame order (at most kMaxKeys). Without a
+    /// followed path the crop pans from one to the next; with one, each moves
+    /// the path to pass through it, the correction gliding between them.
+    std::vector<FramingKey> keys;
+    static constexpr std::size_t kMaxKeys = 64;
     /// The crop's center across the picture at a frame of the clip.
     [[nodiscard]] double centerXAt(std::int64_t frameInClip) const;
+    /// Sets (or moves) the place at `frameInClip`, keeping the keys in order;
+    /// one within `snap` frames of it is moved instead of adding another.
+    void setKey(std::int64_t frameInClip, double x, std::int64_t snap = 0);
     bool operator==(const Framing&) const = default;
 };
+
+/// A followed path made steady the way a camera operator would: a critically
+/// damped spring (no overshoot) run forward and back (no lag), whose speed
+/// never exceeds `maxSpeed` picture widths per second. `stepSeconds` is the
+/// time between points.
+[[nodiscard]] std::vector<double> steadyFollow(const std::vector<double>& points, double stepSeconds, double maxSpeed = 0.6);
 
 enum class ColorOverride { Auto, BT709, BT601 };
 enum class RangeOverride { Auto, Limited, Full };
