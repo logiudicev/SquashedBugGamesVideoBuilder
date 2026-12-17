@@ -53,13 +53,13 @@ struct Setup {
     AutoEditOptions options;
     Setup(int count = 5, double seconds = 90.0) {
         for (int i = 0; i < count; ++i) analyses.push_back(footage(seconds, static_cast<std::uint64_t>(i + 1)));
-        for (int i = 0; i < count; ++i) sources.push_back({"s" + std::to_string(i + 1), &analyses[static_cast<std::size_t>(i)]});
+        for (int i = 0; i < count; ++i) sources.push_back({"s" + std::to_string(i + 1), &analyses[static_cast<std::size_t>(i)], {}});
         options.beats = music(120.0);
         options.callouts = {"BRUTAL COMBAT", "GORE SYSTEM", "METAL SOUNDTRACK"};
     }
     Project asProject(const Cut& cut) const {
         Project project;
-        for (const AutoEditSource& s : sources) project.sources.push_back({s.id, "/footage/" + s.id + ".mp4", false, 1.0, ColorOverride::Auto, RangeOverride::Auto, {}, {}});
+        for (const AutoEditSource& s : sources) project.sources.push_back({s.id, "/footage/" + s.id + ".mp4", false, 1.0, ColorOverride::Auto, RangeOverride::Auto, {}, {}, {}});
         project.cuts.push_back(cut);
         return project;
     }
@@ -462,4 +462,144 @@ TEST_CASE("it copes with no music, little footage and no footage", "[autoedit]")
     for (FootageWindow& w : still.analyses[0].windows) w.usable = false;
     CHECK_THAT(autoEdit(still.sources, still.options).error, Catch::Matchers::ContainsSubstring("no usable footage"));
     CHECK_THAT(autoEdit({}, s.options).error, Catch::Matchers::ContainsSubstring("add some footage"));
+}
+
+namespace {
+Time sourceLength(const Clip& clip) {
+    return Time{static_cast<Ticks>(std::llround(clipSourceFrames(clip, clip.durationFrames) * static_cast<double>(rates::fps60.period().ticks())))};
+}
+Time seconds(double s) { return Time::fromSecondsRounded(s); }
+}  // namespace
+
+TEST_CASE("never-use marks keep footage out of the edit", "[autoedit][marks]") {
+    Setup s;
+    const AutoEditResult before = autoEdit(s.sources, s.options);
+    REQUIRE(before.error.empty());
+    // Mark every stretch the first edit took from s2 as never to use, and all of s1.
+    std::vector<SourceMark> s2Marks;
+    for (const Clip& clip : before.cut.clips) {
+        if (clip.source == "s2") s2Marks.push_back({MarkKind::Never, clip.sourceIn, clip.sourceIn + sourceLength(clip)});
+    }
+    REQUIRE(!s2Marks.empty());
+    s.sources[0].marks = {{MarkKind::Never, Time{}, seconds(90.0)}};
+    s.sources[1].marks = s2Marks;
+    const AutoEditResult after = autoEdit(s.sources, s.options);
+    INFO(after.error);
+    REQUIRE(after.error.empty());
+    REQUIRE(validateProject(s.asProject(after.cut)).empty());
+    for (const Clip& clip : after.cut.clips) {
+        INFO(clip.id << " from " << clip.source << " at " << clip.sourceIn.seconds());
+        CHECK(clip.source != "s1");
+        for (const SourceMark& mark : clip.source == "s2" ? s2Marks : std::vector<SourceMark>{}) {
+            CHECK((clip.sourceIn >= mark.out || clip.sourceIn + sourceLength(clip) <= mark.in));
+        }
+    }
+    CHECK(std::any_of(after.cut.clips.begin(), after.cut.clips.end(), [](const Clip& c) { return c.source == "s2"; }));
+    // There was enough other footage, so nothing to tell.
+    for (const std::string& note : after.notes) CHECK_THAT(note, !Catch::Matchers::ContainsSubstring("must use"));
+}
+
+TEST_CASE("must-use marks put a part in the edit, even a calm one, after the opening cards", "[autoedit][marks]") {
+    Setup s;
+    s.options.studioCard = true;
+    s.options.noticeSeconds = 3.0;
+    // 12 to 16 s of s3 is a "menu" in the fixture: the editor never takes it on its own.
+    const SourceMark mark{MarkKind::Must, seconds(12.5), seconds(13.5)};
+    const auto shows = [&](const Clip& clip) {
+        if (clip.source != "s3") return false;
+        const Time in = clip.sourceIn, out = clip.sourceIn + sourceLength(clip);
+        const Time overlap = std::min(out, mark.out) - std::max(in, mark.in);
+        return overlap.ticks() * 2 >= std::min(out - in, mark.out - mark.in).ticks() && overlap.ticks() > 0;
+    };
+    const AutoEditResult before = autoEdit(s.sources, s.options);
+    REQUIRE(before.error.empty());
+    CHECK(std::none_of(before.cut.clips.begin(), before.cut.clips.end(), shows));
+
+    s.sources[2].marks = {mark};
+    const AutoEditResult after = autoEdit(s.sources, s.options);
+    INFO(after.error);
+    REQUIRE(after.error.empty());
+    REQUIRE(validateProject(s.asProject(after.cut)).empty());
+    const auto it = std::find_if(after.cut.clips.begin(), after.cut.clips.end(), shows);
+    REQUIRE(it != after.cut.clips.end());
+    // Not hidden under the notice and the studio card.
+    CHECK(it->timelineFrame >= 5 * 60);
+    // All of it is seen: a shot long enough was kept for it.
+    CHECK(it->sourceIn <= mark.in);
+    CHECK(it->sourceIn + sourceLength(*it) >= mark.out);
+    // The rest of the edit still keeps to usable footage, with nothing repeated.
+    for (const Clip& clip : after.cut.clips) {
+        if (&clip == &*it) continue;
+        const std::size_t index = static_cast<std::size_t>(std::stoi(clip.source.substr(1)) - 1);
+        CHECK(s.analyses[index].usableOver(clip.sourceIn, sourceLength(clip)));
+    }
+    for (const std::string& note : after.notes) CHECK_THAT(note, !Catch::Matchers::ContainsSubstring("must use"));
+
+    // The same with the same seed; marks never make the edit random.
+    CHECK(autoEdit(s.sources, s.options).cut == after.cut);
+}
+
+TEST_CASE("must-use parts land on the strongest shots, and the ones that cannot fit are reported", "[autoedit][marks]") {
+    Setup s;
+    // A must-use part in each capture: all should be in a minute-long edit.
+    for (std::size_t i = 0; i < s.sources.size(); ++i) {
+        const double at = 20.0 + 9.0 * static_cast<double>(i);
+        s.sources[i].marks = {{MarkKind::Must, seconds(at), seconds(at + 1.0)}};
+    }
+    const AutoEditResult some = autoEdit(s.sources, s.options);
+    REQUIRE(some.error.empty());
+    int shown = 0;
+    for (const AutoEditSource& source : s.sources) {
+        const SourceMark& mark = source.marks.front();
+        shown += std::any_of(some.cut.clips.begin(), some.cut.clips.end(), [&](const Clip& clip) {
+            return clip.source == source.id && clip.sourceIn < mark.out && mark.in < clip.sourceIn + sourceLength(clip);
+        });
+    }
+    CHECK(shown == static_cast<int>(s.sources.size()));
+    // Each was given a shot of its own that shows all of it.
+    for (const AutoEditSource& source : s.sources) {
+        const SourceMark& mark = source.marks.front();
+        CHECK(std::any_of(some.cut.clips.begin(), some.cut.clips.end(), [&](const Clip& clip) {
+            return clip.source == source.id && clip.sourceIn <= mark.in && mark.out <= clip.sourceIn + sourceLength(clip);
+        }));
+    }
+    for (const std::string& note : some.notes) CHECK_THAT(note, !Catch::Matchers::ContainsSubstring("must use"));
+
+    // Far more must-use parts than shots: as many as fit go in, and the rest are reported.
+    Setup crowded(1, 600.0);
+    crowded.options.bodySeconds = 15.0;
+    for (int i = 0; i < 60; ++i) crowded.sources[0].marks.push_back({MarkKind::Must, seconds(i * 9.0 + 1.0), seconds(i * 9.0 + 2.0)});
+    const AutoEditResult full = autoEdit(crowded.sources, crowded.options);
+    REQUIRE(full.error.empty());
+    REQUIRE(validateProject(crowded.asProject(full.cut)).empty());
+    const bool reported = std::any_of(full.notes.begin(), full.notes.end(), [](const std::string& n) {
+        return n.find("marked \"must use\" did not fit") != std::string::npos;
+    });
+    CHECK(reported);
+}
+
+TEST_CASE("a locked clip that shows a must-use part counts, and marks never move locked clips", "[autoedit][marks]") {
+    Setup s;
+    const AutoEditResult first = autoEdit(s.sources, s.options);
+    REQUIRE(first.error.empty());
+    Cut kept = first.cut;
+    Clip& locked = kept.clips[3];
+    locked.locked = true;
+    const std::size_t index = static_cast<std::size_t>(std::stoi(locked.source.substr(1)) - 1);
+    // Must-use exactly what the locked clip shows.
+    s.sources[index].marks = {{MarkKind::Must, locked.sourceIn, locked.sourceIn + sourceLength(locked)}};
+    s.options.keepLockedFrom = &kept;
+    const AutoEditResult again = autoEdit(s.sources, s.options);
+    REQUIRE(again.error.empty());
+    const auto same = std::find_if(again.cut.clips.begin(), again.cut.clips.end(), [&](const Clip& c) { return c.id == locked.id; });
+    REQUIRE(same != again.cut.clips.end());
+    CHECK(same->sourceIn == locked.sourceIn);
+    CHECK(same->timelineFrame == locked.timelineFrame);
+    // Shown by the locked clip, so not shown again elsewhere and not reported.
+    int showing = 0;
+    for (const Clip& clip : again.cut.clips) {
+        showing += clip.source == locked.source && clip.sourceIn < locked.sourceIn + sourceLength(locked) && locked.sourceIn < clip.sourceIn + sourceLength(clip);
+    }
+    CHECK(showing == 1);
+    for (const std::string& note : again.notes) CHECK_THAT(note, !Catch::Matchers::ContainsSubstring("must use"));
 }

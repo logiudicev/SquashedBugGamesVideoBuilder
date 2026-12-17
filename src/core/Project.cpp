@@ -30,6 +30,7 @@ struct Name {
 
 constexpr Name<FramingMode> kFramingModes[] = {
     {FramingMode::Fill, "fill"}, {FramingMode::BlurFit, "blur_fit"}, {FramingMode::Fit, "fit"}};
+constexpr Name<MarkKind> kMarkKinds[] = {{MarkKind::Never, "never"}, {MarkKind::Must, "must"}};
 constexpr Name<ColorOverride> kColorOverrides[] = {
     {ColorOverride::Auto, "auto"}, {ColorOverride::BT709, "bt709"}, {ColorOverride::BT601, "bt601"}};
 constexpr Name<RangeOverride> kRangeOverrides[] = {
@@ -328,6 +329,15 @@ Project readProject(const Node& root, const fs::path& baseDir) {
             source.covers.push_back({cover.number("x", 0.0, 1.0, 0.0), cover.number("y", 0.0, 1.0, 0.0),
                                      cover.number("width", 0.0, 1.0, 0.0), cover.number("height", 0.0, 1.0, 0.0)});
         });
+        item.each("marks", [&](const Node& mark) {
+            mark.requireObject();
+            SourceMark one;
+            one.kind = readEnum(mark, "kind", kMarkKinds, MarkKind::Never);
+            one.in = Time{mark.integer("in_ticks", 0, kMaxTicks)};
+            one.out = Time{mark.integer("out_ticks", 0, kMaxTicks)};
+            if (one.out <= one.in) mark.at("out_ticks").fail("must be after in_ticks");
+            source.marks.push_back(one);
+        });
         project.sources.push_back(std::move(source));
     });
     root.each("sounds", [&](const Node& item) {
@@ -608,6 +618,11 @@ std::string validateProject(const Project& project) {
                 if (!(value >= 0.0 && value <= 1.0)) return where + ".covers values must be between 0 and 1";
             }
         }
+        if (source.marks.size() > kMaxSourceMarks) return where + ".marks may hold at most " + std::to_string(kMaxSourceMarks) + " parts";
+        for (const SourceMark& mark : source.marks) {
+            if (mark.in < Time{}) return where + ".marks must not start before zero";
+            if (mark.out <= mark.in) return where + ".marks must end after they start";
+        }
     }
     if (project.moreMusic.size() > kMaxMoreMusic) return "there may be at most " + std::to_string(kMaxMoreMusic) + " songs after the first";
     if (!project.moreMusic.empty() && project.music.empty()) return "music.then needs a first song in music.file";
@@ -852,6 +867,10 @@ std::string projectToJson(const Project& project, const fs::path& baseDir) {
         for (const CoverRect& cover : source.covers) {
             covers.push_back({{"x", cover.x}, {"y", cover.y}, {"width", cover.width}, {"height", cover.height}});
         }
+        OrderedJson marks = OrderedJson::array();
+        for (const SourceMark& mark : source.marks) {
+            marks.push_back({{"kind", toText(kMarkKinds, mark.kind)}, {"in_ticks", mark.in.ticks()}, {"out_ticks", mark.out.ticks()}});
+        }
         root["sources"].push_back({{"id", source.id},
                                    {"file", relativeTo(source.file, baseDir)},
                                    {"pixel_art", source.pixelArt},
@@ -864,6 +883,8 @@ std::string projectToJson(const Project& project, const fs::path& baseDir) {
                                      {"left", source.trim.left},
                                      {"right", source.trim.right}}},
                                    {"covers", std::move(covers)}});
+        // Written only when there are marks, so ordinary files stay short.
+        if (!marks.empty()) root["sources"].back()["marks"] = std::move(marks);
     }
     root["sounds"] = OrderedJson::array();
     for (const ProjectSound& sound : project.sounds) {

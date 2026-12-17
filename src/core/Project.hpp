@@ -64,6 +64,19 @@ struct CoverRect {
 };
 inline constexpr std::size_t kMaxCovers = 8;
 
+/// A stretch of a capture marked by hand. Marks outrank the auto editor's own scores.
+enum class MarkKind {
+    Never,  ///< Keep out of every edit (a bug, a spoiler, a loading screen).
+    Must,   ///< Put in the edit (a moment that has to be seen).
+};
+struct SourceMark {
+    MarkKind kind = MarkKind::Never;
+    Time in{};
+    Time out{};
+    bool operator==(const SourceMark&) const = default;
+};
+inline constexpr std::size_t kMaxSourceMarks = 64;
+
 struct ProjectSource {
     std::string id;
     std::filesystem::path file;  ///< Absolute after loading.
@@ -73,6 +86,7 @@ struct ProjectSource {
     RangeOverride colorRange = RangeOverride::Auto;
     EdgeTrim trim;               ///< Edges to cut away (a HUD, for instance).
     std::vector<CoverRect> covers;  ///< Areas to blur out; at most kMaxCovers.
+    std::vector<SourceMark> marks;  ///< Parts never to use or always to use; at most kMaxSourceMarks.
     bool operator==(const ProjectSource&) const = default;
 };
 

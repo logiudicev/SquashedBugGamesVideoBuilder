@@ -287,6 +287,12 @@ private:
     [[nodiscard]] bool spotlightReady() const;  // not a spotlight, or one with a clip to show
     void openMarker(const std::string& moveId, const std::string& sourceId);
     void markerWindow();        // play a capture, mark a move's clip with I and O
+    // Marks on footage: parts never to use, parts that must be in the edit.
+    [[nodiscard]] bool footageMarking() const { return markerMove_ == kFootageMarker; }
+    static constexpr const char* kFootageMarker = "@footage";
+    void footageMarksButton(const std::string& sourceId);  // opens the marking window on that capture
+    void footageMarksList(const ProjectSource& source);    // the capture's marks, each with Remove
+    void footageMarksSummary();                            // "2 parts never used, 1 must be used", on the same line
     bool spotlightRemake_ = false;  // the spotlight changed: make it again once typing stops
     bool showMarker_ = false, markerFocused_ = false, markerPlaying_ = false;
     std::string markerMove_, markerSource_;

@@ -23,11 +23,13 @@ Project sample(const fs::path& dir) {
     project.effectsGainDb = 2.5;
     project.musicIn = Time{123456789};
     project.musicCredit = {true, "We're Comin' For Ya", "Vincent Renzo LoGiudice", "Titans: Blood Rage OST"};
-    project.sources.push_back({"boss", dir / "captures" / "boss fight.mp4", true, 1.08, ColorOverride::BT601, RangeOverride::Full, {}, {}});
-    project.sources.push_back({"intro", dir / "captures" / "intro.mkv", false, 1.0, ColorOverride::Auto, RangeOverride::Auto, {}, {}});
+    project.sources.push_back({"boss", dir / "captures" / "boss fight.mp4", true, 1.08, ColorOverride::BT601, RangeOverride::Full, {}, {}, {}});
+    project.sources.push_back({"intro", dir / "captures" / "intro.mkv", false, 1.0, ColorOverride::Auto, RangeOverride::Auto, {}, {}, {}});
 
     project.sources[0].trim = EdgeTrim{0.15, 0.0, 0.05, 0.02};
     project.sources[0].covers = {{0.5, 0.75, 0.25, 0.125}};
+    project.sources[0].marks = {{MarkKind::Never, Time{kTicksPerSecond * 3}, Time{kTicksPerSecond * 5 + 11}},
+                                {MarkKind::Must, Time{kTicksPerSecond * 40}, Time{kTicksPerSecond * 42}}};
 
     Cut cut;
     cut.id = "main";
@@ -90,6 +92,10 @@ TEST_CASE("a project survives saving and loading unchanged", "[project]") {
     INFO(loaded.error);
     REQUIRE(loaded.ok());
     CHECK(*loaded.project == project);
+    // Marks are written only for footage that has them.
+    const std::string marksJson = projectToJson(project, dir);
+    CHECK(marksJson.find("\"marks\"") == marksJson.rfind("\"marks\""));
+    CHECK(marksJson.find("\"kind\": \"must\"") != std::string::npos);
 
     // Every arrival animation keeps its name through a save.
     for (TextAnimation animation : {TextAnimation::Auto, TextAnimation::Fade, TextAnimation::Slam, TextAnimation::Rise,
@@ -187,11 +193,22 @@ TEST_CASE("mistakes are reported with the exact location", "[project]") {
                ContainsSubstring("expected one of: whoosh, impact, riser"));
     CHECK_THAT(errorOf(head + R"({"id":"c","source":"a","timeline_frame":0,"duration_frames":10,"ramp":{"enabled":true,"slow_at_frame":5,"slow_frames":40}})" + tail),
                ContainsSubstring("ramp.slow_frames must be between 1 and the clip's length"));
+    CHECK_THAT(errorOf(R"({"schema_version":1,"sources":[{"id":"a","file":"x.mp4","marks":[{"kind":"maybe","in_ticks":0,"out_ticks":9}]}]})"),
+               ContainsSubstring("expected one of: never, must"));
+    CHECK_THAT(errorOf(R"({"schema_version":1,"sources":[{"id":"a","file":"x.mp4","marks":[{"kind":"never","in_ticks":9,"out_ticks":9}]}]})"),
+               ContainsSubstring("sources[0].marks[0].out_ticks must be after in_ticks"));
+    CHECK_THAT(errorOf(R"({"schema_version":1,"sources":[{"id":"a","file":"x.mp4","marks":[{"kind":"must","out_ticks":9}]}]})"),
+               ContainsSubstring("sources[0].marks[0].in_ticks is missing"));
     CHECK_THAT(loadProject("/no/such/file.tbrproj").error, ContainsSubstring("cannot open"));
 
     // An invalid project built in memory is refused rather than written.
     Project broken = sample("/p");
     broken.cuts[0].clips[1].timelineFrame = 10;
+    Project badMark = sample("/p");
+    badMark.sources[1].marks = {{MarkKind::Must, Time{100}, Time{50}}};
+    CHECK_THAT(validateProject(badMark), ContainsSubstring("sources[1].marks must end after they start"));
+    badMark.sources[1].marks.assign(kMaxSourceMarks + 1, SourceMark{MarkKind::Never, Time{0}, Time{1}});
+    CHECK_THAT(validateProject(badMark), ContainsSubstring("marks may hold at most 64"));
     const auto saved = saveProject(broken, fs::temp_directory_path() / "tbr_should_not_exist.tbrproj");
     REQUIRE(saved);
     CHECK_THAT(*saved, ContainsSubstring("was not saved"));

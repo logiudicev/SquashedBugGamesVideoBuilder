@@ -300,7 +300,8 @@ void Editor::markerWindow() {
     }
     ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 44, ImGui::GetFontSize() * 34), ImGuiCond_FirstUseEver);
     const bool chapters = devlogMarking();
-    if (!ImGui::Begin(chapters ? "Mark chapters###Mark clips" : "Mark clips###Mark clips", &showMarker_)) {
+    const bool footageMarks = footageMarking();
+    if (!ImGui::Begin(chapters ? "Mark chapters###Mark clips" : footageMarks ? "Mark footage###Mark clips" : "Mark clips###Mark clips", &showMarker_)) {
         markerFocused_ = false;
         stopMarkerPlayback();
         ImGui::End();
@@ -314,6 +315,8 @@ void Editor::markerWindow() {
     if (chapters) {
         const ProjectSource* shown = project.findSource(markerSource_);
         ImGui::Text("Chapters and hook in %s", shown ? pathToUtf8(shown->file.filename()).c_str() : "(no recording)");
+    } else if (footageMarks) {
+        ImGui::TextUnformatted("Capture");
     } else {
         const std::size_t index = static_cast<std::size_t>(std::find_if(project.spotlight.moves.begin(), project.spotlight.moves.end(),
                                                                          [&](const Move& m) { return m.id == markerMove_; }) -
@@ -471,8 +474,14 @@ void Editor::markerWindow() {
                                     IM_COL32(230, 80, 60, 255));
             }
         }
+        if (footageMarks) {
+            for (const SourceMark& mark : source->marks) {
+                const ImU32 color = mark.kind == MarkKind::Never ? IM_COL32(220, 60, 50, 255) : IM_COL32(70, 200, 110, 255);
+                draw->AddRectFilled(ImVec2(x(mark.in), p0.y), ImVec2(std::max(x(mark.out), x(mark.in) + 2.0f), p0.y + height), color);
+            }
+        }
         for (const Move& move : project.spotlight.moves) {
-            if (chapters) break;
+            if (chapters || footageMarks) break;
             for (const MoveInstance& instance : move.instances) {
                 if (instance.source != source->id) continue;
                 const ImU32 color = &move == target ? IM_COL32(230, 80, 60, 255) : IM_COL32(120, 120, 130, 255);
@@ -491,8 +500,9 @@ void Editor::markerWindow() {
             stopMarkerPlayback();
         }
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip(chapters ? "Red: chapters. Blue: the hook. Yellow: what is marked."
-                                       : "Red: this move's clips. Gray: other moves'. Yellow: what is marked.");
+            ImGui::SetTooltip(chapters       ? "Red: chapters. Blue: the hook. Yellow: what is marked."
+                              : footageMarks ? "Red: never used. Green: must be used. Yellow: what is marked."
+                                             : "Red: this move's clips. Gray: other moves'. Yellow: what is marked.");
         }
     }
 
@@ -520,7 +530,25 @@ void Editor::markerWindow() {
         markOut_ = now;
         if (markIn_ && *markIn_ >= now) markIn_.reset();
     };
-    const bool canAdd = (target || chapters) && markIn_ && markOut_ && *markOut_ > *markIn_;
+    const bool canAdd = (target || chapters || footageMarks) && markIn_ && markOut_ && *markOut_ > *markIn_;
+    // Footage: the marked part becomes a never-use or must-use mark. A new mark
+    // replaces whatever older marks it overlaps, so a part can be re-marked.
+    const auto addMark = [&](MarkKind kind) {
+        if (!markIn_ || !markOut_ || *markOut_ <= *markIn_) return;
+        std::vector<SourceMark> marks;
+        for (const SourceMark& mark : source->marks) {
+            if (mark.out <= *markIn_ || *markOut_ <= mark.in) marks.push_back(mark);
+        }
+        if (marks.size() >= kMaxSourceMarks) {
+            status("A capture can have at most " + std::to_string(kMaxSourceMarks) + " marks.", true);
+            return;
+        }
+        marks.push_back({kind, *markIn_, *markOut_});
+        session_.setSourceMarks(source->id, marks);
+        status(std::format("{}: {} - {}", kind == MarkKind::Never ? "Never used" : "Must be used", clock(*markIn_), clock(*markOut_)));
+        markIn_.reset();
+        markOut_.reset();
+    };
     // A dev log: C puts a chapter where the recording is, and its title is typed next.
     const auto addChapter = [&] {
         DevLog log = project.devlog;
@@ -572,7 +600,9 @@ void Editor::markerWindow() {
         if (ImGui::IsKeyPressed(ImGuiKey_I, false)) markIn();
         if (ImGui::IsKeyPressed(ImGuiKey_O, false)) markOut();
         if (chapters && ImGui::IsKeyPressed(ImGuiKey_C, false)) addChapter();
-        if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) add();
+        if (footageMarks && ImGui::IsKeyPressed(ImGuiKey_N, false)) addMark(MarkKind::Never);
+        if (footageMarks && ImGui::IsKeyPressed(ImGuiKey_M, false)) addMark(MarkKind::Must);
+        if (!footageMarks && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))) add();
     }
     if (ImGui::Button(markerPlaying_ ? "Pause##marker" : "Play##marker", ImVec2(ImGui::GetFontSize() * 4.5f, 0))) togglePlay();
     ImGui::SameLine();
@@ -583,7 +613,15 @@ void Editor::markerWindow() {
     if (ImGui::Button("Mark out (O)")) markOut();
     ImGui::SameLine();
     ImGui::BeginDisabled(!canAdd);
-    if (ImGui::Button(chapters ? "Use as the hook (Enter)" : "Add to the move (Enter)")) add();
+    if (footageMarks) {
+        if (ImGui::Button("Never use (N)")) addMark(MarkKind::Never);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Keeps this part out of every automatic edit:\na bug, a spoiler, a loading screen.");
+        ImGui::SameLine();
+        if (ImGui::Button("Must use (M)")) addMark(MarkKind::Must);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Puts this part in the automatic edit, on one of its strongest moments.");
+    } else if (ImGui::Button(chapters ? "Use as the hook (Enter)" : "Add to the move (Enter)")) {
+        add();
+    }
     ImGui::EndDisabled();
     if (chapters) {
         ImGui::SameLine();
@@ -612,12 +650,69 @@ void Editor::markerWindow() {
         }
     } else if (chapters) {
         ImGui::TextDisabled("Space plays, the arrows step (Shift: ten frames). C adds a chapter here; I and O mark the opening hook.");
+    } else if (footageMarks) {
+        ImGui::TextDisabled("Space plays, the arrows step (Shift: ten frames). I and O mark a part; N never uses it, M must use it.");
     } else if (!target) {
         ImGui::TextColored(kHintColor, "Choose the move these clips show.");
     } else {
         ImGui::TextDisabled("Space plays, the arrows step a frame (Shift: ten), I marks where the move starts, O where it ends.");
     }
+    if (footageMarks) footageMarksList(*source);
     ImGui::End();
+}
+
+void Editor::footageMarksButton(const std::string& sourceId) {
+    if (ImGui::Button("Mark footage...")) openMarker(kFootageMarker, sourceId);
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Play a capture and mark parts the automatic edit must never use\n(a bug, a spoiler) or must always use (a moment that has to be seen).");
+    }
+}
+
+void Editor::footageMarksSummary() {
+    int never = 0, must = 0;
+    for (const ProjectSource& source : session_.project().sources) {
+        for (const SourceMark& mark : source.marks) (mark.kind == MarkKind::Never ? never : must) += 1;
+    }
+    if (never + must == 0) return;
+    ImGui::SameLine();
+    std::string text;
+    if (never > 0) text = std::to_string(never) + (never == 1 ? " part never used" : " parts never used");
+    if (must > 0) text += (text.empty() ? "" : ", ") + std::to_string(must) + " must be used";
+    ImGui::TextDisabled("%s", text.c_str());
+}
+
+void Editor::footageMarksList(const ProjectSource& source) {
+    if (source.marks.empty()) {
+        ImGui::TextDisabled("No marks on this capture: the automatic edit picks by action alone.");
+        return;
+    }
+    std::optional<std::size_t> remove;
+    for (std::size_t i = 0; i < source.marks.size(); ++i) {
+        const SourceMark& mark = source.marks[i];
+        ImGui::PushID(static_cast<int>(i));
+        ImGui::TextColored(mark.kind == MarkKind::Never ? ImVec4(0.95f, 0.45f, 0.4f, 1.0f) : ImVec4(0.4f, 0.85f, 0.5f, 1.0f), "%s",
+                           mark.kind == MarkKind::Never ? "Never use" : "Must use");
+        ImGui::SameLine();
+        ImGui::Text("%s - %s", clock(mark.in).c_str(), clock(mark.out).c_str());
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Go")) {
+            if (showMarker_ && markerSource_ == source.id) {
+                markerSeekTo_ = mark.in;
+            } else {
+                openMarker(kFootageMarker, source.id);
+                markerSeekTo_ = mark.in;
+            }
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Show this part in the marking window.");
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Remove")) remove = i;
+        ImGui::PopID();
+    }
+    if (remove) {
+        std::vector<SourceMark> marks = source.marks;
+        marks.erase(marks.begin() + static_cast<std::ptrdiff_t>(*remove));
+        session_.setSourceMarks(source.id, marks);
+    }
 }
 
 void Editor::moreMusicEditor() {

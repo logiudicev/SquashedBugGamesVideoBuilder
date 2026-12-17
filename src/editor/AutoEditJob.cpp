@@ -122,7 +122,7 @@ AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
             return result;
         }
         analyses.push_back(std::make_unique<analysis::FootageAnalysis>(std::move(*analyzed.analysis)));
-        sources.push_back({source.id, analyses.back().get()});
+        sources.push_back({source.id, analyses.back().get(), source.marks});
     }
 
     AutoEditOptions edit;
@@ -199,7 +199,7 @@ AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
         look.seed = edit.seed;
         look.frameRate = edit.frameRate;
         look.recordingFile = source->file;
-        const AutoEditSource recording{recordingId, nullptr};
+        const AutoEditSource recording{recordingId, nullptr, {}};
         DevLogResult made = devlogEdit(project.devlog, levels, recording, sources, look);
         if (!made.error.empty()) {
             result.error = made.error;

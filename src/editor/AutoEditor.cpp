@@ -349,6 +349,40 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
             }
         }
     }
+    // --- hand marks -----------------------------------------------------------------------
+    // A shot "shows" a must-use part when it covers at least half of the part,
+    // or half of the shot is the part (for parts longer than any shot).
+    struct MustPart {
+        std::size_t source;
+        Time in, out;
+        bool shown = false;
+    };
+    std::vector<MustPart> must;
+    for (std::size_t s = 0; s < sources.size(); ++s) {
+        for (const SourceMark& mark : sources[s].marks) {
+            if (mark.kind == MarkKind::Must && mark.out > mark.in) must.push_back({s, mark.in, mark.out});
+        }
+    }
+    // How much of a part a shot shows: 1 when all of it (or the shot is all part).
+    const auto coverage = [](const MustPart& part, Time in, Time out) {
+        const Time overlap = std::min(out, part.out) - std::max(in, part.in);
+        const Time most = std::min(out - in, part.out - part.in);
+        return overlap.ticks() > 0 && most.ticks() > 0 ? std::min(1.0, static_cast<double>(overlap.ticks()) / static_cast<double>(most.ticks())) : 0.0;
+    };
+    const auto showsPart = [&](const MustPart& part, Time in, Time out) { return coverage(part, in, out) >= 0.5; };
+    const auto markShown = [&](std::size_t s, Time in, Time out) {
+        for (MustPart& part : must) {
+            if (part.source == s && showsPart(part, in, out)) part.shown = true;
+        }
+    };
+    for (const UsedRange& range : used) markShown(range.source, range.start, range.end);
+    // About how long the opening cards (content notice, studio card) cover the picture.
+    const auto coveredUntil = static_cast<std::int64_t>(
+        rate.perSecond() * (options.profile == PacingProfile::Trailer ? std::max(options.noticeSeconds, 0.0) + (options.studioCard ? 1.9 : 0.0) : 0.0));
+    const auto neverUse = [&](std::size_t s, Time in, Time out) {
+        return std::any_of(sources[s].marks.begin(), sources[s].marks.end(),
+                           [&](const SourceMark& mark) { return mark.kind == MarkKind::Never && mark.in < out && in < mark.out; });
+    };
     // --- fill the slots -----------------------------------------------------------------
     // Every shot takes the most action-packed footage still unused. The most
     // demanding shots choose first, so the very best moments land on the
@@ -377,6 +411,38 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
         }
     }
 
+    // Each must-use part gets a shot of its own, reserved before any footage is
+    // chosen: the strongest shot long enough to show all of it (else the longest
+    // there is), so a two-second moment is not reduced to a blink.
+    std::vector<int> reserved(slots.size(), -1);  // the must-use part each slot is kept for
+    {
+        std::vector<std::size_t> parts;
+        for (std::size_t p = 0; p < must.size(); ++p) {
+            if (!must[p].shown) parts.push_back(p);
+        }
+        std::stable_sort(parts.begin(), parts.end(), [&](std::size_t a, std::size_t b) { return must[a].out - must[a].in > must[b].out - must[b].in; });
+        for (const std::size_t p : parts) {
+            const Time needed = must[p].out - must[p].in;
+            int best = -1;
+            Time bestLength{};
+            bool bestFits = false;
+            for (std::size_t i = 0; i < slots.size(); ++i) {
+                if (slots[i].locked >= 0 || reserved[i] >= 0 || slots[i].start < coveredUntil) continue;
+                const std::int64_t frames = slots[i].end - slots[i].start;
+                const Time length = sourceSpan(rate, frames, ramps[i], frames);
+                const bool fits = length >= needed;
+                const bool better = best < 0 || (fits && !bestFits) ||
+                                    (fits == bestFits && (fits ? want[i] > want[static_cast<std::size_t>(best)] : length > bestLength));
+                if (better) {
+                    best = static_cast<int>(i);
+                    bestLength = length;
+                    bestFits = fits;
+                }
+            }
+            if (best >= 0) reserved[static_cast<std::size_t>(best)] = static_cast<int>(p);
+        }
+    }
+
     std::vector<Clip> filled(slots.size());
     std::vector<int> slotSource(slots.size(), -1);
     int unfilled = 0;
@@ -393,28 +459,61 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
         double bestScore = -1e9, bestAction = 0;
         std::size_t bestSource = sources.size();
         Time bestIn{};
+        // A must-use part is wasted under the opening cards, which cover the picture.
+        const bool hidden = slot.start < coveredUntil;
+        // The part this shot is kept for; when it no longer fits anywhere, any shot may still take it.
+        const int keptFor = reserved[index];
+        reserved[index] = -1;  // used now, whether or not the part fits here
+        const auto wants = [&](std::size_t p) {
+            return !must[p].shown && (keptFor >= 0 ? static_cast<int>(p) == keptFor
+                                                   : std::find(reserved.begin(), reserved.end(), static_cast<int>(p)) == reserved.end());
+        };
+        // `onMust`: how much of a wanted must-use part this shot would show (0: none).
+        const auto consider = [&](std::size_t s, Time in, double onMust) {
+            const bool marked = onMust >= 0.5 && !hidden;
+            const FootageAnalysis& footage = *sources[s].analysis;
+            if (neverUse(s, in, in + length) || overlaps(used, s, in, in + length)) return;
+            // A must-use part goes in even where the footage looks unusable (calm, a menu).
+            if (!marked && !footage.usableOver(in, length)) return;
+            const std::size_t firstWindow = footage.windowAt(in), lastWindow = footage.windowAt(in + length - Time{1});
+            double sum = 0;
+            for (std::size_t w = firstWindow; w <= lastWindow; ++w) sum += footage.windows[w].intensity;
+            const double mean = sum / static_cast<double>(lastWindow - firstWindow + 1);
+            const double atPeak = footage.windows[footage.windowAt(in + lead)].intensity;
+            const double shotAction = (0.5 * mean + 0.5 * atPeak) / topIntensity;
+            double score = shotAction;
+            if (marked) score += 10.0 * onMust;  // marks outrank scores; showing all of the part beats showing some
+            // Prefer not to show the same capture twice in a row, when the action is about equal.
+            if (index > 0 && slotSource[index - 1] == static_cast<int>(s)) score -= 0.05;
+            if (index + 1 < slots.size() && slotSource[index + 1] == static_cast<int>(s)) score -= 0.05;
+            score += random.range(0.0, 0.06);  // the seed's say in the matter
+            if (score > bestScore) {
+                bestScore = score;
+                bestAction = shotAction;
+                bestSource = s;
+                bestIn = in;
+            }
+        };
         for (std::size_t s = 0; s < sources.size(); ++s) {
             if (!sources[s].analysis) continue;
             const FootageAnalysis& footage = *sources[s].analysis;
-            if (footage.windows.empty() || footage.windowLength <= Time{}) continue;
+            if (footage.windows.empty() || footage.windowLength <= Time{} || length > footage.duration()) continue;
             for (Time in{}; in + length <= footage.duration(); in = in + footage.windowLength) {
-                if (!footage.usableOver(in, length) || overlaps(used, s, in, in + length)) continue;
-                const std::size_t firstWindow = footage.windowAt(in), lastWindow = footage.windowAt(in + length - Time{1});
-                double sum = 0;
-                for (std::size_t w = firstWindow; w <= lastWindow; ++w) sum += footage.windows[w].intensity;
-                const double mean = sum / static_cast<double>(lastWindow - firstWindow + 1);
-                const double atPeak = footage.windows[footage.windowAt(in + lead)].intensity;
-                const double shotAction = (0.5 * mean + 0.5 * atPeak) / topIntensity;
-                double score = shotAction;
-                // Prefer not to show the same capture twice in a row, when the action is about equal.
-                if (index > 0 && slotSource[index - 1] == static_cast<int>(s)) score -= 0.05;
-                if (index + 1 < slots.size() && slotSource[index + 1] == static_cast<int>(s)) score -= 0.05;
-                score += random.range(0.0, 0.06);  // the seed's say in the matter
-                if (score > bestScore) {
-                    bestScore = score;
-                    bestAction = shotAction;
-                    bestSource = s;
-                    bestIn = in;
+                double onMust = 0.0;
+                for (std::size_t p = 0; p < must.size(); ++p) {
+                    if (wants(p) && must[p].source == s) onMust = std::max(onMust, coverage(must[p], in, in + length));
+                }
+                consider(s, in, onMust);
+            }
+            // Must-use parts also get shots placed right on them, not just on the window grid:
+            // starting with the part, and with the part's middle at the shot's peak.
+            for (std::size_t p = 0; p < must.size(); ++p) {
+                const MustPart& part = must[p];
+                if (hidden || !wants(p) || part.source != s) continue;
+                const Time latest = footage.duration() - length;
+                for (const Time in : {part.in, part.in + Time{(part.out - part.in).ticks() / 2} - lead}) {
+                    const Time at = std::clamp(in, Time{}, latest);
+                    if (showsPart(part, at, at + length)) consider(s, at, coverage(part, at, at + length));
                 }
             }
         }
@@ -423,6 +522,7 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
             continue;
         }
         used.push_back({bestSource, bestIn, bestIn + length});
+        markShown(bestSource, bestIn, bestIn + length);
         slotSource[index] = static_cast<int>(bestSource);
         action[index] = bestAction;
 
@@ -468,6 +568,10 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
     if (result.cut.clips.empty()) {
         result.error = "there is not enough usable footage for even one shot";
         return result;
+    }
+    if (const auto missed = std::count_if(must.begin(), must.end(), [](const MustPart& p) { return !p.shown; }); missed > 0) {
+        result.notes.push_back(std::to_string(missed) + (missed == 1 ? " part" : " parts") +
+                               " marked \"must use\" did not fit. Make the edit longer, or mark fewer parts.");
     }
     if (unfilled > 0) {
         result.notes.push_back("There was not enough usable footage for " + std::to_string(unfilled) +

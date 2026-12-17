@@ -75,6 +75,8 @@ public:
     RelinkResult relink(const std::vector<std::filesystem::path>& folders);
     /// Sets the areas to blur out on one capture, or on all when `sourceId` is empty.
     bool setSourceCovers(const std::string& sourceId, const std::vector<CoverRect>& covers, bool coalesce = false);
+    /// Replaces a capture's never-use and must-use marks (kept in time order).
+    bool setSourceMarks(const std::string& sourceId, std::vector<SourceMark> marks);
 
     /// Adds a clip at the end of the cut and returns its id.
     std::string appendClip(const std::string& sourceId, Time sourceIn, std::int64_t durationFrames);

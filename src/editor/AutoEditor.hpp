@@ -30,6 +30,9 @@ inline constexpr double kTallZoom = 2.2;
 struct AutoEditSource {
     std::string id;                       ///< The project source id.
     const analysis::FootageAnalysis* analysis = nullptr;
+    /// Hand marks: never-use parts are left out; must-use parts are put in
+    /// first, on the strongest moments of the music, even if they look calm.
+    std::vector<SourceMark> marks;
 };
 
 struct AutoEditOptions {
