@@ -38,7 +38,16 @@ struct MovieSettings {
     /// Force a specific encoder by FFmpeg name, e.g. "h264_nvenc". Empty picks
     /// libx264 when present and the best available hardware encoder otherwise.
     std::string encoderName;
+    /// The length of the finished movie in seconds, when known. With it,
+    /// create() checks that the disk has room for about that much movie and
+    /// refuses to start otherwise. 0 skips the check.
+    double expectedSeconds = 0.0;
 };
+
+/// A generous estimate of the file size, in bytes, of `seconds` of movie with
+/// these settings: high enough that a movie rarely ends up larger, so a disk
+/// that passes the check does not fill up partway through.
+[[nodiscard]] std::int64_t estimatedMovieBytes(const MovieSettings& settings, double seconds);
 
 class MovieWriter {
 public:

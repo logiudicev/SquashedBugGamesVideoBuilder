@@ -492,3 +492,84 @@ TEST_CASE("a whole picture gets soft edges; a cut-out is recognized", "[media]")
     CHECK(image.at(10, 10)[3] == 255);
     CHECK(image.at(50, 30)[0] == 255);      // color is kept
 }
+
+TEST_CASE("Size estimate matches the known rates and stays above real files", "[media]") {
+    MovieSettings hd;
+    hd.width = 1920;
+    hd.height = 1080;
+    hd.frameRate = rates::fps60;
+    // About 37 Mbit/s plus sound: a minute is roughly 290 MB.
+    const double h264 = static_cast<double>(estimatedMovieBytes(hd, 60.0));
+    CHECK(h264 > 270e6);
+    CHECK(h264 < 310e6);
+    hd.maxBitRate = 8'000'000;
+    CHECK(estimatedMovieBytes(hd, 60.0) < 70'000'000);
+    hd.maxBitRate = 0;
+    hd.format = MovieFormat::ProResMov;
+    hd.frameRate = Rate{30000, 1001};
+    // ProRes 422 HQ at 1080p29.97 is nominally 220 Mbit/s: 1.65 GB a minute.
+    const double prores = static_cast<double>(estimatedMovieBytes(hd, 60.0));
+    CHECK(prores > 1.8e9);
+    CHECK(prores < 2.2e9);
+    CHECK(estimatedMovieBytes(hd, 0.0) == 0);
+
+    // Real files stay under the estimate: textured pictures that move, at a
+    // real output size and the default quality of each format.
+    constexpr int w = 1280, h = 720;
+    Image grain(w, h);
+    std::uint32_t state = 3;
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) grain.at(x, y)[0] = static_cast<std::uint8_t>((noise(state) + 0.5f) * 40.0f);
+    }
+    TempDir dir;
+    for (MovieFormat format : {MovieFormat::H264Mp4, MovieFormat::ProResMov}) {
+        const fs::path file = dir.path / (format == MovieFormat::ProResMov ? "size.mov" : "size.mp4");
+        MovieSettings settings = smallMovie(format, rates::fps30);
+        settings.width = w;
+        settings.height = h;
+        settings.quality = 0;
+        settings.speed = EncodeSpeed::Master;
+        std::string error;
+        auto writer = MovieWriter::create(file, settings, error);
+        INFO(error);
+        REQUIRE(writer);
+        for (int i = 0; i < 30; ++i) {
+            Image picture = testPicture(i, w, h);
+            for (int y = 0; y < h; ++y) {
+                for (int x = 0; x < w; ++x) {
+                    std::uint8_t* p = picture.at(x, y);
+                    const int g = grain.at((x + i * 7) % w, y)[0] - 20;
+                    for (int c = 0; c < 3; ++c) p[c] = static_cast<std::uint8_t>(std::clamp(p[c] + g, 0, 255));
+                }
+            }
+            REQUIRE(writer->writeVideo(picture));
+            REQUIRE(writer->writeAudio(std::vector<float>(1600 * 2, 0.0f)));
+        }
+        REQUIRE(writer->finish());
+        INFO(file.filename().string());
+        CHECK(static_cast<std::int64_t>(fs::file_size(file)) < estimatedMovieBytes(settings, 1.0));
+    }
+}
+
+TEST_CASE("A movie too large for the disk is refused before anything is written", "[media]") {
+    TempDir dir;
+    const fs::path file = dir.path / "huge.mp4";
+    MovieSettings settings = smallMovie(MovieFormat::H264Mp4, rates::fps30);
+    settings.width = 3840;
+    settings.height = 2160;
+    // A thousand years of 4K: more than any disk holds.
+    settings.expectedSeconds = 1000.0 * 365 * 24 * 3600;
+    std::string error;
+    auto writer = MovieWriter::create(file, settings, error);
+    CHECK_FALSE(writer);
+    CHECK(error.find("not enough free disk space") != std::string::npos);
+    CHECK(error.find(" GB and ") != std::string::npos);
+    CHECK_FALSE(fs::exists(file));
+    CHECK_FALSE(fs::exists(fs::path(file) += ".part"));
+
+    // A normal length passes the check.
+    settings.expectedSeconds = 1.0;
+    writer = MovieWriter::create(file, settings, error);
+    INFO(error);
+    CHECK(writer);
+}

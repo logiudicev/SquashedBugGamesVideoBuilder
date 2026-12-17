@@ -310,7 +310,7 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 | FR-7.4 | Optional archive format: MOV, ProRes 422 HQ, PCM audio, for handing to an editor or re-encoding later. | Done |
 | FR-7.5 | Batch export: any set of cuts and formats queued in one go, with progress, time remaining and cancel. A failed item does not stop the queue. | Done: each export is a separate background process |
 | FR-7.6 | Command line: one command (`tbr_studio make <files> -o <folder>`) goes from captures and a song to every format plus the thumbnail, with `--presets`, `--4k`, `--seed`, `--profile`. Exit code is non-zero on any failure, and one failed format does not stop the others. | Done |
-| FR-7.7 | Output is written to a temporary name and renamed when complete and verified, so a partial file is never mistaken for a finished one. Free disk space is checked first. | Atomic write done; disk-space check M7 |
+| FR-7.7 | Output is written to a temporary name and renamed when complete and verified, so a partial file is never mistaken for a finished one. Free disk space is checked first. | Done: an export or a proxy that the drive has no room for stops before it starts, saying how much it needs and how much is free |
 | FR-7.8 | File names follow a pattern, default `TBR_<cut>_<format>_<fps>fps_v<nn>.mp4`. Existing files are never overwritten without asking. | Done: a new version number is used instead |
 | FR-7.9 | An export report (JSON) beside each file: project, cut, seed, program version, format and encoder, duration, measured loudness and peak, warnings. | Done |
 | FR-7.10 | Poster frame export (PNG) from any frame, at any format, for thumbnails. | Done: **Save this frame** in the Export panel, and `render --still N` |
