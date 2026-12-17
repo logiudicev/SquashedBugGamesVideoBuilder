@@ -655,6 +655,12 @@ reports a warning and exports will use the GPU vendor's encoder.
 example `--backend opengl` or `--backend vulkan`. On Linux, the Vulkan backend
 needs a working Vulkan driver (`vulkaninfo` from `vulkan-tools` should list your GPU).
 
+**An export fails with "not enough free disk space".** Before writing a movie, the
+program works out the most it is likely to take (about 37 Mbit/s for 1080p at 60
+frames per second in H.264, about 260 Mbit/s for ProRes) and stops if the drive has
+less free. Free some space, or press **Change...** next to "To:" in the Export
+section to write to another drive.
+
 **Changing library versions.** Versions are pinned by `"builtin-baseline"` in
 `vcpkg.json`, a vcpkg commit. To move every library forward together, run
 `vcpkg x-update-baseline` in the project folder and rebuild. The two Dear ImGui

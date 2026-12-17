@@ -39,7 +39,9 @@ std::string transcode(const TranscodeOptions& options, TranscodeReport& report) 
     const std::int64_t frameCount = duration > Time{} ? rate.indexAt(duration - Time{1}) + 1 : 0;
     if (frameCount <= 0) return pathToUtf8(options.input) + ": the video has no duration";
 
-    std::unique_ptr<MovieWriter> writer = MovieWriter::create(options.output, options.movie, error);
+    MovieSettings movie = options.movie;
+    movie.expectedSeconds = static_cast<double>(frameCount) / rate.perSecond();
+    std::unique_ptr<MovieWriter> writer = MovieWriter::create(options.output, movie, error);
     if (!writer) return error;
     report.videoEncoder = writer->videoEncoderName();
 

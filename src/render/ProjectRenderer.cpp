@@ -2054,6 +2054,7 @@ std::string renderCut(const Project& project, const BrandConfig& brand, const st
     settings.width = options.preset.width;
     settings.height = options.preset.height;
     settings.frameRate = project.frameRate;
+    settings.expectedSeconds = static_cast<double>(last - first) / project.frameRate.perSecond();
     std::string error;
     std::unique_ptr<media::MovieWriter> writer = media::MovieWriter::create(output, settings, error);
     if (!writer) return error;

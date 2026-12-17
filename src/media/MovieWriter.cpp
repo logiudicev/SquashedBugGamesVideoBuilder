@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <system_error>
 #include <thread>
@@ -28,7 +29,42 @@ void set(AVCodecContext* codec, const char* key, const char* value) {
     av_opt_set(codec->priv_data, key, value, 0);
 }
 
+std::string sizeText(std::int64_t bytes) {
+    char text[32];
+    const double gb = static_cast<double>(bytes) / 1e9;
+    if (gb < 1.0) {
+        std::snprintf(text, sizeof text, "%.0f MB", static_cast<double>(bytes) / 1e6);
+    } else {
+        std::snprintf(text, sizeof text, gb < 10.0 ? "%.1f GB" : "%.0f GB", gb);
+    }
+    return text;
+}
+
 }  // namespace
+
+std::int64_t estimatedMovieBytes(const MovieSettings& settings, double seconds) {
+    if (seconds <= 0.0) return 0;
+    const double pixelsPerSecond =
+        static_cast<double>(settings.width) * settings.height * settings.frameRate.perSecond();
+    double videoBits = 0.0;
+    if (settings.format == MovieFormat::ProResMov) {
+        // ProRes 422 HQ is nominally 220 Mbit/s for 1080p at 29.97 frames per
+        // second (3.5 bits per pixel); grainy pictures measure up to about 4.2.
+        videoBits = pixelsPerSecond * 4.3;
+    } else {
+        // Constant-quality H.264 depends on the picture. Fast gameplay at the
+        // master quality stays under about 0.3 bits per pixel (37 Mbit/s for
+        // 1080p60); a peak bit rate caps it.
+        videoBits = pixelsPerSecond * 0.3;
+        if (settings.maxBitRate > 0) videoBits = std::min(videoBits, static_cast<double>(settings.maxBitRate));
+    }
+    // 24-bit stereo PCM at 48 kHz in a MOV, 320 kbit/s AAC in an MP4.
+    const double audioBits = !settings.audio ? 0.0
+                             : settings.format == MovieFormat::ProResMov ? 48000.0 * 2 * 24
+                                                                         : 320000.0;
+    // A few percent for the container, and a megabyte for the index and headers.
+    return static_cast<std::int64_t>((videoBits + audioBits) / 8.0 * seconds * 1.03) + 1'000'000;
+}
 
 void MovieWriter::fail(const std::string& what, int code) {
     if (error_.empty()) error_ = pathToUtf8(finalFile_) + ": " + what + (code != 0 ? ": " + errorText(code) : "");
@@ -43,6 +79,20 @@ std::unique_ptr<MovieWriter> MovieWriter::create(const std::filesystem::path& fi
     if (!settings.frameRate.exact()) {
         error = "the output frame rate cannot be represented exactly";
         return nullptr;
+    }
+    if (settings.expectedSeconds > 0.0) {
+        std::filesystem::path folder = file.parent_path();
+        if (folder.empty()) folder = ".";
+        std::error_code ec;
+        const std::filesystem::space_info space = std::filesystem::space(folder, ec);
+        const std::int64_t needed = estimatedMovieBytes(settings, settings.expectedSeconds);
+        // A disk that cannot be asked is not a reason to refuse.
+        if (!ec && space.available < static_cast<std::uintmax_t>(needed)) {
+            error = "not enough free disk space in " + pathToUtf8(folder) + ": this export needs up to about " +
+                    sizeText(needed) + " and " + sizeText(static_cast<std::int64_t>(space.available)) +
+                    " is free. Free some space or export to another drive";
+            return nullptr;
+        }
     }
     std::unique_ptr<MovieWriter> writer(new MovieWriter());
     writer->settings_ = settings;
