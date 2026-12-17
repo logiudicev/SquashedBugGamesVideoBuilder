@@ -152,6 +152,7 @@ add_library(tbr_core STATIC
   src/core/VideoDescription.cpp
   src/core/VideoDescription.hpp
   src/core/SpotlightText.hpp
+  src/core/TextMotion.hpp
   src/core/Project.hpp
   src/core/Time.hpp)
 target_include_directories(tbr_core PUBLIC src "${CMAKE_BINARY_DIR}/generated")
@@ -390,6 +391,7 @@ if(TBR_BUILD_TESTS)
     tests/test_sound_design.cpp
     tests/test_speed_ramp.cpp
     tests/test_text.cpp
+    tests/test_text_motion.cpp
     tests/test_time.cpp)
   target_link_libraries(tbr_tests PRIVATE tbr_core tbr_media tbr_graphics tbr_audio tbr_analysis tbr_autoedit tbr_warnings Catch2::Catch2WithMain)
   target_compile_definitions(tbr_tests PRIVATE TBR_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")

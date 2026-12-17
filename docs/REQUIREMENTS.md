@@ -248,7 +248,7 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 | FR-2.5 | Bundled fonts, all SIL Open Font License: Anton, Bebas Neue, Cinzel, Oswald (display); fourteen brutal display faces (Metal Mania, New Rocker, Pirata One, Nosifer, Rubik Wet Paint, Butcherman, Eater, Creepster, Protest Revolution, Road Rage, Rubik Distressed, Rubik Dirt, Rubik Glitch, Black Ops One); Montserrat (callouts); Inter (interface). Bundled fonts are offered in a list in the Brand tab; any other TTF or OTF can be chosen. | Done |
 | FR-2.6 | Logos: PNG with alpha. Animated logos: video with alpha (WebM VP9, ProRes 4444). | PNG done; animated M5 |
 | FR-2.7 | Text rendering: FreeType at exact output size, HarfBuzz shaping and kerning, tracking, fill, outline, soft shadow, sub-pixel positioning. | Done |
-| FR-2.8 | Text animations: slam with shake, glitch reveal, wipe, fade, per-letter stagger; each with an eased curve and a duration in beats or frames. | Slam, rise, fade, glitch reveal and wipe done; per-letter stagger not yet |
+| FR-2.8 | Text animations: slam with shake, glitch reveal, wipe, fade, per-letter stagger; each with an eased curve and a duration in beats or frames. | Done: slam, rise, fade, glitch reveal, wipe and letter by letter (each letter rises into place after the one before; a long line starts its letters closer together so the arrival stays about a second) |
 | FR-2.9 | Cards: optional intro sting (studio logo, optional rating or content notice), feature callouts mid-roll, end card (game logo, call to action, badges, legal line) held over the music's tail. | End card (on a blurred frame of the footage, animated), callouts and a music credit done; intro sting not yet |
 
 ### FR-3 Footage analysis

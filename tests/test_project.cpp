@@ -91,6 +91,19 @@ TEST_CASE("a project survives saving and loading unchanged", "[project]") {
     REQUIRE(loaded.ok());
     CHECK(*loaded.project == project);
 
+    // Every arrival animation keeps its name through a save.
+    for (TextAnimation animation : {TextAnimation::Auto, TextAnimation::Fade, TextAnimation::Slam, TextAnimation::Rise,
+                                    TextAnimation::Glitch, TextAnimation::Wipe, TextAnimation::Letters}) {
+        Project changed = project;
+        changed.cuts.front().overlays.front().animation = animation;
+        const ProjectLoadResult again = parseProject(projectToJson(changed, dir), dir);
+        INFO(again.error);
+        REQUIRE(again.ok());
+        CHECK(again.project->cuts.front().overlays.front().animation == animation);
+    }
+    CHECK_THAT(errorOf(R"({"schema_version":1,"cuts":[{"id":"m","overlays":[{"id":"o","text":"A","animation":"letter","timeline_frame":0,"duration_frames":5}]}]})"),
+               ContainsSubstring("animation"));
+
     // Paths are stored relative to the project file, so the folder can be moved.
     const std::string text = projectToJson(project, dir);
     CHECK_THAT(text, ContainsSubstring("\"captures/boss fight.mp4\""));

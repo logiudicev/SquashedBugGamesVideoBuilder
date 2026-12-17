@@ -1466,7 +1466,7 @@ void Editor::overlayInspector(const Overlay& original) {
         }
     }
     int animation = static_cast<int>(overlay.animation);
-    if (ImGui::Combo("Arrives", &animation, "Automatic (by style)\0Fade\0Slam\0Rise\0Glitch\0Wipe\0")) {
+    if (ImGui::Combo("Arrives", &animation, "Automatic (by style)\0Fade\0Slam\0Rise\0Glitch\0Wipe\0Letter by letter\0")) {
         overlay.animation = static_cast<TextAnimation>(animation);
         changed = true;
     }
