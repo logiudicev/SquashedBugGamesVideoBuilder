@@ -46,7 +46,16 @@ public:
     /// The cut being edited. A project always has at least one.
     [[nodiscard]] const Cut& cut() const { return project_.cuts[cutIndex_]; }
     [[nodiscard]] std::size_t cutIndex() const { return cutIndex_; }
+    /// Shows another cut. Not an undo step and not a change to the project.
     void selectCut(std::size_t index);
+    /// Adds a cut and shows it: a copy of the one shown, or an empty one that
+    /// starts as the same kind of edit. `kind` and `seconds` (when >= 0) set
+    /// the kind and length of edit it will be. Returns its id, or "" when the
+    /// project already has kMaxCuts.
+    std::string addCut(const std::string& name, bool copyShown, int kind = -1, double seconds = -1.0);
+    bool renameCut(std::size_t index, const std::string& name);
+    /// Removes a cut; the last one stays.
+    bool removeCut(std::size_t index);
 
     // --- undo ---------------------------------------------------------------
     [[nodiscard]] bool canUndo() const { return !undo_.empty(); }

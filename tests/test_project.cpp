@@ -400,3 +400,34 @@ TEST_CASE("a link still being typed is kept", "[project][spotlight]") {
     CHECK(result.project->links[0].url.empty());
     CHECK(validateProject(*result.project).empty());
 }
+
+TEST_CASE("each cut's own timing is checked and read", "[project][cuts]") {
+    const std::string two = R"({"schema_version":2,"music":{"file":"song.wav","in_ticks":100},"seed":5,
+        "cuts":[{"id":"main","clips":[]},{"id":"loop","timing":{"music_in_ticks":900,"seed":7,"kind":2,"seconds":15}}]})";
+    const ProjectLoadResult loaded = parseProject(two, "/p");
+    INFO(loaded.error);
+    REQUIRE(loaded.ok());
+    const Project& project = *loaded.project;
+    CHECK(project.musicIn == Time{100});
+    CHECK(project.seed == 5);
+    CHECK(project.timingOf(project.cuts[0]).musicIn == Time{100});  // a cut with no timing has the project's
+    CHECK(project.cuts[1].timing.musicIn == Time{900});
+    CHECK(project.cuts[1].timing.seed == 7);
+    CHECK(project.cuts[1].timing.kind == 2);
+    CHECK(project.cuts[1].timing.seconds == 15.0);
+
+    // A single cut's timing is ignored: the project's own fields are used.
+    const ProjectLoadResult one = parseProject(R"({"schema_version":2,"cuts":[{"id":"main","timing":{"music_in_ticks":900}}]})", "/p");
+    REQUIRE(one.ok());
+    CHECK(one.project->musicIn == Time{});
+    CHECK(one.project->cuts[0].timing == CutTiming{});
+
+    const auto withLoop = [](const std::string& timing) {
+        return std::string(R"({"schema_version":2,"cuts":[{"id":"main"},{"id":"loop","timing":)") + timing + "}]}";
+    };
+    CHECK_THAT(parseProject(withLoop(R"({"kind":3})"), "/").error, ContainsSubstring("kind"));
+    CHECK_THAT(parseProject(withLoop(R"({"seconds":-1})"), "/").error, ContainsSubstring("seconds"));
+    CHECK_THAT(parseProject(withLoop(R"({"seed":-1})"), "/").error, ContainsSubstring("seed"));
+    CHECK_THAT(parseProject(withLoop(R"({"music_plan":[{"at_ticks":0,"length_ticks":10}]})"), "/").error, ContainsSubstring("music.file"));
+    CHECK_THAT(parseProject(withLoop(R"(5)"), "/").error, ContainsSubstring("timing"));
+}

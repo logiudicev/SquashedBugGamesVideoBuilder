@@ -358,3 +358,105 @@ TEST_CASE("marks on footage are kept in time order and undo in one step", "[edit
     t.session.redo();
     CHECK(t.session.project().findSource(t.source)->marks.size() == 2);
 }
+
+TEST_CASE("a project holds several cuts, each with its own music start and kind of edit", "[edit][cuts]") {
+    Three t;
+    REQUIRE(t.session.setMusic("/music/song.wav", 0.0, Time::fromSeconds(2)));
+    EditChoices trailer = t.session.project().edit;
+    trailer.kind = 1;
+    trailer.seconds = 60.0;
+    REQUIRE(t.session.setEditChoices(trailer));
+
+    // An empty loop beside the trailer: shown at once, the trailer untouched.
+    const std::string loop = t.session.addCut("Loop", false, 2, 15.0);
+    REQUIRE_FALSE(loop.empty());
+    REQUIRE(t.session.project().cuts.size() == 2);
+    CHECK(t.session.cutIndex() == 1);
+    CHECK(t.session.cut().name == "Loop");
+    CHECK(t.session.cut().clips.empty());
+    CHECK(t.session.project().edit.kind == 2);
+    CHECK(t.session.project().edit.seconds == 15.0);
+    CHECK(t.session.project().musicIn == Time::fromSeconds(2));  // starts where the shown cut's music did
+
+    // Its own music start; the trailer keeps its own.
+    REQUIRE(t.session.setMusic("/music/song.wav", 0.0, Time::fromSeconds(40)));
+    REQUIRE(t.session.appendClip(t.source, Time{}, 30).size() > 0);
+    t.session.selectCut(0);
+    CHECK(t.session.project().musicIn == Time::fromSeconds(2));
+    CHECK(t.session.project().edit.kind == 1);
+    CHECK(t.session.project().edit.seconds == 60.0);
+    CHECK(t.session.cut().clips.size() == 3);
+    CHECK(t.session.project().timingOf(t.session.project().cuts[1]).musicIn == Time::fromSeconds(40));
+    t.session.selectCut(1);
+    CHECK(t.session.project().musicIn == Time::fromSeconds(40));
+    CHECK(t.session.cut().clips.size() == 1);
+
+    // A copy takes the clips and the timing of the cut shown.
+    const std::string copy = t.session.addCut("", true);
+    CHECK(loop == "loop");  // ids come from names: they are in exported file names
+    CHECK(copy == "cut");
+    CHECK(t.session.addCut("Loop", false) == "loop-2");
+    t.session.undo();
+    CHECK(t.session.cut().name == "Cut 3");
+    CHECK(t.session.cut().clips.size() == 1);
+    CHECK(t.session.project().musicIn == Time::fromSeconds(40));
+    CHECK(validateProject(t.session.project()).empty());
+
+    // Rename, remove, undo.
+    REQUIRE(t.session.renameCut(2, "Loop B"));
+    CHECK(t.session.cut().name == "Loop B");
+    REQUIRE(t.session.removeCut(2));
+    CHECK(t.session.project().cuts.size() == 2);
+    CHECK(t.session.cutIndex() == 1);
+    t.session.undo();
+    CHECK(t.session.project().cuts.size() == 3);
+    CHECK(t.session.cut().name == "Loop B");
+    CHECK_FALSE(t.session.renameCut(7, "nothing"));
+    CHECK_FALSE(t.session.renameCut(0, ""));
+
+    // The last cut stays, and with one cut its own timing is the project's.
+    REQUIRE(t.session.removeCut(2));
+    REQUIRE(t.session.removeCut(1));
+    CHECK_FALSE(t.session.removeCut(0));
+    CHECK(t.session.project().cuts.size() == 1);
+    CHECK(t.session.project().musicIn == Time::fromSeconds(2));
+    CHECK(t.session.project().cuts.front().timing == CutTiming{});
+}
+
+TEST_CASE("looking at another cut is not a change to save", "[edit][cuts]") {
+    const fs::path dir = fs::temp_directory_path() / ("tbr_cuts_test_" + std::to_string(std::rand()));
+    fs::create_directories(dir);
+    Three t;
+    REQUIRE(t.session.setMusic("/music/song.wav", 0.0, Time::fromSeconds(3)));
+    t.session.addCut("Loop", false, 2, 12.0);
+    REQUIRE(t.session.setMusic("/music/song.wav", 0.0, Time::fromSeconds(30)));
+    REQUIRE_FALSE(t.session.saveAs(dir / "cuts.tbrproj"));
+    CHECK_FALSE(t.session.modified());
+    t.session.selectCut(0);
+    CHECK_FALSE(t.session.modified());
+
+    // Each cut's timing survives the file; the file's own fields are the first cut's.
+    EditSession again;
+    REQUIRE_FALSE(again.open(dir / "cuts.tbrproj"));
+    REQUIRE(again.project().cuts.size() == 2);
+    CHECK(again.cutIndex() == 0);
+    CHECK(again.project().musicIn == Time::fromSeconds(3));
+    again.selectCut(1);
+    CHECK(again.project().musicIn == Time::fromSeconds(30));
+    CHECK(again.project().edit.kind == 2);
+    CHECK(again.project().edit.seconds == 12.0);
+    CHECK(again.project() == [&] {
+        EditSession shown;
+        (void)shown.open(dir / "cuts.tbrproj");
+        shown.selectCut(1);
+        return shown.project();
+    }());
+    fs::remove_all(dir);
+}
+
+TEST_CASE("a project may hold at most kMaxCuts cuts", "[edit][cuts]") {
+    EditSession session;
+    while (session.project().cuts.size() < kMaxCuts) REQUIRE_FALSE(session.addCut("", false).empty());
+    CHECK(session.addCut("one too many", false).empty());
+    CHECK(session.project().cuts.size() == kMaxCuts);
+}

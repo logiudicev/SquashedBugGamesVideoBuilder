@@ -82,7 +82,7 @@ tbr_studio render trailer.tbrproj frame.png --preset 16x9-2160p --still 45
 | `sounds` | Your own effect sounds: a list of `{"kind": "whoosh" / "impact" / "riser", "file"}`. Several of a kind are rotated through; a kind with none uses the shared folder or the built-in sound | none |
 | `brand` | This project's own brand values, over the brand profile: any part of a profile (the same sections and keys as `config/brand_config.json`), for example `{"game": {"title": "Kart Chaos"}, "colors": {"primary": "#2040FF"}}`. Sections combine with the profile's; a list (calls to action, badges, sounds) replaces the profile's whole. File paths are relative to the project file. Written only when the project has its own values; `{}` is the same as none | none |
 | `sources` | The capture files | |
-| `cuts` | The edits. A project can hold several, for example a trailer and a short loop | |
+| `cuts` | The edits, at most 16. A project can hold several, for example a trailer and a short loop; with several, each has its own `timing` (see [Several cuts](#several-cuts)) | |
 
 ### Source
 
@@ -97,6 +97,23 @@ tbr_studio render trailer.tbrproj frame.png --preset 16x9-2160p --still 45
 | `marks` | Up to 64 parts marked by hand, each `{"kind", "in_ticks", "out_ticks"}` in the capture's own time. `kind` is `never` (the automatic edit leaves it out: a bug, a spoiler, a loading screen), `must` (the automatic edit puts all of it in, on one of its strongest shots after the opening cards, even if it looks calm) or `allow` (the automatic edit may use it although it skips it as still or dark; not forced in). Marks outrank the edit's own scores; a part that cannot fit is reported. Written only when there are marks | none |
 | `color_matrix` | `auto`, `bt709`, `bt601`: override what the file says | `auto` |
 | `color_range` | `auto`, `limited`, `full` | `auto` |
+
+### Several cuts
+
+With more than one cut, each cut has a `timing` object with what it has its own of,
+so a trailer and a loop of the same footage can start the music in different places:
+
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `music_in_ticks` | Where in the music this cut starts (as `music.in_ticks`) | `music.in_ticks` |
+| `music_plan` | How the songs are joined for this cut (as `music.plan`) | `music.plan` |
+| `seed` | The version of the automatic edit (as `seed`) | `seed` |
+| `kind` | The kind of edit: 0 teaser, 1 trailer, 2 loop (as `auto_edit.kind`) | `auto_edit.kind` |
+| `seconds` | Its length; 0 = usual for the kind (as `auto_edit.seconds`) | `auto_edit.seconds` |
+
+The file's own `music.in_ticks`, `music.plan`, `seed` and `auto_edit` are the first
+cut's, so older programs open the file as its first cut. With a single cut `timing` is
+not written, and is ignored if present.
 
 ### Clip
 
