@@ -84,6 +84,7 @@ void AudioOutput::clear() {
         read_.store(write_.load(std::memory_order_acquire), std::memory_order_release);
         played_.store(0, std::memory_order_release);
         renderGeneration_.store(wanted, std::memory_order_release);
+        lastFull_ = false;  // no device thread to race with
         return;
     }
     // Wait (briefly) until the device thread has done so, so that played()
@@ -99,6 +100,7 @@ void AudioOutput::render(float* out, std::size_t frames) {
         read_.store(write_.load(std::memory_order_acquire), std::memory_order_release);
         played_.store(0, std::memory_order_release);
         renderGeneration_.store(generation, std::memory_order_release);
+        lastFull_ = false;  // emptied on purpose (pause, seek): not a gap
     }
     const std::size_t read = read_.load(std::memory_order_relaxed);
     const std::size_t available = (write_.load(std::memory_order_acquire) + capacity_ - read) % capacity_;

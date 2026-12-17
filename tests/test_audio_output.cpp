@@ -56,3 +56,22 @@ TEST_CASE("the preview sound queue delivers frames in order and keeps count", "[
     CHECK(out[0] == 0.4f);
     CHECK(out[1] == -0.2f);
 }
+
+TEST_CASE("running dry while playing counts as a gap; stopping on purpose does not", "[audio]") {
+    tbr::audio::AudioOutput output;  // not started: the test plays the device's part
+    std::vector<float> sound(960 * 2, 0.25f), out(480 * 2);
+    REQUIRE(output.push(sound) == 960);
+    output.render(out.data(), 480);
+    output.render(out.data(), 480);
+    CHECK(output.underruns() == 0);
+    output.render(out.data(), 480);  // nothing left: the listener hears a gap
+    CHECK(output.underruns() == 1);
+    output.render(out.data(), 480);  // still dry: the same gap, not a new one
+    CHECK(output.underruns() == 1);
+
+    REQUIRE(output.push(sound) == 960);
+    output.render(out.data(), 480);
+    output.clear();                  // paused
+    output.render(out.data(), 480);
+    CHECK(output.underruns() == 1);
+}
