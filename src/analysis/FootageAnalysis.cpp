@@ -6,10 +6,14 @@
 #include "media/Image.hpp"
 #include "media/VideoReader.hpp"
 
+#include <zlib.h>
+
 #include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <functional>
+#include <limits>
+#include <optional>
 #include <sstream>
 #include <system_error>
 
@@ -164,13 +168,13 @@ void followHero(FootageAnalysis& analysis, const std::vector<std::array<float, k
     }
 }
 
-std::string cacheKey(const fs::path& file, const std::vector<MaskRect>& masks) {
+std::string cacheKey(const fs::path& file, const std::vector<MaskRect>& masks, const std::string& version) {
     std::error_code ec;
     const auto size = fs::file_size(file, ec);
     // The tick count is a 128-bit integer on some standard libraries.
     const auto time = static_cast<long long>(fs::last_write_time(file, ec).time_since_epoch().count());
     std::string text = pathToUtf8(fs::absolute(file, ec)) + "|" + std::to_string(size) + "|" + std::to_string(time) +
-                       "|v" + std::to_string(FootageAnalysis::kVersion);
+                       "|" + version;
     for (const MaskRect& m : masks) {
         text += "|" + std::to_string(m.x) + "," + std::to_string(m.y) + "," + std::to_string(m.width) + "," + std::to_string(m.height);
     }
@@ -183,6 +187,468 @@ std::string cacheKey(const fs::path& file, const std::vector<MaskRect>& masks) {
     char name[24];
     std::snprintf(name, sizeof name, "%016llx", static_cast<unsigned long long>(hash));
     return name;
+}
+
+/// Judges the small grey pictures of a capture, one after another, with the
+/// masked areas left out. Fed either straight from the decoder or from the
+/// pictures kept in the cache, so a mask change needs no decoding.
+class Scorer {
+public:
+    Scorer(Time windowLength, std::size_t windows, const std::vector<MaskRect>& masks)
+        : window(windowLength), windowCount(windows), raw(windows), keep(buildMask(masks)) {
+        for (const std::uint8_t k : keep) kept += k;
+    }
+    [[nodiscard]] bool empty() const { return kept == 0; }
+
+    void add(Time pts, const std::vector<std::uint8_t>& luma) {
+        double sum = 0, squares = 0;
+        for (std::size_t i = 0; i < luma.size(); ++i) {
+            if (keep[i]) {
+                sum += luma[i];
+                squares += static_cast<double>(luma[i]) * luma[i];
+            }
+        }
+        const double mean = sum / static_cast<double>(kept);
+        const double brightness = mean / 255.0;
+        const double contrast = std::sqrt(std::max(0.0, squares / static_cast<double>(kept) - mean * mean)) / 255.0;
+
+        const auto index = static_cast<std::size_t>(std::clamp<std::int64_t>(floorDiv(pts.ticks(), window.ticks()), 0, static_cast<std::int64_t>(windowCount) - 1));
+        Raw& w = raw[index];
+        if (!previous.empty()) {
+            // Camera travel: the sideways shift at which this picture best
+            // matches the last one. Running and walking on scroll the whole
+            // view; that is movement, but it is not action.
+            // Differences this small are compression noise; they would only
+            // blur the comparison between one shift and another.
+            const auto quiet = [](int difference) { return difference < 6 ? 0 : difference; };
+            int bestShift = 0;
+            double bestCost = 1e300, stillCost = 0.0;
+            for (int magnitude = 0; magnitude <= kMaxShift; ++magnitude) {
+                for (const int shift : {magnitude, -magnitude}) {
+                    if (magnitude == 0 && shift != 0) continue;
+                    std::int64_t cost = 0, counted = 0;
+                    const int x0 = std::max(0, shift), x1 = std::min(kWidth, kWidth + shift);
+                    // Every other row and column is plenty to find the shift.
+                    for (int y = 0; y < kHeight; y += 2) {
+                        const std::size_t row = static_cast<std::size_t>(y) * kWidth;
+                        for (int x = x0; x < x1; x += 2) {
+                            const std::size_t i = row + static_cast<std::size_t>(x), j = row + static_cast<std::size_t>(x - shift);
+                            if (!keep[i] || !keep[j]) continue;
+                            cost += quiet(std::abs(static_cast<int>(luma[i]) - static_cast<int>(previous[j])));
+                            ++counted;
+                        }
+                    }
+                    if (counted == 0) continue;
+                    // A shift must be clearly better than standing still to count.
+                    const double perPixel = static_cast<double>(cost) / static_cast<double>(counted);
+                    if (magnitude == 0) stillCost = perPixel;
+                    if (perPixel < bestCost) bestCost = perPixel, bestShift = shift;
+                }
+            }
+            // A shift must explain the change clearly better than a camera
+            // standing still does; otherwise a repeating background, or one
+            // large moving thing, would pass for travel.
+            if (bestCost > stillCost * 0.85) bestShift = 0;
+            // Travel moves the whole view. One big thing crossing a plain or
+            // repeating background can be "explained" by a shift too, so look
+            // region by region: the shift must help in most of the regions
+            // that changed, and a good part of the picture must have changed.
+            if (bestShift != 0) {
+                constexpr int kColumns = 8, kRows = 4;
+                int changed = 0, helped = 0;
+                for (int by = 0; by < kRows; ++by) {
+                    for (int bx = 0; bx < kColumns; ++bx) {
+                        std::int64_t still = 0, moved = 0, counted = 0;
+                        const int left = std::max(bx * kWidth / kColumns, std::max(0, bestShift));
+                        const int right = std::min((bx + 1) * kWidth / kColumns, std::min(kWidth, kWidth + bestShift));
+                        for (int y = by * kHeight / kRows; y < (by + 1) * kHeight / kRows; ++y) {
+                            const std::size_t row = static_cast<std::size_t>(y) * kWidth;
+                            for (int x = left; x < right; ++x) {
+                                const std::size_t i = row + static_cast<std::size_t>(x), j = row + static_cast<std::size_t>(x - bestShift);
+                                if (!keep[i] || !keep[j]) continue;
+                                still += quiet(std::abs(static_cast<int>(luma[i]) - static_cast<int>(previous[i])));
+                                moved += quiet(std::abs(static_cast<int>(luma[i]) - static_cast<int>(previous[j])));
+                                ++counted;
+                            }
+                        }
+                        if (counted == 0 || still < counted * 3) continue;  // nothing much changed here
+                        ++changed;
+                        if (moved * 100 < still * 85) ++helped;
+                    }
+                }
+                if (changed * 100 < kColumns * kRows * 30 || helped * 100 < changed * 50) bestShift = 0;
+            }
+            w.shift += std::abs(bestShift);
+            // What still changes with the travel taken out: the characters and effects.
+            double change = 0, wx = 0, wy = 0;
+            std::array<float, kWidth> profile{};
+            const int x0 = std::max(0, bestShift), x1 = std::min(kWidth, kWidth + bestShift);
+            for (int y = 0; y < kHeight; ++y) {
+                for (int x = x0; x < x1; ++x) {
+                    const std::size_t i = static_cast<std::size_t>(y) * kWidth + x;
+                    const std::size_t j = static_cast<std::size_t>(y) * kWidth + static_cast<std::size_t>(x - bestShift);
+                    if (!keep[i] || !keep[j]) continue;
+                    const int d = std::abs(static_cast<int>(luma[i]) - static_cast<int>(previous[j]));
+                    if (d < 6) continue;  // below this is compression noise
+                    change += d;
+                    w.columns[static_cast<std::size_t>(x * 16 / kWidth)] += d;
+                    profile[static_cast<std::size_t>(x)] += static_cast<float>(d);
+                    wx += d * (x + 0.5);
+                    wy += d * (y + 0.5);
+                }
+            }
+            w.motion += change / (255.0 * static_cast<double>(kept));
+            w.weightX += wx / kWidth;
+            w.weightY += wy / kHeight;
+            w.weight += change;
+            w.flash = std::max(w.flash, brightness - previousBrightness);
+            profiles.push_back(profile);
+            profileWindow.push_back(index);
+            profileShift.push_back(bestShift);
+        }
+        w.brightness += brightness;
+        w.contrast += contrast;
+        ++w.pictures;
+        previous = luma;
+        previousBrightness = brightness;
+    }
+
+    [[nodiscard]] FootageAnalysis finish(const std::vector<double>& sound, const std::vector<MaskRect>& masks) {
+        for (std::size_t i = 0; i < windowCount && i < sound.size(); ++i) raw[i].sound = sound[i];
+        FootageAnalysis analysis;
+        analysis.windowLength = window;
+        analysis.masks = masks;
+        // --- scale to 0..1 within this file, and judge usability ---------------
+        std::vector<double> motions, flashes, sounds;
+        for (Raw& w : raw) {
+            if (w.pictures > 0) {
+                w.motion /= w.pictures;
+                w.shift /= w.pictures;
+                w.brightness /= w.pictures;
+                w.contrast /= w.pictures;
+            }
+            motions.push_back(w.motion);
+            flashes.push_back(w.flash);
+            sounds.push_back(w.sound);
+        }
+        // The 95th percentile is "as exciting as this file gets"; using it rather
+        // than the maximum keeps one freak frame from flattening everything else.
+        const double motionTop = std::max(percentile(motions, 0.95), 1e-4);
+        const double flashTop = std::max(percentile(flashes, 0.95), 0.02);
+        const double soundTop = std::max(percentile(sounds, 0.95), 1e-3);
+        analysis.windows.resize(windowCount);
+        for (std::size_t i = 0; i < windowCount; ++i) {
+            const Raw& w = raw[i];
+            FootageWindow& out = analysis.windows[i];
+            out.motion = static_cast<float>(std::clamp(w.motion / motionTop, 0.0, 1.0));
+            out.flash = static_cast<float>(std::clamp(w.flash / flashTop, 0.0, 1.0));
+            out.sound = static_cast<float>(std::clamp(w.sound / soundTop, 0.0, 1.0));
+            out.travel = static_cast<float>(std::clamp(w.shift / kFullTravel, 0.0, 1.0));
+            out.brightness = static_cast<float>(w.brightness);
+            if (w.weight > 0) {
+                for (std::size_t s = 0; s < out.columns.size(); ++s) out.columns[s] = static_cast<float>(w.columns[s] / w.weight);
+                out.centerX = static_cast<float>(std::clamp(w.weightX / w.weight, 0.0, 1.0));
+                out.centerY = static_cast<float>(std::clamp(w.weightY / w.weight, 0.0, 1.0));
+            }
+            // Still pictures (pause, menus, loading) barely change at all; black
+            // and blank frames have neither brightness nor detail.
+            const bool still = w.motion < 0.0002;
+            const bool blank = w.brightness < 0.03 || w.contrast < 0.01;
+            out.usable = w.pictures > 0 && !still && !blank;
+        }
+        // Excitement. A hit is heard and seen (a thump, a spark, bodies flying),
+        // so sound and flashes weigh as much as movement. Travel that goes on,
+        // judged over a second and a quarter, is running or walking on, and is
+        // marked down; a camera that only jolts with a blow is not, and a window
+        // with a clear hit in it keeps most of its score even while traveling.
+        for (std::size_t i = 0; i < windowCount; ++i) {
+            float sum = 0.0f;
+            int n = 0;
+            for (std::size_t j = i >= 2 ? i - 2 : 0; j <= std::min(windowCount - 1, i + 2); ++j) sum += analysis.windows[j].travel, ++n;
+            FootageWindow& out = analysis.windows[i];
+            const float steady = std::clamp((sum / static_cast<float>(n) - 0.15f) / 0.45f, 0.0f, 1.0f);
+            const float hit = std::max(out.flash, out.sound);
+            out.intensity = (0.40f * out.motion + 0.25f * out.flash + 0.35f * out.sound) * (1.0f - 0.8f * steady * (1.0f - 0.7f * hit));
+        }
+        // A window that borders a menu or a black stretch usually contains a few
+        // frames of it. Give every unusable stretch a quarter second of margin
+        // on both sides, so that not one such frame can reach an edit.
+        {
+            std::vector<bool> original;
+            for (const FootageWindow& w : analysis.windows) original.push_back(w.usable);
+            for (std::size_t i = 0; i < windowCount; ++i) {
+                const bool before = i > 0 && !original[i - 1], after = i + 1 < windowCount && !original[i + 1];
+                if (before || after) analysis.windows[i].usable = false;
+            }
+        }
+        followHero(analysis, profiles, profileWindow, profileShift);
+        return analysis;
+    }
+
+private:
+    Time window;
+    std::size_t windowCount;
+    std::vector<Raw> raw;
+    std::vector<std::uint8_t> keep, previous;
+    std::size_t kept = 0;
+    double previousBrightness = -1.0;
+    // For following the hero: for every picture compared, how the movement
+    // (with camera travel taken out) is spread across the width, which
+    // window it is in, and how far the camera traveled.
+    std::vector<std::array<float, kWidth>> profiles;
+    std::vector<std::size_t> profileWindow;
+    std::vector<int> profileShift;
+};
+
+// --- the pictures kept in the cache -----------------------------------------
+// A capture's small grey pictures, so that a change of masks re-scores
+// without decoding. Each picture is stored as its difference from the one
+// before, deflated; the loudness jumps per window follow at the end.
+//   header:  "TBRP" u32 version, i64 window ticks, i64 duration ticks, u64 windows
+//   picture: i64 pts (ticks), u32 size, size bytes   (repeated)
+//   end:     i64 kEndOfPictures, then one double per window (sound)
+constexpr std::uint32_t kPicturesVersion = 1;
+constexpr std::int64_t kEndOfPictures = std::numeric_limits<std::int64_t>::min();
+
+template <typename T>
+void put(std::ostream& out, T value) {
+    out.write(reinterpret_cast<const char*>(&value), sizeof value);
+}
+template <typename T>
+bool get(std::istream& in, T& value) {
+    return static_cast<bool>(in.read(reinterpret_cast<char*>(&value), sizeof value));
+}
+
+class PicturesWriter {
+public:
+    PicturesWriter(const fs::path& file, Time window, Time duration, std::size_t windows) : file_(file), temp_(file) {
+        temp_ += ".tmp";
+        out_.open(temp_, std::ios::binary | std::ios::trunc);
+        if (!out_) return;
+        out_.write("TBRP", 4);
+        put(out_, kPicturesVersion);
+        put(out_, window.ticks());
+        put(out_, duration.ticks());
+        put(out_, static_cast<std::uint64_t>(windows));
+        previous_.assign(static_cast<std::size_t>(kWidth) * kHeight, 0);
+    }
+    ~PicturesWriter() {
+        if (out_.is_open()) {  // never finished: leave nothing half-written behind
+            out_.close();
+            std::error_code ec;
+            fs::remove(temp_, ec);
+        }
+    }
+    void add(Time pts, const std::vector<std::uint8_t>& luma) {
+        if (!out_) return;
+        delta_.resize(luma.size());
+        for (std::size_t i = 0; i < luma.size(); ++i) delta_[i] = static_cast<std::uint8_t>(luma[i] - previous_[i]);
+        previous_ = luma;
+        uLongf size = compressBound(static_cast<uLong>(delta_.size()));
+        packed_.resize(size);
+        if (compress2(packed_.data(), &size, delta_.data(), static_cast<uLong>(delta_.size()), 1) != Z_OK) {
+            out_.setstate(std::ios::failbit);
+            return;
+        }
+        put(out_, pts.ticks());
+        put(out_, static_cast<std::uint32_t>(size));
+        out_.write(reinterpret_cast<const char*>(packed_.data()), static_cast<std::streamsize>(size));
+    }
+    /// Writes the sound and moves the file into place; false if it could not be written.
+    bool finish(const std::vector<double>& sound) {
+        if (!out_) return false;
+        put(out_, kEndOfPictures);
+        for (const double v : sound) put(out_, v);
+        out_.close();
+        std::error_code ec;
+        if (out_.fail()) {
+            fs::remove(temp_, ec);
+            return false;
+        }
+        fs::rename(temp_, file_, ec);
+        if (ec) fs::remove(temp_, ec);
+        return !ec;
+    }
+
+private:
+    fs::path file_, temp_;
+    std::ofstream out_;
+    std::vector<std::uint8_t> previous_, delta_, packed_;
+};
+
+/// Decodes the whole capture once: every picture compared goes to `sink`
+/// (shrunk and grey), and the loudness jumps come back per window.
+struct Decoded {
+    Time window, duration;
+    std::size_t windowCount = 0;
+    std::vector<double> sound;
+    std::string error;
+};
+
+Decoded decodeFootage(const fs::path& file, Time window, const std::function<bool(double)>& progress,
+                      const std::function<void(Time, const std::vector<std::uint8_t>&)>& sink,
+                      const std::function<bool(Time, std::size_t)>& start) {
+    Decoded result;
+    result.window = window;
+    const media::ProbeResult probed = media::probe(file);
+    if (!probed.ok()) {
+        result.error = probed.error;
+        return result;
+    }
+    const media::MediaInfo& info = *probed.info;
+    std::string error;
+    std::unique_ptr<media::VideoReader> reader = media::VideoReader::open(info, error);
+    if (!reader) {
+        result.error = error;
+        return result;
+    }
+    const Time duration = info.video->duration;
+    result.duration = duration;
+    result.windowCount = static_cast<std::size_t>(std::max<std::int64_t>(1, floorDiv(duration.ticks() + window.ticks() - 1, window.ticks())));
+    if (!start(duration, result.windowCount)) {
+        result.error = "the ignore masks cover the whole picture";
+        return result;
+    }
+
+    // --- picture ---------------------------------------------------------
+    media::FrameConverter converter;
+    media::Image small(kWidth, kHeight);
+    std::vector<std::uint8_t> luma(static_cast<std::size_t>(kWidth) * kHeight);
+    media::FramePtr frame(av_frame_alloc());
+    const Time step = Time::fromSecondsRounded(1.0 / kAnalysisRate);
+    Time nextSample{}, pts{};
+    std::int64_t decoded = 0;
+    const media::ColorInterpretation color{info.video->matrix, info.video->range};
+    while (reader->next(frame.get(), pts)) {
+        ++decoded;
+        if (progress && decoded % 60 == 0 && duration > Time{}) {
+            if (!progress(std::clamp(pts.seconds() / duration.seconds(), 0.0, 1.0) * 0.9)) {
+                result.error = "canceled";
+                return result;
+            }
+        }
+        if (pts < nextSample) continue;
+        nextSample = pts + step - Time{step.ticks() / 4};  // tolerate jittered timestamps
+        if (error = converter.convert(frame.get(), color, media::ScaleFilter::PixelSharp, small, 0, 0, kWidth, kHeight); !error.empty()) {
+            result.error = error;
+            return result;
+        }
+        for (std::size_t i = 0; i < luma.size(); ++i) {
+            const std::uint8_t* p = small.pixels.data() + i * 4;
+            luma[i] = static_cast<std::uint8_t>((p[0] * 54 + p[1] * 183 + p[2] * 19) >> 8);
+        }
+        sink(pts, luma);
+    }
+    if (!reader->error().empty()) {
+        result.error = reader->error();
+        return result;
+    }
+
+    // --- sound: the largest jump in loudness between 20 ms blocks ---------
+    result.sound.assign(result.windowCount, 0.0);
+    if (info.audio) {
+        if (auto audio = media::AudioReader::open(info, error)) {
+            constexpr std::size_t kBlock = 960;
+            std::vector<float> block(kBlock * 2);
+            double previousLevel = 0;
+            std::int64_t position = 0;
+            for (;;) {
+                const std::size_t got = audio->read(block.data(), kBlock);
+                if (got == 0) break;
+                double squares = 0;
+                for (std::size_t i = 0; i < got * 2; ++i) squares += static_cast<double>(block[i]) * block[i];
+                const double level = std::sqrt(squares / static_cast<double>(got * 2));
+                const Time at = media::kAudioRate.timeOf(position);
+                const std::int64_t index = floorDiv(at.ticks(), window.ticks());
+                if (index >= 0 && index < static_cast<std::int64_t>(result.windowCount)) {
+                    double& slot = result.sound[static_cast<std::size_t>(index)];
+                    slot = std::max(slot, level - previousLevel);
+                }
+                previousLevel = level;
+                position += static_cast<std::int64_t>(got);
+                if (got < kBlock) break;
+            }
+        }
+    }
+    return result;
+}
+
+/// Scores the pictures kept in `file` with `masks`. Nothing if the file is
+/// missing, from another version or damaged (then it is decoded afresh).
+std::optional<AnalyzeResult> scoreKeptPictures(const fs::path& file, Time window, const AnalyzeOptions& options) {
+    std::ifstream in(file, std::ios::binary);
+    if (!in) return std::nullopt;
+    char magic[4];
+    std::uint32_t version = 0;
+    std::int64_t windowTicks = 0, durationTicks = 0;
+    std::uint64_t windows = 0;
+    if (!in.read(magic, 4) || std::string_view(magic, 4) != "TBRP" || !get(in, version) || version != kPicturesVersion ||
+        !get(in, windowTicks) || windowTicks != window.ticks() || !get(in, durationTicks) || !get(in, windows) || windows == 0 ||
+        windows > (std::uint64_t{1} << 24)) {
+        return std::nullopt;
+    }
+    Scorer scorer(window, static_cast<std::size_t>(windows), options.masks);
+    AnalyzeResult result;
+    if (scorer.empty()) {
+        result.error = "the ignore masks cover the whole picture";
+        return result;
+    }
+    const std::size_t pixels = static_cast<std::size_t>(kWidth) * kHeight;
+    std::vector<std::uint8_t> luma(pixels, 0), delta(pixels);
+    std::vector<std::uint8_t> packed;
+    std::size_t count = 0;
+    for (;;) {
+        std::int64_t pts = 0;
+        if (!get(in, pts)) return std::nullopt;
+        if (pts == kEndOfPictures) break;
+        std::uint32_t size = 0;
+        if (!get(in, size) || size > compressBound(static_cast<uLong>(pixels))) return std::nullopt;
+        packed.resize(size);
+        if (!in.read(reinterpret_cast<char*>(packed.data()), size)) return std::nullopt;
+        uLongf length = static_cast<uLongf>(pixels);
+        if (uncompress(delta.data(), &length, packed.data(), size) != Z_OK || length != pixels) return std::nullopt;
+        for (std::size_t i = 0; i < pixels; ++i) luma[i] = static_cast<std::uint8_t>(luma[i] + delta[i]);
+        scorer.add(Time{pts}, luma);
+        if (options.progress && ++count % 240 == 0 && durationTicks > 0) {
+            if (!options.progress(std::clamp(static_cast<double>(pts) / static_cast<double>(durationTicks), 0.0, 1.0))) {
+                result.error = "canceled";
+                return result;
+            }
+        }
+    }
+    std::vector<double> sound(static_cast<std::size_t>(windows));
+    for (double& v : sound) {
+        if (!get(in, v)) return std::nullopt;
+    }
+    result.analysis = scorer.finish(sound, options.masks);
+    if (options.progress) (void)options.progress(1.0);
+    return result;
+}
+
+/// Keeps the pictures in `dir` within `budget` bytes, letting the ones
+/// used longest ago go first; `keep` is never removed.
+void trimKeptPictures(const fs::path& dir, std::uintmax_t budget, const fs::path& keep) {
+    std::error_code ec;
+    struct Entry {
+        fs::path path;
+        std::uintmax_t size;
+        fs::file_time_type time;
+    };
+    std::vector<Entry> entries;
+    std::uintmax_t total = 0;
+    for (const fs::directory_entry& entry : fs::directory_iterator(dir, ec)) {
+        if (entry.path().extension() != ".pictures") continue;
+        const std::uintmax_t size = entry.file_size(ec);
+        if (ec) continue;
+        entries.push_back({entry.path(), size, entry.last_write_time(ec)});
+        total += size;
+    }
+    std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return a.time < b.time; });
+    for (const Entry& entry : entries) {
+        if (total <= budget) break;
+        if (fs::equivalent(entry.path, keep, ec)) continue;
+        if (fs::remove(entry.path, ec)) total -= entry.size;
+    }
 }
 
 }  // namespace
@@ -375,271 +841,32 @@ std::vector<Moment> findMoments(const FootageAnalysis& analysis, Time minimumGap
 }
 
 AnalyzeResult analyzeFootage(const fs::path& file, const AnalyzeOptions& options) {
+    return analyzeFootageKeeping(file, options, {});
+}
+
+AnalyzeResult analyzeFootageKeeping(const fs::path& file, const AnalyzeOptions& options, const fs::path& picturesFile) {
     AnalyzeResult result;
-    const media::ProbeResult probed = media::probe(file);
-    if (!probed.ok()) {
-        result.error = probed.error;
+    const Time window = FootageAnalysis{}.windowLength;
+    std::optional<Scorer> scorer;
+    std::optional<PicturesWriter> writer;
+    const auto start = [&](Time duration, std::size_t windows) {
+        scorer.emplace(window, windows, options.masks);
+        if (scorer->empty()) return false;
+        if (!picturesFile.empty()) writer.emplace(picturesFile, window, duration, windows);
+        return true;
+    };
+    const auto sink = [&](Time pts, const std::vector<std::uint8_t>& luma) {
+        scorer->add(pts, luma);
+        if (writer) writer->add(pts, luma);
+    };
+    Decoded decoded = decodeFootage(file, window, options.progress, sink, start);
+    if (!decoded.error.empty()) {
+        result.error = decoded.error;
         return result;
     }
-    const media::MediaInfo& info = *probed.info;
-    std::string error;
-    std::unique_ptr<media::VideoReader> reader = media::VideoReader::open(info, error);
-    if (!reader) {
-        result.error = error;
-        return result;
-    }
-    FootageAnalysis analysis;
-    analysis.masks = options.masks;
-    const Time window = analysis.windowLength;
-    const Time duration = info.video->duration;
-    const auto windowCount = static_cast<std::size_t>(std::max<std::int64_t>(1, floorDiv(duration.ticks() + window.ticks() - 1, window.ticks())));
-    std::vector<Raw> raw(windowCount);
-    const std::vector<std::uint8_t> keep = buildMask(options.masks);
-    std::size_t kept = 0;
-    for (const std::uint8_t k : keep) kept += k;
-    if (kept == 0) {
-        result.error = "the ignore masks cover the whole picture";
-        return result;
-    }
-
-    // --- picture ---------------------------------------------------------
-    media::FrameConverter converter;
-    media::Image small(kWidth, kHeight);
-    std::vector<std::uint8_t> luma(static_cast<std::size_t>(kWidth) * kHeight), previous;
-    media::FramePtr frame(av_frame_alloc());
-    const Time step = Time::fromSecondsRounded(1.0 / kAnalysisRate);
-    Time nextSample{}, pts{};
-    double previousBrightness = -1.0;
-    std::int64_t decoded = 0;
-    // For following the hero: for every picture compared, how the movement
-    // (with camera travel taken out) is spread across the width, and which window it is in.
-    std::vector<std::array<float, kWidth>> profiles;
-    std::vector<std::size_t> profileWindow;
-    std::vector<int> profileShift;
-    const media::ColorInterpretation color{info.video->matrix, info.video->range};
-    while (reader->next(frame.get(), pts)) {
-        ++decoded;
-        if (options.progress && decoded % 60 == 0 && duration > Time{}) {
-            if (!options.progress(std::clamp(pts.seconds() / duration.seconds(), 0.0, 1.0) * 0.9)) {
-                result.error = "canceled";
-                return result;
-            }
-        }
-        if (pts < nextSample) continue;
-        nextSample = pts + step - Time{step.ticks() / 4};  // tolerate jittered timestamps
-        if (error = converter.convert(frame.get(), color, media::ScaleFilter::PixelSharp, small, 0, 0, kWidth, kHeight); !error.empty()) {
-            result.error = error;
-            return result;
-        }
-        double sum = 0, squares = 0;
-        for (std::size_t i = 0; i < luma.size(); ++i) {
-            const std::uint8_t* p = small.pixels.data() + i * 4;
-            luma[i] = static_cast<std::uint8_t>((p[0] * 54 + p[1] * 183 + p[2] * 19) >> 8);
-            if (keep[i]) {
-                sum += luma[i];
-                squares += static_cast<double>(luma[i]) * luma[i];
-            }
-        }
-        const double mean = sum / static_cast<double>(kept);
-        const double brightness = mean / 255.0;
-        const double contrast = std::sqrt(std::max(0.0, squares / static_cast<double>(kept) - mean * mean)) / 255.0;
-
-        const auto index = static_cast<std::size_t>(std::clamp<std::int64_t>(floorDiv(pts.ticks(), window.ticks()), 0, static_cast<std::int64_t>(windowCount) - 1));
-        Raw& w = raw[index];
-        if (!previous.empty()) {
-            // Camera travel: the sideways shift at which this picture best
-            // matches the last one. Running and walking on scroll the whole
-            // view; that is movement, but it is not action.
-            // Differences this small are compression noise; they would only
-            // blur the comparison between one shift and another.
-            const auto quiet = [](int difference) { return difference < 6 ? 0 : difference; };
-            int bestShift = 0;
-            double bestCost = 1e300, stillCost = 0.0;
-            for (int magnitude = 0; magnitude <= kMaxShift; ++magnitude) {
-                for (const int shift : {magnitude, -magnitude}) {
-                    if (magnitude == 0 && shift != 0) continue;
-                    std::int64_t cost = 0, counted = 0;
-                    const int x0 = std::max(0, shift), x1 = std::min(kWidth, kWidth + shift);
-                    // Every other row and column is plenty to find the shift.
-                    for (int y = 0; y < kHeight; y += 2) {
-                        const std::size_t row = static_cast<std::size_t>(y) * kWidth;
-                        for (int x = x0; x < x1; x += 2) {
-                            const std::size_t i = row + static_cast<std::size_t>(x), j = row + static_cast<std::size_t>(x - shift);
-                            if (!keep[i] || !keep[j]) continue;
-                            cost += quiet(std::abs(static_cast<int>(luma[i]) - static_cast<int>(previous[j])));
-                            ++counted;
-                        }
-                    }
-                    if (counted == 0) continue;
-                    // A shift must be clearly better than standing still to count.
-                    const double perPixel = static_cast<double>(cost) / static_cast<double>(counted);
-                    if (magnitude == 0) stillCost = perPixel;
-                    if (perPixel < bestCost) bestCost = perPixel, bestShift = shift;
-                }
-            }
-            // A shift must explain the change clearly better than a camera
-            // standing still does; otherwise a repeating background, or one
-            // large moving thing, would pass for travel.
-            if (bestCost > stillCost * 0.85) bestShift = 0;
-            // Travel moves the whole view. One big thing crossing a plain or
-            // repeating background can be "explained" by a shift too, so look
-            // region by region: the shift must help in most of the regions
-            // that changed, and a good part of the picture must have changed.
-            if (bestShift != 0) {
-                constexpr int kColumns = 8, kRows = 4;
-                int changed = 0, helped = 0;
-                for (int by = 0; by < kRows; ++by) {
-                    for (int bx = 0; bx < kColumns; ++bx) {
-                        std::int64_t still = 0, moved = 0, counted = 0;
-                        const int left = std::max(bx * kWidth / kColumns, std::max(0, bestShift));
-                        const int right = std::min((bx + 1) * kWidth / kColumns, std::min(kWidth, kWidth + bestShift));
-                        for (int y = by * kHeight / kRows; y < (by + 1) * kHeight / kRows; ++y) {
-                            const std::size_t row = static_cast<std::size_t>(y) * kWidth;
-                            for (int x = left; x < right; ++x) {
-                                const std::size_t i = row + static_cast<std::size_t>(x), j = row + static_cast<std::size_t>(x - bestShift);
-                                if (!keep[i] || !keep[j]) continue;
-                                still += quiet(std::abs(static_cast<int>(luma[i]) - static_cast<int>(previous[i])));
-                                moved += quiet(std::abs(static_cast<int>(luma[i]) - static_cast<int>(previous[j])));
-                                ++counted;
-                            }
-                        }
-                        if (counted == 0 || still < counted * 3) continue;  // nothing much changed here
-                        ++changed;
-                        if (moved * 100 < still * 85) ++helped;
-                    }
-                }
-                if (changed * 100 < kColumns * kRows * 30 || helped * 100 < changed * 50) bestShift = 0;
-            }
-            w.shift += std::abs(bestShift);
-            // What still changes with the travel taken out: the characters and effects.
-            double change = 0, wx = 0, wy = 0;
-            std::array<float, kWidth> profile{};
-            const int x0 = std::max(0, bestShift), x1 = std::min(kWidth, kWidth + bestShift);
-            for (int y = 0; y < kHeight; ++y) {
-                for (int x = x0; x < x1; ++x) {
-                    const std::size_t i = static_cast<std::size_t>(y) * kWidth + x;
-                    const std::size_t j = static_cast<std::size_t>(y) * kWidth + static_cast<std::size_t>(x - bestShift);
-                    if (!keep[i] || !keep[j]) continue;
-                    const int d = std::abs(static_cast<int>(luma[i]) - static_cast<int>(previous[j]));
-                    if (d < 6) continue;  // below this is compression noise
-                    change += d;
-                    w.columns[static_cast<std::size_t>(x * 16 / kWidth)] += d;
-                    profile[static_cast<std::size_t>(x)] += static_cast<float>(d);
-                    wx += d * (x + 0.5);
-                    wy += d * (y + 0.5);
-                }
-            }
-            w.motion += change / (255.0 * static_cast<double>(kept));
-            w.weightX += wx / kWidth;
-            w.weightY += wy / kHeight;
-            w.weight += change;
-            w.flash = std::max(w.flash, brightness - previousBrightness);
-            profiles.push_back(profile);
-            profileWindow.push_back(index);
-            profileShift.push_back(bestShift);
-        }
-        w.brightness += brightness;
-        w.contrast += contrast;
-        ++w.pictures;
-        previous = luma;
-        previousBrightness = brightness;
-    }
-    if (!reader->error().empty()) {
-        result.error = reader->error();
-        return result;
-    }
-
-    // --- sound: the largest jump in loudness between 20 ms blocks ---------
-    if (info.audio) {
-        if (auto audio = media::AudioReader::open(info, error)) {
-            constexpr std::size_t kBlock = 960;
-            std::vector<float> block(kBlock * 2);
-            double previousLevel = 0;
-            std::int64_t position = 0;
-            for (;;) {
-                const std::size_t got = audio->read(block.data(), kBlock);
-                if (got == 0) break;
-                double squares = 0;
-                for (std::size_t i = 0; i < got * 2; ++i) squares += static_cast<double>(block[i]) * block[i];
-                const double level = std::sqrt(squares / static_cast<double>(got * 2));
-                const Time at = media::kAudioRate.timeOf(position);
-                const std::int64_t index = floorDiv(at.ticks(), window.ticks());
-                if (index >= 0 && index < static_cast<std::int64_t>(windowCount)) {
-                    raw[static_cast<std::size_t>(index)].sound = std::max(raw[static_cast<std::size_t>(index)].sound, level - previousLevel);
-                }
-                previousLevel = level;
-                position += static_cast<std::int64_t>(got);
-                if (got < kBlock) break;
-            }
-        }
-    }
-
-    // --- scale to 0..1 within this file, and judge usability ---------------
-    std::vector<double> motions, flashes, sounds;
-    for (Raw& w : raw) {
-        if (w.pictures > 0) {
-            w.motion /= w.pictures;
-            w.shift /= w.pictures;
-            w.brightness /= w.pictures;
-            w.contrast /= w.pictures;
-        }
-        motions.push_back(w.motion);
-        flashes.push_back(w.flash);
-        sounds.push_back(w.sound);
-    }
-    // The 95th percentile is "as exciting as this file gets"; using it rather
-    // than the maximum keeps one freak frame from flattening everything else.
-    const double motionTop = std::max(percentile(motions, 0.95), 1e-4);
-    const double flashTop = std::max(percentile(flashes, 0.95), 0.02);
-    const double soundTop = std::max(percentile(sounds, 0.95), 1e-3);
-    analysis.windows.resize(windowCount);
-    for (std::size_t i = 0; i < windowCount; ++i) {
-        const Raw& w = raw[i];
-        FootageWindow& out = analysis.windows[i];
-        out.motion = static_cast<float>(std::clamp(w.motion / motionTop, 0.0, 1.0));
-        out.flash = static_cast<float>(std::clamp(w.flash / flashTop, 0.0, 1.0));
-        out.sound = static_cast<float>(std::clamp(w.sound / soundTop, 0.0, 1.0));
-        out.travel = static_cast<float>(std::clamp(w.shift / kFullTravel, 0.0, 1.0));
-        out.brightness = static_cast<float>(w.brightness);
-        if (w.weight > 0) {
-            for (std::size_t s = 0; s < out.columns.size(); ++s) out.columns[s] = static_cast<float>(w.columns[s] / w.weight);
-            out.centerX = static_cast<float>(std::clamp(w.weightX / w.weight, 0.0, 1.0));
-            out.centerY = static_cast<float>(std::clamp(w.weightY / w.weight, 0.0, 1.0));
-        }
-        // Still pictures (pause, menus, loading) barely change at all; black
-        // and blank frames have neither brightness nor detail.
-        const bool still = w.motion < 0.0002;
-        const bool blank = w.brightness < 0.03 || w.contrast < 0.01;
-        out.usable = w.pictures > 0 && !still && !blank;
-    }
-    // Excitement. A hit is heard and seen (a thump, a spark, bodies flying),
-    // so sound and flashes weigh as much as movement. Travel that goes on,
-    // judged over a second and a quarter, is running or walking on, and is
-    // marked down; a camera that only jolts with a blow is not, and a window
-    // with a clear hit in it keeps most of its score even while traveling.
-    for (std::size_t i = 0; i < windowCount; ++i) {
-        float sum = 0.0f;
-        int n = 0;
-        for (std::size_t j = i >= 2 ? i - 2 : 0; j <= std::min(windowCount - 1, i + 2); ++j) sum += analysis.windows[j].travel, ++n;
-        FootageWindow& out = analysis.windows[i];
-        const float steady = std::clamp((sum / static_cast<float>(n) - 0.15f) / 0.45f, 0.0f, 1.0f);
-        const float hit = std::max(out.flash, out.sound);
-        out.intensity = (0.40f * out.motion + 0.25f * out.flash + 0.35f * out.sound) * (1.0f - 0.8f * steady * (1.0f - 0.7f * hit));
-    }
-    // A window that borders a menu or a black stretch usually contains a few
-    // frames of it. Give every unusable stretch a quarter second of margin
-    // on both sides, so that not one such frame can reach an edit.
-    {
-        std::vector<bool> original;
-        for (const FootageWindow& w : analysis.windows) original.push_back(w.usable);
-        for (std::size_t i = 0; i < windowCount; ++i) {
-            const bool before = i > 0 && !original[i - 1], after = i + 1 < windowCount && !original[i + 1];
-            if (before || after) analysis.windows[i].usable = false;
-        }
-    }
-    followHero(analysis, profiles, profileWindow, profileShift);
+    if (writer) (void)writer->finish(decoded.sound);  // pictures that cannot be kept are not an error
+    result.analysis = scorer->finish(decoded.sound, options.masks);
     if (options.progress) (void)options.progress(1.0);
-    result.analysis = std::move(analysis);
     return result;
 }
 
@@ -697,14 +924,25 @@ AnalyzeResult analysisFromJson(std::string_view text) {
 
 AnalyzeResult analyzeFootageCached(const fs::path& file, const fs::path& cacheDir, const AnalyzeOptions& options) {
     std::error_code ec;
-    const fs::path cached = cacheDir / (cacheKey(file, options.masks) + ".json");
+    const fs::path cached = cacheDir / (cacheKey(file, options.masks, "v" + std::to_string(FootageAnalysis::kVersion)) + ".json");
     if (std::ifstream stream(cached, std::ios::binary); stream) {
         std::ostringstream text;
         text << stream.rdbuf();
         AnalyzeResult fromCache = analysisFromJson(text.str());
         if (fromCache.ok()) return fromCache;  // otherwise fall through and redo it
     }
-    AnalyzeResult result = analyzeFootage(file, options);
+    // The pictures do not depend on the masks: with them kept, other masks
+    // only need the scoring done again, which takes a small part of the time.
+    const fs::path pictures = cacheDir / (cacheKey(file, {}, "p" + std::to_string(kPicturesVersion)) + ".pictures");
+    AnalyzeResult result;
+    if (std::optional<AnalyzeResult> rescored = scoreKeptPictures(pictures, FootageAnalysis{}.windowLength, options)) {
+        result = std::move(*rescored);
+        fs::last_write_time(pictures, fs::file_time_type::clock::now(), ec);  // recently used: trimmed last
+    } else {
+        fs::create_directories(cacheDir, ec);
+        result = analyzeFootageKeeping(file, options, options.picturesBudget > 0 ? pictures : fs::path{});
+        if (result.ok() && options.picturesBudget > 0) trimKeptPictures(cacheDir, options.picturesBudget, pictures);
+    }
     if (result.ok()) {
         fs::create_directories(cacheDir, ec);
         fs::path temp = cached;

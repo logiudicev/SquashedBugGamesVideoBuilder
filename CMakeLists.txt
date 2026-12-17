@@ -72,6 +72,7 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 # Third-party libraries (all from vcpkg; see vcpkg.json)
 # ---------------------------------------------------------------------------
 find_package(FFMPEG REQUIRED)
+find_package(ZLIB REQUIRED)
 find_package(bgfx CONFIG REQUIRED)
 find_package(SDL3 CONFIG REQUIRED)
 find_package(imgui CONFIG REQUIRED)
@@ -281,7 +282,7 @@ add_library(tbr_analysis STATIC
   src/analysis/FootageAnalysis.hpp
   src/analysis/HudDetect.cpp
   src/analysis/HudDetect.hpp)
-target_link_libraries(tbr_analysis PUBLIC tbr_core tbr_media PRIVATE tbr_warnings kissfft::kissfft)
+target_link_libraries(tbr_analysis PUBLIC tbr_core tbr_media PRIVATE tbr_warnings kissfft::kissfft ZLIB::ZLIB)
 
 # ---------------------------------------------------------------------------
 # tbr_autoedit: the automatic editor.

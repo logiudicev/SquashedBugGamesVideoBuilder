@@ -67,7 +67,8 @@
         }
       ]
     },
-    "whisper-cpp"
+    "whisper-cpp",
+    "zlib"
   ],
   "default-features": [
     "desktop-portal",
