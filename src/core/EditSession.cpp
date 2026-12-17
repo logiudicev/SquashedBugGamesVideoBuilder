@@ -82,9 +82,16 @@ std::optional<std::string> EditSession::save() {
 
 std::optional<std::string> EditSession::saveAs(const fs::path& file) {
     const fs::path previous = file_;
+    const std::string previousName = project_.name;
     file_ = absoluteFile(file);
+    // A project nobody has named yet takes the name it was saved under: it
+    // titles the window and names the exported files.
+    if (const std::string stem = pathToUtf8(file_.stem()); !stem.empty() && (project_.name.empty() || project_.name == Project{}.name)) {
+        project_.name = stem;
+    }
     if (auto error = save()) {
         file_ = previous;
+        project_.name = previousName;
         return error;
     }
     return std::nullopt;

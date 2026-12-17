@@ -477,7 +477,10 @@ tbr_studio render trailer.tbrproj trailer_vertical.mp4 --preset 9x16-1080p
 Clips sit end to end: removing, trimming or reordering one closes the gap by itself.
 Everything can be undone (Ctrl+Z, Ctrl+Shift+Z). The project is backed up every 30
 seconds beside its file, and the editor offers the backup if it is newer when you
-open the project again.
+open the project again. Starting a new project or opening another one with changes
+not saved asks first. The editor reopens the project you worked on last, and
+**File > Open recent** lists the last ten. A project you have not named takes the
+name of the file you first save it as, which also names the exported videos.
 
 | Key | Action |
 | --- | --- |

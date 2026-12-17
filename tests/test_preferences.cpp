@@ -21,6 +21,7 @@ TEST_CASE("preferences survive being saved and read back", "[preferences]") {
     preferences.fullEditor = true;
     preferences.builtInFileWindow = true;
     preferences.savedAreas = {{"Titans", {{0.0, 0.0, 0.3, 0.1}, {0.8, 0.9, 0.2, 0.1}}}, {"Kart", {}}};
+    preferences.recentProjects = {folder / "Trailers" / "launch \xc3\xa9t\xc3\xa9.tbrproj", folder / "demo.tbrproj"};
     REQUIRE_FALSE(savePreferences(preferences, file));
     CHECK(loadPreferences(file) == preferences);
 
@@ -62,5 +63,24 @@ TEST_CASE("saved areas that are damaged are skipped or kept in range", "[prefere
     REQUIRE(read.savedAreas.size() == 1);
     CHECK(read.savedAreas[0].name == "ok");
     CHECK(read.savedAreas[0].areas == std::vector<CoverRect>{{1.0, 0.0, 0.5, 0.0}});
+    fs::remove_all(folder);
+}
+
+TEST_CASE("the recent projects list is read back in order, capped, and skips what is not a path", "[preferences]") {
+    const fs::path folder = fs::temp_directory_path() / "tbr_preferences_recent_test";
+    fs::remove_all(folder);
+    fs::create_directories(folder);
+    const fs::path file = folder / "preferences.json";
+    {
+        std::ofstream out(file);
+        out << R"({"recent_projects": ["/a/one.tbrproj", 5, "", null, "/b/two.tbrproj")";
+        for (int i = 0; i < 20; ++i) out << ", \"/c/" << i << ".tbrproj\"";
+        out << "]}";
+    }
+    const Preferences read = loadPreferences(file);
+    REQUIRE(read.recentProjects.size() == kMaxRecentProjects);
+    CHECK(read.recentProjects[0] == fs::path("/a/one.tbrproj"));
+    CHECK(read.recentProjects[1] == fs::path("/b/two.tbrproj"));
+    CHECK(read.recentProjects[2] == fs::path("/c/0.tbrproj"));
     fs::remove_all(folder);
 }

@@ -475,3 +475,26 @@ TEST_CASE("areas that are not action are set on one capture or all, with undo", 
     CHECK_FALSE(t.session.setSourceIgnore("nobody", bar));
     CHECK_FALSE(t.session.setSourceIgnore(t.source, std::vector<CoverRect>(kMaxCovers + 1, CoverRect{0, 0, 0.1, 0.1})));
 }
+
+TEST_CASE("a project nobody has named takes the name it is first saved under", "[session]") {
+    const fs::path dir = fs::temp_directory_path() / ("tbr_name_test_" + std::to_string(std::rand()));
+    fs::create_directories(dir);
+    EditSession session;
+    REQUIRE(session.project().name == Project{}.name);
+    REQUIRE_FALSE(session.saveAs(dir / "Kart Chaos launch.tbrproj"));
+    CHECK(session.project().name == "Kart Chaos launch");
+    CHECK_FALSE(session.modified());
+    EditSession reopened;
+    REQUIRE_FALSE(reopened.open(dir / "Kart Chaos launch.tbrproj"));
+    CHECK(reopened.project().name == "Kart Chaos launch");
+
+    // A name of the user's own is kept, whatever the file is called.
+    REQUIRE_FALSE(reopened.saveAs(dir / "copy.tbrproj"));
+    CHECK(reopened.project().name == "Kart Chaos launch");
+
+    // A save that fails leaves the name as it was.
+    EditSession other;
+    CHECK(other.saveAs(dir / "no such folder" / "x.tbrproj").has_value());
+    CHECK(other.project().name == Project{}.name);
+    fs::remove_all(dir);
+}

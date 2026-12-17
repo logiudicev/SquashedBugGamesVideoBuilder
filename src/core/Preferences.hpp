@@ -19,6 +19,7 @@ struct SavedAreas {
     bool operator==(const SavedAreas&) const = default;
 };
 inline constexpr std::size_t kMaxSavedAreas = 32;
+inline constexpr std::size_t kMaxRecentProjects = 10;
 
 struct Preferences {
     double interfaceZoom = 1.0;              ///< Text and button size; 0.7 to 2.
@@ -34,6 +35,8 @@ struct Preferences {
     std::filesystem::path speechModel;
     /// Named sets of areas that are not action, newest last; at most kMaxSavedAreas.
     std::vector<SavedAreas> savedAreas;
+    /// Projects opened or saved lately, newest first; at most kMaxRecentProjects.
+    std::vector<std::filesystem::path> recentProjects;
     bool operator==(const Preferences&) const = default;
 };
 
