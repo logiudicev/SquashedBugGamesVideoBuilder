@@ -1,4 +1,5 @@
 #include "core/Project.hpp"
+#include "core/SafeFile.hpp"
 
 #include "core/BrandConfig.hpp"
 #include "core/JsonRead.hpp"
@@ -1395,20 +1396,7 @@ std::optional<std::string> saveProject(const Project& project, const fs::path& f
     std::error_code ec;
     fs::path baseDir = fs::absolute(file, ec).parent_path();
     if (ec) baseDir = file.parent_path();
-    fs::path temp = file;
-    temp += ".tmp";
-    {
-        std::ofstream stream(temp, std::ios::binary | std::ios::trunc);
-        if (!stream) return "cannot write " + pathToUtf8(temp);
-        stream << projectToJson(project, baseDir);
-        if (!stream.flush()) return "cannot write " + pathToUtf8(temp);
-    }
-    fs::rename(temp, file, ec);
-    if (ec) {
-        fs::remove(temp, ec);
-        return "cannot replace " + pathToUtf8(file);
-    }
-    return std::nullopt;
+    return replaceFileContents(file, projectToJson(project, baseDir));
 }
 
 }  // namespace tbr

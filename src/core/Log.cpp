@@ -61,9 +61,12 @@ std::filesystem::path openSessionFile(const std::filesystem::path& folder, std::
 
     // Old logs first, so a folder that is full of them still gets this one.
     std::vector<std::pair<fs::file_time_type, fs::path>> logs;
-    for (const fs::directory_entry& entry : fs::directory_iterator(folder, ec)) {
-        if (entry.path().extension() != ".log" || !entry.is_regular_file(ec)) continue;
-        logs.emplace_back(entry.last_write_time(ec), entry.path());
+    // increment(ec), not ++: a file removed during the walk must not throw.
+    for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+        const fs::directory_entry& entry = *it;
+        std::error_code entryError;
+        if (entry.path().extension() != ".log" || !entry.is_regular_file(entryError)) continue;
+        logs.emplace_back(entry.last_write_time(entryError), entry.path());
     }
     std::sort(logs.begin(), logs.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
     for (std::size_t i = static_cast<std::size_t>(std::max(keep - 1, 0)); i < logs.size(); ++i) fs::remove(logs[i].second, ec);

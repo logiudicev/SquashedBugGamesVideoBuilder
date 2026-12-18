@@ -2096,6 +2096,14 @@ void Editor::overlayInspector(const Overlay& original) {
         overlay.durationFrames = std::max<std::int64_t>(1, std::llround(static_cast<double>(length) * fps));
         changed = true;
     }
+    ImGui::Checkbox("Keep when the edit is made again", &overlay.locked);
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Kept as it is when the edit is made again (a new length, tempo or version).\nTicked by itself when you change it; untick to let the automatic edit redo it.");
+    }
+    if (overlay.locked != original.locked) {
+        session_.updateOverlay(overlay, false);
+        return;
+    }
     if (changed) session_.updateOverlay(overlay, true);
 }
 
@@ -3122,6 +3130,19 @@ void Editor::hideHudCheckbox() {
     if (autoHideHud_ && !hudNote_.empty()) ImGui::TextDisabled("%s", hudNote_.c_str());
 }
 
+void Editor::recoverFromError(const std::string& what) {
+    log::error("unexpected problem, recovered: {}", what);
+    std::optional<std::string> backupError = session_.autosave();
+    if (!backupError && !unsavedBackup_.empty()) backupError = session_.backupUnsaved(unsavedBackup_);
+    if (backupError) log::error("the emergency backup failed: {}", *backupError);
+    status("Something went wrong (" + what + "). Your work was backed up; save it soon. Details are in the log file.", true);
+}
+
+void Editor::lastRunCrashed(const std::filesystem::path& log) {
+    log::warn("the last run ended unexpectedly; its log: {}", pathToUtf8(log));
+    crashLog_ = log;
+}
+
 void Editor::startAutoEdit(bool newSeed) {
     if (autoEdit_.running) return;
     if (autoEdit_.worker.joinable()) autoEdit_.worker.join();
@@ -3701,6 +3722,27 @@ void Editor::popups(bool& quit) {
             offerUnsaved_ = false;
             dropUnsavedBackup();
             reopenLastProject();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+    // After a crash: say so once, and where its details are (after any recovery question).
+    if (!crashLog_.empty() && !offerUnsaved_ && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) ImGui::OpenPopup("The program closed unexpectedly");
+    if (ImGui::BeginPopupModal("The program closed unexpectedly", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted("TBR Trailer Studio closed unexpectedly last time. Sorry about that.");
+        ImGui::TextUnformatted("Automatic backups of your work are offered when you open a project.");
+        ImGui::Spacing();
+        ImGui::TextUnformatted("What happened was written to this file. Please send it to the developers:");
+        ImGui::TextDisabled("%s", pathToUtf8(crashLog_).c_str());
+        ImGui::Spacing();
+        if (ImGui::Button("Show the file")) {
+            if (!SDL_OpenURL(fileUrl(crashLog_.parent_path()).c_str())) status("The logs folder could not be opened.", true);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Copy its location")) ImGui::SetClipboardText(pathToUtf8(crashLog_).c_str());
+        ImGui::SameLine();
+        if (ImGui::Button("OK")) {
+            crashLog_.clear();
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();

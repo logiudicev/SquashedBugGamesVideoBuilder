@@ -3,9 +3,11 @@
 #include "app/Editor.hpp"
 #include "core/AutoreleasePool.hpp"
 #include "core/BrandConfig.hpp"
+#include "core/CrashLog.hpp"
 #include "core/Log.hpp"
 #include "core/OutputPreset.hpp"
 #include "core/PathText.hpp"
+#include "platform/Resources.hpp"
 #include "render/GpuDevice.hpp"
 #include "ui/ImGuiBgfx.hpp"
 #include "version.hpp"
@@ -172,6 +174,11 @@ int runStudio(const StudioOptions& options) {
         io.IniFilename = nullptr;
 
         Editor editor(options, window);
+        // A run that ends without getting back here crashed (or was killed): the next start says so.
+        const bool markRun = options.screenshot.empty();
+        if (markRun) {
+            if (const auto previous = markRunStarted(logFolder(), log::currentFile())) editor.lastRunCrashed(*previous);
+        }
 
         // Window coordinates are points on macOS and pixels elsewhere; this is
         // the factor between ImGui's coordinate space and a comfortable size.
@@ -243,7 +250,20 @@ int runStudio(const StudioOptions& options) {
             ImGui_ImplSDL3_NewFrame();
             ImGui::NewFrame();
             const std::uint64_t uiStart = SDL_GetPerformanceCounter();
-            editor.frame(device.rendererName(), quit);
+            // An error thrown anywhere in the interface must not close the
+            // program and lose work: the frame is abandoned, the interface's
+            // own state is put back in order, and the work is backed up.
+            ImGuiErrorRecoveryState recovery;
+            ImGui::ErrorRecoveryStoreState(&recovery);
+            try {
+                editor.frame(device.rendererName(), quit);
+            } catch (const std::exception& e) {
+                ImGui::ErrorRecoveryTryToRecoverState(&recovery);
+                editor.recoverFromError(e.what());
+            } catch (...) {
+                ImGui::ErrorRecoveryTryToRecoverState(&recovery);
+                editor.recoverFromError("an unknown error");
+            }
             const double uiTime = seconds(uiStart);
             if (frames == 3 && !options.screenshotPanel.empty()) ImGui::SetWindowFocus(options.screenshotPanel.c_str());
             if (const std::string title = editor.windowTitle(); title != lastTitle) {
@@ -292,6 +312,7 @@ int runStudio(const StudioOptions& options) {
             exitCode = 1;
         }
 
+        if (markRun) markRunEnded();
         editor.releaseGpu();
         imgui_bgfx::shutdown();
         ImGui_ImplSDL3_Shutdown();

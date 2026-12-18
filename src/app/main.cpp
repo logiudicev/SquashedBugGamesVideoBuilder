@@ -3,6 +3,7 @@
 #include "app/Doctor.hpp"
 #include "app/StudioApp.hpp"
 #include "app/SpeechModel.hpp"
+#include "core/CrashLog.hpp"
 #include "core/ProcessPriority.hpp"
 #include "core/Captions.hpp"
 #include "core/Log.hpp"
@@ -357,6 +358,7 @@ int main(int argc, char** argv) {
             std::error_code ec;
             tbr::log::toFile(tbr::log::Level::Info, "working folder: " + tbr::pathToUtf8(std::filesystem::current_path(ec)));
         }
+        tbr::installCrashLog(tbr::log::currentFile());
     }
 
     // The list of output formats is data: config/formats.json, if it is there.
