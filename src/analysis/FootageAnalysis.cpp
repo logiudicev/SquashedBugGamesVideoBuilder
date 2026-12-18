@@ -635,11 +635,14 @@ void trimKeptPictures(const fs::path& dir, std::uintmax_t budget, const fs::path
     };
     std::vector<Entry> entries;
     std::uintmax_t total = 0;
-    for (const fs::directory_entry& entry : fs::directory_iterator(dir, ec)) {
+    // increment(ec), not ++: a file removed during the walk must not throw.
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        const fs::directory_entry& entry = *it;
         if (entry.path().extension() != ".pictures") continue;
-        const std::uintmax_t size = entry.file_size(ec);
-        if (ec) continue;
-        entries.push_back({entry.path(), size, entry.last_write_time(ec)});
+        std::error_code entryError;
+        const std::uintmax_t size = entry.file_size(entryError);
+        if (entryError) continue;
+        entries.push_back({entry.path(), size, entry.last_write_time(entryError)});
         total += size;
     }
     std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return a.time < b.time; });
