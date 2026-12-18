@@ -1,4 +1,5 @@
 #include "core/Preferences.hpp"
+#include "core/SafeFile.hpp"
 
 #include "core/PathText.hpp"
 
@@ -77,15 +78,7 @@ std::optional<std::string> savePreferences(const Preferences& preferences, const
     std::error_code ec;
     if (file.has_parent_path()) std::filesystem::create_directories(file.parent_path(), ec);
     // Written beside the real file and renamed, so a crash cannot leave half a file.
-    std::filesystem::path temporary = file;
-    temporary += ".tmp";
-    {
-        std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
-        out << root.dump(2) << '\n';
-        if (!out) return "cannot write the preferences file";
-    }
-    std::filesystem::rename(temporary, file, ec);
-    if (ec) return "cannot write the preferences file: " + ec.message();
+    if (auto error = replaceFileContents(file, root.dump(2) + '\n')) return "cannot write the preferences file: " + *error;
     return std::nullopt;
 }
 

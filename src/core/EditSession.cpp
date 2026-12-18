@@ -474,6 +474,7 @@ std::string EditSession::addTextOverlay(const std::string& text, std::int64_t ti
     begin("Add text", false);
     Overlay overlay;
     overlay.id = freshId("text");
+    overlay.locked = true;  // made by hand: a new edit keeps it
     overlay.text = text;
     overlay.timelineFrame = timelineFrame;
     overlay.durationFrames = durationFrames;
@@ -487,6 +488,7 @@ std::string EditSession::addPictureOverlay(const fs::path& file, std::int64_t ti
     begin("Add a picture", false);
     Overlay overlay;
     overlay.id = freshId("picture");
+    overlay.locked = true;  // made by hand: a new edit keeps it
     overlay.kind = OverlayKind::Picture;
     overlay.file = file;
     overlay.anchor = Anchor::Center;
@@ -571,11 +573,15 @@ bool EditSession::updateOverlay(const Overlay& overlay, bool coalesce) {
     for (Overlay& existing : editCut().overlays) {
         if (existing.id != overlay.id) continue;
         if (existing == overlay) return true;
+        Overlay changed = overlay;
+        // Changing a text or card makes it the user's: a new edit keeps it as it is
+        // (unless the change was to let it go).
+        if (changed.locked == existing.locked) changed.locked = true;
         begin(overlay.kind == OverlayKind::Text ? "Change text" : "Change picture or card", coalesce);
         // begin() may have reallocated nothing, but look the overlay up again
         // rather than rely on that.
         for (Overlay& target : editCut().overlays) {
-            if (target.id == overlay.id) target = overlay;
+            if (target.id == changed.id) target = changed;
         }
         return commit();
     }
@@ -591,9 +597,50 @@ bool EditSession::removeOverlay(const std::string& overlayId) {
     return commit();
 }
 
+void EditSession::keepOwn(Cut& cut, const std::vector<Overlay>& overlays, const std::vector<SoundEffect>& effects) {
+    const std::int64_t body = cut.bodyFrames();
+    if (body <= 0) return;
+    for (Overlay overlay : overlays) {
+        // Fitted inside the new edit: as long as it was if there is room, ending with the edit if it ran past it.
+        overlay.durationFrames = std::clamp<std::int64_t>(overlay.durationFrames, 1, body);
+        overlay.timelineFrame = std::clamp<std::int64_t>(overlay.timelineFrame, 0, body - overlay.durationFrames);
+        // The user's version of an overlay replaces the new edit's own of the same name.
+        const auto same = std::find_if(cut.overlays.begin(), cut.overlays.end(), [&](const Overlay& o) {
+            return o.id == overlay.id || (overlay.kind != OverlayKind::Text && overlay.kind != OverlayKind::Picture && o.kind == overlay.kind &&
+                                          (o.kind == OverlayKind::Notice || o.kind == OverlayKind::StudioCard || o.kind == OverlayKind::TitleCard ||
+                                           o.kind == OverlayKind::CharacterCard || o.kind == OverlayKind::ProgressBar || o.kind == OverlayKind::Captions));
+        });
+        if (same != cut.overlays.end()) {
+            *same = std::move(overlay);
+        } else {
+            cut.overlays.push_back(std::move(overlay));
+        }
+    }
+    const std::int64_t total = cut.totalFrames();
+    for (SoundEffect effect : effects) {
+        effect.timelineFrame = std::clamp<std::int64_t>(effect.timelineFrame, 0, std::max<std::int64_t>(total - 1, 0));
+        const auto same = std::find_if(cut.soundEffects.begin(), cut.soundEffects.end(), [&](const SoundEffect& e) { return e.id == effect.id; });
+        if (same != cut.soundEffects.end()) {
+            *same = std::move(effect);
+        } else {
+            cut.soundEffects.push_back(std::move(effect));
+        }
+    }
+}
+
 bool EditSession::applyAutoEdit(const Cut& cut, Time musicIn, std::uint64_t seed, const std::vector<MusicPiece>& musicPlan) {
     begin("Automatic edit", false);
     const std::string id = editCut().id, name = editCut().name;
+    // Texts, pictures, cards and sound effects the user made or changed are
+    // theirs: a new edit, of whatever length, keeps them.
+    std::vector<Overlay> ownOverlays;
+    for (const Overlay& overlay : editCut().overlays) {
+        if (overlay.locked) ownOverlays.push_back(overlay);
+    }
+    std::vector<SoundEffect> ownEffects;
+    for (const SoundEffect& effect : editCut().soundEffects) {
+        if (effect.locked) ownEffects.push_back(effect);
+    }
     const EndCard endCard = editCut().endCard;
     // The user's own sounds on the timeline are theirs: a new edit keeps them.
     std::vector<AudioClip> audioClips = editCut().audioClips;
@@ -616,6 +663,7 @@ bool EditSession::applyAutoEdit(const Cut& cut, Time musicIn, std::uint64_t seed
     editCut().id = id;
     editCut().name = name;
     editCut().endCard = endCard;
+    keepOwn(editCut(), ownOverlays, ownEffects);
     // A spotlight's or dev log's end card is as long as its settings say (long enough to scan a code).
     if (project_.mode != ProjectMode::Trailer) editCut().endCard.durationFrames = cut.endCard.durationFrames;
     project_.musicIn = musicIn;

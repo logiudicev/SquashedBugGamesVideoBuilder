@@ -58,6 +58,11 @@ public:
     void startPlayback() { autoPlay_ = true; }
     /// The user asked to close the window.
     void requestQuit() { wantQuit_ = true; }
+    /// Something went wrong inside a frame that should never have: keep the
+    /// work safe (an immediate backup), say so, and carry on.
+    void recoverFromError(const std::string& what);
+    /// The last run ended without closing (a crash): say so, and where its log is.
+    void lastRunCrashed(const std::filesystem::path& log);
 
     /// How much larger or smaller than normal the user wants the interface (1 = normal).
     [[nodiscard]] float interfaceZoom() const { return interfaceZoom_; }
@@ -311,6 +316,7 @@ private:
     void reopenLastProject();
     // A project never saved is backed up here, so a crash does not lose it.
     std::filesystem::path unsavedBackup_;
+    std::filesystem::path crashLog_;  // the log of a run that crashed, to point out once
     bool offerUnsaved_ = false;  // at start: a backup was left behind; ask whether to recover it
     void dropUnsavedBackup();
     std::filesystem::path recoverFile_, recoverAutosave_;

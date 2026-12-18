@@ -1,0 +1,178 @@
+#include "core/CrashLog.hpp"
+
+#include "core/Log.hpp"
+#include "core/PathText.hpp"
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <exception>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <system_error>
+
+#ifdef _WIN32
+#include <windows.h>
+// dbghelp.h needs windows.h first.
+#include <dbghelp.h>
+#else
+#include <execinfo.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <unistd.h>
+#endif
+
+namespace tbr {
+
+namespace fs = std::filesystem;
+
+namespace {
+
+fs::path g_marker;
+
+void onTerminate() {
+    // An exception nobody caught: say which, then let abort() record the stack.
+    std::string what = "no exception";
+    if (const std::exception_ptr current = std::current_exception()) {
+        try {
+            std::rethrow_exception(current);
+        } catch (const std::exception& e) {
+            what = e.what();
+        } catch (...) {
+            what = "an exception of unknown type";
+        }
+    }
+    log::error("CRASH: uncaught exception: {}", what);
+    std::abort();
+}
+
+#ifdef _WIN32
+
+std::wstring g_logFile;
+std::wstring g_dumpFolder;
+
+/// Appends text to the log file without the program's own (possibly broken) machinery.
+void appendRaw(const char* text) {
+    const HANDLE file = CreateFileW(g_logFile.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
+                                    FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return;
+    DWORD written = 0;
+    WriteFile(file, text, static_cast<DWORD>(std::strlen(text)), &written, nullptr);
+    CloseHandle(file);
+}
+
+/// "tbr_studio.exe+0x1234" for an address, so it can be looked up afterward.
+void describeAddress(void* address, char* out, std::size_t size) {
+    HMODULE module = nullptr;
+    char name[MAX_PATH] = "?";
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           static_cast<LPCSTR>(address), &module) &&
+        module) {
+        GetModuleFileNameA(module, name, MAX_PATH);
+        const char* base = std::strrchr(name, '\\');
+        std::snprintf(out, size, "%s+0x%llx", base ? base + 1 : name,
+                      static_cast<unsigned long long>(static_cast<char*>(address) - reinterpret_cast<char*>(module)));
+    } else {
+        std::snprintf(out, size, "%p", address);
+    }
+}
+
+LONG WINAPI onCrash(EXCEPTION_POINTERS* info) {
+    char line[512];
+    char where[300];
+    describeAddress(info->ExceptionRecord->ExceptionAddress, where, sizeof where);
+    std::snprintf(line, sizeof line, "\nCRASH: exception 0x%08lx at %s\n", static_cast<unsigned long>(info->ExceptionRecord->ExceptionCode), where);
+    appendRaw(line);
+    void* frames[48];
+    const USHORT count = CaptureStackBackTrace(0, 48, frames, nullptr);
+    for (USHORT i = 0; i < count; ++i) {
+        describeAddress(frames[i], where, sizeof where);
+        std::snprintf(line, sizeof line, "  #%u %s\n", static_cast<unsigned>(i), where);
+        appendRaw(line);
+    }
+    // A small dump: the stacks and the faulting thread's context, enough to find the line.
+    SYSTEMTIME now;
+    GetLocalTime(&now);
+    wchar_t dumpName[64];
+    swprintf(dumpName, 64, L"\\crash-%04u%02u%02u-%02u%02u%02u.dmp", now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond);
+    const std::wstring dumpPath = g_dumpFolder + dumpName;
+    const HANDLE dump = CreateFileW(dumpPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (dump != INVALID_HANDLE_VALUE) {
+        MINIDUMP_EXCEPTION_INFORMATION exception{GetCurrentThreadId(), info, FALSE};
+        MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), dump, MiniDumpNormal, &exception, nullptr, nullptr);
+        CloseHandle(dump);
+        appendRaw("  crash dump written beside this log\n");
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+#else
+
+int g_logFd = -1;
+
+void onSignal(int signal) {
+    if (g_logFd >= 0) {
+        char line[96];
+        const int length = std::snprintf(line, sizeof line, "\nCRASH: signal %d (%s)\n", signal, strsignal(signal));
+        if (length > 0) (void)!write(g_logFd, line, static_cast<std::size_t>(length));
+        void* frames[64];
+        const int count = backtrace(frames, 64);
+        backtrace_symbols_fd(frames, count, g_logFd);
+    }
+    // Then crash as the system would have, so it is still reported as a crash.
+    ::signal(signal, SIG_DFL);
+    raise(signal);
+}
+
+#endif
+
+}  // namespace
+
+void installCrashLog(const fs::path& logFile) {
+    std::set_terminate(onTerminate);
+    if (logFile.empty()) return;
+#ifdef _WIN32
+    g_logFile = logFile.wstring();
+    g_dumpFolder = logFile.parent_path().wstring();
+    SetUnhandledExceptionFilter(onCrash);
+#else
+    g_logFd = open(logFile.c_str(), O_WRONLY | O_APPEND | O_CLOEXEC);
+    // Its own stack, so a crash from running out of stack can still be written.
+    static char altStack[64 * 1024];
+    stack_t stack{};
+    stack.ss_sp = altStack;
+    stack.ss_size = sizeof altStack;
+    sigaltstack(&stack, nullptr);
+    void* warmUp[1];
+    backtrace(warmUp, 1);  // loads what backtrace() needs now, not inside the handler
+    struct sigaction action {};
+    action.sa_handler = onSignal;
+    action.sa_flags = SA_ONSTACK | SA_RESETHAND;
+    sigemptyset(&action.sa_mask);
+    for (const int signal : {SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT}) sigaction(signal, &action, nullptr);
+#endif
+}
+
+std::optional<fs::path> markRunStarted(const fs::path& folder, const fs::path& logFile) {
+    if (folder.empty()) return std::nullopt;
+    g_marker = folder / "running.txt";
+    std::optional<fs::path> previous;
+    std::error_code ec;
+    if (fs::exists(g_marker, ec)) {
+        std::ifstream in(g_marker, std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        previous = text.empty() ? folder : pathFromUtf8(text);
+    }
+    std::ofstream out(g_marker, std::ios::binary | std::ios::trunc);
+    out << pathToUtf8(logFile);
+    return previous;
+}
+
+void markRunEnded() {
+    if (g_marker.empty()) return;
+    std::error_code ec;
+    fs::remove(g_marker, ec);
+}
+
+}  // namespace tbr

@@ -46,7 +46,7 @@ public:
 private:
     struct Device;
     std::unique_ptr<Device> device_;
-    bool running_ = false;
+    std::atomic<bool> running_{false};
 
     // Single-producer, single-consumer ring of stereo frames.
     std::vector<float> ring_;

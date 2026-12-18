@@ -49,7 +49,7 @@ if(NOT DEFINED VCPKG_INSTALLED_DIR)
 endif()
 
 project(TBRTrailerStudio
-  VERSION 0.6.0
+  VERSION 0.6.1
   DESCRIPTION "Automated promo and trailer studio for Titans: Blood Rage"
   LANGUAGES C CXX)
 
@@ -143,6 +143,8 @@ add_library(tbr_core STATIC
   src/core/ExportReport.cpp
   src/core/ExportReport.hpp
   src/core/Preferences.cpp
+  src/core/SafeFile.cpp
+  src/core/CrashLog.cpp
   src/core/Relink.cpp
   src/core/TimelineView.cpp
   src/core/Relink.hpp
@@ -160,6 +162,9 @@ add_library(tbr_core STATIC
   src/core/Time.hpp)
 target_include_directories(tbr_core PUBLIC src "${CMAKE_BINARY_DIR}/generated")
 target_link_libraries(tbr_core PUBLIC nlohmann_json::nlohmann_json PRIVATE tbr_warnings)
+if(WIN32)
+  target_link_libraries(tbr_core PRIVATE dbghelp)  # crash dumps (core/CrashLog.cpp)
+endif()
 
 # ---------------------------------------------------------------------------
 # tbr_media: reading and writing video and audio through FFmpeg.
@@ -370,6 +375,7 @@ if(TBR_BUILD_TESTS)
   add_executable(tbr_tests
     tests/test_audio_output.cpp
     tests/test_auto_editor.cpp
+    tests/test_safe_file.cpp
     tests/test_beat_tracker.cpp
     tests/test_box_art.cpp
     tests/test_brand_config.cpp

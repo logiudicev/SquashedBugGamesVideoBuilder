@@ -1,4 +1,5 @@
 #include "core/BrandConfig.hpp"
+#include "core/SafeFile.hpp"
 
 #include "core/PathText.hpp"
 
@@ -434,21 +435,9 @@ std::optional<std::string> saveBrandConfig(const BrandConfig& config, const fs::
     if (ec) baseDir = file.parent_path();
     const nlohmann::ordered_json root = brandToJson(config, baseDir);
 
-    // Write beside the target and rename, so a crash never leaves half a file.
-    fs::path temp = file;
-    temp += ".tmp";
-    {
-        std::ofstream stream(temp, std::ios::binary | std::ios::trunc);
-        if (!stream) return "cannot write " + pathToUtf8(temp);
-        stream << root.dump(2) << '\n';
-        if (!stream.flush()) return "cannot write " + pathToUtf8(temp);
-    }
-    fs::rename(temp, file, ec);
-    if (ec) {
-        fs::remove(temp);
-        return "cannot replace " + pathToUtf8(file) + ": " + ec.message();
-    }
-    return std::nullopt;
+    // Beside the target and renamed, so a crash never leaves half a file;
+    // never throws (Windows briefly locks a file that was just written).
+    return replaceFileContents(file, root.dump(2) + '\n');
 }
 
 BrandLoadResult applyBrandOverrides(const BrandConfig& base, std::string_view overrides) {

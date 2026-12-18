@@ -1,4 +1,5 @@
 #include "analysis/FootageAnalysis.hpp"
+#include "core/SafeFile.hpp"
 
 #include "core/JsonRead.hpp"
 #include "core/PathText.hpp"
@@ -465,9 +466,7 @@ public:
             fs::remove(temp_, ec);
             return false;
         }
-        fs::rename(temp_, file_, ec);
-        if (ec) fs::remove(temp_, ec);
-        return !ec;
+        return !replaceFileWith(temp_, file_);
     }
 
 private:
@@ -951,8 +950,7 @@ AnalyzeResult analyzeFootageCached(const fs::path& file, const fs::path& cacheDi
             std::ofstream stream(temp, std::ios::binary | std::ios::trunc);
             stream << analysisToJson(*result.analysis);
         }
-        fs::rename(temp, cached, ec);  // a cache that cannot be written is not an error
-        if (ec) fs::remove(temp, ec);
+        (void)replaceFileWith(temp, cached);  // a cache that cannot be written is not an error
     }
     return result;
 }

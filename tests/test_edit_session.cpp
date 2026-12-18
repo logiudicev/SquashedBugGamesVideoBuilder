@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 
@@ -546,4 +547,79 @@ TEST_CASE("a transition's length can be set, and dragging it is one undo step", 
     t.session.undo();
     CHECK(t.session.cut().clips[2].transition == Transition{TransitionType::Shutter, 21});
     CHECK(validateProject(t.session.project()).empty());
+}
+
+TEST_CASE("texts, cards and sounds the user made or changed survive a new edit of any length", "[edit]") {
+    Three t;  // 180 frames of clips
+    // The automatic edit's own callout and studio card, as a first edit made them.
+    Cut first = t.session.cut();
+    Overlay callout;
+    callout.id = "callout1";
+    callout.text = "BRUTAL COMBAT";
+    callout.timelineFrame = 60;
+    callout.durationFrames = 40;
+    Overlay card;
+    card.id = "studio_card";
+    card.kind = OverlayKind::StudioCard;
+    card.durationFrames = 30;
+    first.overlays = {callout, card};
+    REQUIRE(t.session.applyAutoEdit(first, Time{}, 1, {}));
+
+    // The user changes the callout and adds a text and a sound of their own.
+    Overlay changed = t.session.cut().overlays[0];
+    CHECK_FALSE(changed.locked);
+    changed.scale = 1.5;
+    changed.text = "BRUTAL 2.5D COMBAT";
+    changed.timelineFrame = 150;
+    REQUIRE(t.session.updateOverlay(changed, false));
+    CHECK(t.session.cut().overlays[0].locked);  // changing it made it the user's
+    const std::string own = t.session.addTextOverlay("WISHLIST", 10, 20);
+    REQUIRE_FALSE(own.empty());
+    const std::string sound = t.session.addSoundEffect(SfxKind::Impact, 170);
+    REQUIRE_FALSE(sound.empty());
+
+    // A new, shorter edit (100 frames) arrives with its own callout and card.
+    Cut second = t.session.cut();
+    second.clips.resize(2);  // 60 + 30 frames, then made 100 below
+    second.clips[1].durationFrames = 40;
+    second.soundEffects.clear();
+    callout.text = "NEW TEXT FROM THE BRAND";
+    second.overlays = {callout, card};
+    REQUIRE(t.session.applyAutoEdit(second, Time{}, 2, {}));
+    const Cut& cut = t.session.cut();
+    REQUIRE(cut.bodyFrames() == 100);
+
+    const auto find = [&](const std::string& id) {
+        const Cut& now = t.session.cut();  // undo replaces the project, so look it up each time
+        const auto it = std::find_if(now.overlays.begin(), now.overlays.end(), [&](const Overlay& o) { return o.id == id; });
+        REQUIRE(it != now.overlays.end());
+        return *it;
+    };
+    // The user's version of the callout replaced the new edit's, moved inside the shorter edit.
+    const Overlay kept = find("callout1");
+    CHECK(kept.text == "BRUTAL 2.5D COMBAT");
+    CHECK(kept.scale == 1.5);
+    CHECK(kept.durationFrames == 40);
+    CHECK(kept.endFrame() == 100);
+    CHECK(std::count_if(cut.overlays.begin(), cut.overlays.end(), [](const Overlay& o) { return o.id == "callout1"; }) == 1);
+    // Their own text and sound are still there; the untouched card is the new edit's.
+    CHECK(find(own).text == "WISHLIST");
+    CHECK(find("studio_card").durationFrames == 30);
+    REQUIRE(cut.soundEffects.size() == 1);
+    CHECK(cut.soundEffects[0].id == sound);
+    CHECK(cut.soundEffects[0].timelineFrame < cut.totalFrames());
+    CHECK(validateProject(t.session.project()).empty());
+
+    // Unticking "keep" lets the next edit redo it.
+    Overlay released = find("callout1");
+    released.locked = false;
+    REQUIRE(t.session.updateOverlay(released, false));
+    CHECK_FALSE(find("callout1").locked);
+    REQUIRE(t.session.applyAutoEdit(second, Time{}, 3, {}));
+    CHECK(find("callout1").text == "NEW TEXT FROM THE BRAND");
+
+    // One undo step brings the edit before back, the user's things included.
+    CHECK(t.session.undoLabel() == "Automatic edit");
+    t.session.undo();
+    CHECK(find("callout1").text == "BRUTAL 2.5D COMBAT");
 }

@@ -181,6 +181,8 @@ private:
     };
 
     /// Records the current state for undo, unless coalescing with the last step.
+    /// Puts the user's own overlays and sound effects into a newly made cut, fitted to its length.
+    static void keepOwn(Cut& cut, const std::vector<Overlay>& overlays, const std::vector<SoundEffect>& effects);
     void begin(const std::string& label, bool coalesce);
     /// Re-packs the clips end to end, checks the result and bumps the revision.
     /// If the project became invalid, restores the previous state and returns false.

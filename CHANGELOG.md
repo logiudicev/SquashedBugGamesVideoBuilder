@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.1
+
+Fixed:
+- A crash while editing texts, cards and other settings on Windows. Saving the brand settings could crash the program when another program (an antivirus scan, a cloud sync folder) held the file for a moment. Every save now waits and tries again, and a save that still fails shows a message instead of closing the program.
+- Changing a setting that makes the edit again (such as the length) no longer throws away the texts, cards and sounds you made or changed. Anything you add or change is kept, moved inside the new length if needed. A new "Keep when the edit is made again" box on each text lets you hand one back to the automatic edit.
+
+Improved:
+- If something unexpected goes wrong while you edit, the program saves your work and keeps running instead of closing.
+- If the program ever does close unexpectedly, it says so the next time it opens and shows the log file to send us. On Windows a crash report (crash-*.dmp) is saved next to it.
+
 ## 0.6.0
 
 New:
