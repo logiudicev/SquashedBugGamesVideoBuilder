@@ -38,6 +38,9 @@ slow motion through it, back to normal.
 Still to come: installers (today the downloads are archives to unpack). The plan, the technology choices and the open
 questions are in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
 
+Reports: status write-ups, newest first, are in [docs/reports/](docs/reports/). Latest:
+[wrap-up, 2026-12-18](docs/reports/wrapup-2026-12-18.md) (what shipped, branches, and every requirement still open).
+
 **Tried on real material once:** four captures of the game and one track from its
 soundtrack. That run changed the pacing rules (slow tempos are cut in half-beats,
 quiet intros are skipped, dull footage is never chosen). Of a long song, the edit
@@ -791,6 +794,7 @@ CMakeLists.txt, CMakePresets.json   build description and the presets CLion read
 vcpkg.json                          third-party libraries, pinned
 cmake/TbrShaders.cmake              compiles and embeds shaders at build time
 docs/REQUIREMENTS.md                requirements, design decisions, milestones, open questions
+docs/reports/                       status reports (latest: wrapup-2026-12-18.md)
 config/brand_config.json            brand profile copied to your preferences folder on first run
 assets/fonts/                       bundled fonts (SIL Open Font License)
 assets/brand/                       your logos go here
