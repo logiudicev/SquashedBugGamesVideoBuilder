@@ -351,6 +351,7 @@ Project readProject(const Node& root, const fs::path& baseDir) {
         project.edit.studioCard = edit.boolean("studio_card", true);
         project.edit.hideHud = edit.boolean("hide_hud", true);
         project.edit.notice = edit.boolean("notice", true);
+        project.edit.drop = edit.number("drop", -1.0, 36000.0, -1.0);
         if (edit.has("transitions")) {
             const Node t = edit.at("transitions");
             t.requireObject();
@@ -1197,6 +1198,7 @@ std::string projectToJson(const Project& given, const fs::path& baseDir) {
                              {"hide_hud", project.edit.hideHud},     {"notice", project.edit.notice}};
         const EditChoices usual;
         const EditChoices& e = project.edit;
+        if (e.drop >= 0.0) root["auto_edit"]["drop"] = e.drop;
         if (e.transitions != usual.transitions || e.transitionStyle != usual.transitionStyle || e.transitionPick != usual.transitionPick ||
             e.transitionLength != usual.transitionLength || e.transitionSounds != usual.transitionSounds ||
             e.transitionAtDrop != usual.transitionAtDrop) {

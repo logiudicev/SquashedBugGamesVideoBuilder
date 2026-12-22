@@ -519,6 +519,7 @@ void Editor::forgetProjectState() {
     hudNote_.clear();
     hudLookedIn_.clear();
     autoFoundBpm_ = 0.0;
+    autoDropFrame_ = -1;
     tempoTaps_.clear();
     selectedClip_.clear();
     selectedOverlay_.clear();
@@ -1464,6 +1465,31 @@ void Editor::timelinePanel() {
             const analysis::BeatGrid& grid = picture->beats;
             const bool everyBeat = grid.bpm > 0.0 && pixelsPerSecond * 60.0 / grid.bpm >= 6.0;
             const double pieceEnd = k + 1 < pieces.size() ? piece.end().seconds() : 1e12;
+            // A strip along the bottom shows the parts of the music: where it
+            // is quiet, where it builds, and where it drops (the brightest).
+            if (grid.parts.size() == grid.beats.size()) {
+                const auto partX = [&](std::size_t i) {
+                    const double inSong = i < grid.beats.size() ? grid.beats[i].seconds() : picture->seconds;
+                    const double joined = std::min(piece.at.seconds() + (std::max(inSong, piece.sourceIn.seconds()) - piece.sourceIn.seconds()), pieceEnd);
+                    return std::clamp(xOf(static_cast<std::int64_t>(std::llround((joined - musicIn) * fps))), rowA.x, rowB.x);
+                };
+                for (std::size_t i = 0; i < grid.parts.size();) {
+                    std::size_t end = i + 1;
+                    while (end < grid.parts.size() && grid.parts[end] == grid.parts[i]) ++end;
+                    const analysis::MusicPart part = grid.parts[i];
+                    const float a = partX(i), b = partX(end);
+                    if (part != analysis::MusicPart::Steady && b > a + 0.5f) {
+                        const ImU32 color = part == analysis::MusicPart::Drop ? IM_COL32(255, 120, 40, 230)
+                                            : part == analysis::MusicPart::Build ? IM_COL32(255, 210, 90, 170) : IM_COL32(90, 120, 200, 150);
+                        draw->AddRectFilled(ImVec2(a, bottom - 3.0f), ImVec2(b, bottom), color);
+                        // The label marks where a drop starts; not one already under way at the row's left, where the file's name is.
+                        if (part == analysis::MusicPart::Drop && b - a > em * 3.0f && a > rowA.x + em * 10.0f) {
+                            draw->AddText(ImVec2(a + 3.0f, bottom - 3.0f - ImGui::GetFontSize()), IM_COL32(255, 150, 80, 255), "drop");
+                        }
+                    }
+                    i = end;
+                }
+            }
             for (std::size_t i = 0; i < grid.beats.size(); ++i) {
                 const bool bar = grid.isDownbeat(i);
                 if (!bar && !everyBeat) continue;
@@ -1484,8 +1510,9 @@ void Editor::timelinePanel() {
             const editor::SongMoment moment = editor::songAt(shownProject.musicPlan, Time::fromSecondsRounded(musicIn + frame / fps));
             const editor::SoundPicture* picture = soundPictures_.get(songFile(moment.track), musicOptions);
             const std::string tempo = picture && picture->beats.bpm > 0.0 ? std::format(", {:.1f} BPM", picture->beats.bpm) : "";
-            ImGui::SetTooltip("%s at %s%s%s\nTaller lines are bar lines; cuts land on them.", fileLabel(songFile(moment.track)).c_str(),
-                              timecode(rate.indexAt(moment.at), rate).c_str(), tempo.c_str(), shownProject.muted.music ? " (muted)" : "");
+            ImGui::SetTooltip("%s at %s%s%s\nTaller lines are bar lines; cuts land on them.\nThe strip below: orange where the music drops, yellow where it builds, blue where it is quiet.",
+                              fileLabel(songFile(moment.track)).c_str(), timecode(rate.indexAt(moment.at), rate).c_str(), tempo.c_str(),
+                              shownProject.muted.music ? " (muted)" : "");
         }
     }
     if (cut.endCard.enabled) {
@@ -3272,6 +3299,7 @@ void Editor::finishAutoEdit() {
     autoNotes_ = result.notes;
     if (hudHidden > 0) hudNote_ = "HUD hidden: " + autoEdit_.hud.describe() + ".";
     autoFoundBpm_ = result.bpm;
+    autoDropFrame_ = result.dropFrame;
     selectedClip_.clear();
     selectedOverlay_.clear();
     selectedEndCard_ = false;
@@ -3410,6 +3438,34 @@ void Editor::autoEditPanel() {
     }
     ImGui::Combo("Bars start", &autoBarShift_, "Where the program hears them\0One beat later\0Two beats later\0Three beats later\0");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Change this if cuts are on the beat but the big moments\n(the title, section changes) land on the wrong beat of the bar.");
+    if (session_.project().mode == ProjectMode::Trailer && autoProfile_ != 2 && !session_.project().music.empty()) {
+        // The music's big moment: the fast part of the edit starts on it.
+        const Rate dropRate = session_.project().frameRate;
+        if (autoDrop_ >= 0.0) {
+            ImGui::Text("Big moment: %s into the music (set by you)", timecode(dropRate.indexAt(Time::fromSecondsRounded(autoDrop_)), dropRate).c_str());
+        } else if (autoDropFrame_ >= 0) {
+            ImGui::Text("Big moment: found in the music, at %s of the edit", timecode(autoDropFrame_, dropRate).c_str());
+        } else {
+            ImGui::TextDisabled("Big moment: found from the music, when it has one");
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Where the music kicks in (its drop). The edit builds up to it and the fast\npart starts exactly there. The program looks for it; if it picks the wrong\nplace, move the playhead to the right one and click \"Set at the playhead\".");
+        }
+        const bool inBody = frame_ > 0 && frame_ < session_.cut().bodyFrames();
+        ImGui::BeginDisabled(!inBody);
+        if (ImGui::Button("Set at the playhead")) {
+            autoDrop_ = session_.project().musicIn.seconds() + static_cast<double>(frame_) / dropRate.perSecond();
+        }
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip("Play the edit, stop where the music kicks in, and click here.\nThe edit is made again with its fast part starting at that moment of the song.");
+        }
+        if (autoDrop_ >= 0.0) {
+            ImGui::SameLine();
+            if (ImGui::Button("Find it for me")) autoDrop_ = -1.0;
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Go back to letting the program find the big moment.");
+        }
+    }
     if (session_.project().mode == ProjectMode::Trailer) transitionControls(true);
     ImGui::EndDisabled();
 
@@ -3834,7 +3890,7 @@ void Editor::popups(bool& quit) {
 EditChoices Editor::shownChoices() const {
     return {autoProfile_, static_cast<double>(autoLength_), autoMask_, static_cast<double>(autoBpm_), autoBarShift_, autoStudioCard_, autoHideHud_, autoNotice_,
             autoTransitions_, autoTransitionStyle_, autoTransitionPick_, static_cast<double>(autoTransitionLength_),
-            autoTransitionSounds_, autoTransitionAtDrop_};
+            autoTransitionSounds_, autoTransitionAtDrop_, autoDrop_};
 }
 
 void Editor::frame(const char* rendererName, bool& quit) {
@@ -3856,6 +3912,7 @@ void Editor::frame(const char* rendererName, bool& quit) {
         autoTransitionLength_ = static_cast<float>(kept.transitionLength);
         autoTransitionSounds_ = kept.transitionSounds;
         autoTransitionAtDrop_ = kept.transitionAtDrop;
+        autoDrop_ = kept.drop;
         choicesShown_ = shownChoices();
     }
     finishAutoEdit();

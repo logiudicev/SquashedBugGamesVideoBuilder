@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.0
+
+New:
+- The edit follows the music's drop. The program now hears the parts of a song (quiet, build-up, drop) and a trailer or teaser builds up to a drop and starts its fast part exactly on it, with a riser into it and the boldest transition on it. The timeline shows the parts as a strip under the music. If it picks the wrong moment, stop the playhead where the music kicks in and click **Set at the playhead** in Auto Edit (`autoedit --drop` on the command line).
+
 ## 0.6.1
 
 Fixed:

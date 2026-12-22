@@ -401,6 +401,10 @@ struct EditChoices {
     /// The biggest moment of the edit (where the fast montage starts) gets a
     /// transition of its own, chosen from the style, whatever the amount.
     bool transitionAtDrop = true;
+    /// Where the music's big moment (its drop) is, in seconds of the music's
+    /// own time, when placed by hand; below zero, the program finds it. The
+    /// fast montage of a trailer or teaser starts there.
+    double drop = -1.0;
     bool operator==(const EditChoices&) const = default;
 };
 

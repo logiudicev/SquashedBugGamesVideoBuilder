@@ -194,6 +194,10 @@ int main(int argc, char** argv) {
     autoCommand->add_option("--seed", autoSeed, "Which version to make (default: the project's seed)");
     autoCommand->add_option("--length", autoLength, "Length of the clips part in seconds (default: the profile's)");
     autoCommand->add_option("--bpm", autoBpm, "Use this tempo instead of detecting it");
+    double autoDrop = -1.0;
+    autoCommand->add_option("--drop", autoDrop,
+                            "Where the music's big moment is, in seconds into the song: the fast part starts there (default: found from the music)")
+        ->check(CLI::Range(0.0, 36000.0));
     autoCommand->add_option("--bar-shift", autoBarShift, "Start the bars 1, 2 or 3 beats later, if the big moments land off the \"one\"")
         ->check(CLI::Range(0, 3));
     bool autoNoCard = false;
@@ -511,6 +515,11 @@ int main(int argc, char** argv) {
                 return 1;
             }
         }
+        if (autoDrop >= 0.0) {
+            tbr::EditChoices choices = session.project().edit;
+            choices.drop = autoDrop;
+            session.setEditChoices(choices, false);
+        }
         job.project = session.project();
         job.cacheDir = session.file().parent_path() / ".tbr_cache";
         job.seed = autoSeed != 0 ? autoSeed : session.project().seed;
@@ -557,7 +566,13 @@ int main(int argc, char** argv) {
                     static_cast<double>(result.cut.bodyFrames()) / session.project().frameRate.perSecond());
         if (result.bpm > 0.0) std::printf(", music at %.1f BPM", result.bpm);
         if (session.project().cuts.size() > 1) std::printf(" (cut \"%s\")", session.cut().id.c_str());
-        std::printf("\nSaved %s\n", autoOutput.empty() ? autoProject.c_str() : autoOutput.c_str());
+        std::printf("\n");
+        if (result.dropFrame >= 0) {
+            const double fps = session.project().frameRate.perSecond();
+            std::printf("The fast part starts on the music's drop: %.1f s into the edit, %.1f s into the music\n",
+                        static_cast<double>(result.dropFrame) / fps, result.musicIn.seconds() + static_cast<double>(result.dropFrame) / fps);
+        }
+        std::printf("Saved %s\n", autoOutput.empty() ? autoProject.c_str() : autoOutput.c_str());
         if (const std::string chapters = tbr::youtubeChapters(result.chapters, session.project().frameRate); !chapters.empty()) {
             std::printf("YouTube chapters:\n%s", chapters.c_str());
         }

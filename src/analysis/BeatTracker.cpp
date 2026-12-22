@@ -171,9 +171,68 @@ void finishGrid(BeatGrid& grid, std::span<const float> mono) {
     const auto [low, high] = std::minmax_element(grid.energy.begin(), grid.energy.end());
     const float floor = *low, range = *high - *low;
     for (float& value : grid.energy) value = range > 1e-9f ? (value - floor) / range : 0.5f;
+    findParts(grid);
 }
 
 }  // namespace
+
+void findParts(BeatGrid& grid) {
+    grid.parts.assign(grid.beats.size(), MusicPart::Steady);
+    if (grid.energy.size() != grid.beats.size()) return;
+    const auto firstBar = static_cast<std::size_t>(std::clamp(grid.firstDownbeat, 0, 3));
+    if (grid.beats.size() < firstBar + 4) return;
+    // The level of each whole bar.
+    std::vector<double> level;
+    for (std::size_t beat = firstBar; beat + 4 <= grid.beats.size(); beat += 4) {
+        level.push_back((static_cast<double>(grid.energy[beat]) + grid.energy[beat + 1] + grid.energy[beat + 2] + grid.energy[beat + 3]) / 4.0);
+    }
+    const std::size_t bars = level.size();
+    if (bars < 8) return;
+    const auto mean = [&](std::size_t from, std::size_t to) {
+        double sum = 0;
+        for (std::size_t b = from; b < to; ++b) sum += level[b];
+        return to > from ? sum / static_cast<double>(to - from) : 0.0;
+    };
+    // How much the level steps at each bar line: the four bars after it against the four before.
+    std::vector<double> step(bars, 0.0);
+    for (std::size_t b = 2; b + 2 <= bars; ++b) step[b] = mean(b, std::min(b + 4, bars)) - mean(b >= 4 ? b - 4 : 0, b);
+    // A part starts where the step is big, and bigger than at the bar lines around it.
+    constexpr double kStep = 0.15;
+    std::vector<std::size_t> starts{0};
+    for (std::size_t b = 2; b + 2 <= bars; ++b) {
+        const double size = std::fabs(step[b]);
+        if (size < kStep) continue;
+        bool biggest = true;
+        for (std::size_t other = b >= 2 ? b - 2 : 0; other <= std::min(b + 2, bars - 1); ++other) {
+            // Of equal steps, the earlier one counts.
+            if (other != b && (std::fabs(step[other]) > size || (other < b && std::fabs(step[other]) == size))) biggest = false;
+        }
+        if (biggest && b - starts.back() >= 2) starts.push_back(b);
+    }
+    starts.push_back(bars);
+    std::vector<MusicPart> barPart(bars, MusicPart::Steady);
+    for (std::size_t k = 0; k + 1 < starts.size(); ++k) {
+        const std::size_t from = starts[k], to = starts[k + 1];
+        const double here = mean(from, to);
+        MusicPart part = MusicPart::Steady;
+        if (here < 0.35) {
+            part = MusicPart::Quiet;
+        } else if (k > 0 && step[from] >= 0.2 && here >= 0.6) {
+            part = MusicPart::Drop;
+        }
+        std::fill(barPart.begin() + static_cast<std::ptrdiff_t>(from), barPart.begin() + static_cast<std::ptrdiff_t>(to), part);
+    }
+    // The bars leading into each drop (up to four, within the part before it) build to it.
+    for (std::size_t k = 1; k + 1 < starts.size(); ++k) {
+        const std::size_t drop = starts[k];
+        if (barPart[drop] != MusicPart::Drop || barPart[drop - 1] == MusicPart::Drop) continue;
+        for (std::size_t b = std::max(starts[k - 1], drop >= 4 ? drop - 4 : 0); b < drop; ++b) barPart[b] = MusicPart::Build;
+    }
+    for (std::size_t beat = 0; beat < grid.beats.size(); ++beat) {
+        const std::size_t bar = beat < firstBar ? 0 : std::min((beat - firstBar) / 4, bars - 1);
+        grid.parts[beat] = barPart[bar];
+    }
+}
 
 std::vector<float> onsetEnvelope(std::span<const float> mono) {
     std::vector<float> envelope;
@@ -328,6 +387,7 @@ double tempoFromTaps(const std::vector<double>& tapSeconds) {
 
 void shiftDownbeat(BeatGrid& grid, int beats) {
     grid.firstDownbeat = ((grid.firstDownbeat + beats) % 4 + 4) % 4;
+    if (!grid.parts.empty()) findParts(grid);
 }
 
 }  // namespace tbr::analysis

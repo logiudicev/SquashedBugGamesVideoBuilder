@@ -52,6 +52,7 @@ JoinedMusic joinMusic(const std::vector<SongBeats>& songs, Time crossfade, Time 
             if (beats[i] < sourceIn || beats[i] >= end) continue;
             joined.beats.beats.push_back(at + (beats[i] - sourceIn));
             joined.beats.energy.push_back(i < song.beats.energy.size() ? song.beats.energy[i] : 0.5f);
+            joined.beats.parts.push_back(i < song.beats.parts.size() ? song.beats.parts[i] : analysis::MusicPart::Steady);
         }
         at += end - sourceIn;
         if (last) break;

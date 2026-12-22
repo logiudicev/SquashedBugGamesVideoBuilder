@@ -144,6 +144,7 @@ AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
     edit.transitionLength = project.edit.transitionLength;
     edit.transitionSounds = project.edit.transitionSounds;
     edit.transitionAtDrop = project.edit.transitionAtDrop;
+    edit.dropSeconds = project.edit.drop;
     // The song credit occupies the bottom of the frame for the first six seconds.
     if (!project.music.empty() && project.musicCredit.visible()) edit.calloutsNotBeforeSeconds = 6.0;
     if (options.keepLocked && options.cutIndex < project.cuts.size()) edit.keepLockedFrom = &project.cuts[options.cutIndex];
@@ -252,6 +253,7 @@ AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
     }
     result.cut = std::move(edited.cut);
     result.musicIn = edited.musicIn;
+    result.dropFrame = edited.dropFrame;
     result.musicPlan = finishPlan(joined, result.musicIn, result.cut, project.frameRate);
     result.notes.insert(result.notes.end(), edited.notes.begin(), edited.notes.end());
     (void)report(1.0, "Done");

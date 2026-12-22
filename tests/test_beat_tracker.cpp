@@ -3,7 +3,9 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <numbers>
 #include <vector>
 
@@ -178,4 +180,71 @@ TEST_CASE("the bar lines can be moved without moving the beats", "[beat]") {
     CHECK(grid.isDownbeat(5));
     shiftDownbeat(grid, 3);
     CHECK(grid.isDownbeat(0));
+}
+
+namespace {
+
+/// A regular 120 BPM grid whose bars have the given levels, in runs of {bars, level}.
+analysis::BeatGrid gridOfParts(std::initializer_list<std::pair<int, float>> runs) {
+    int bars = 0;
+    for (const auto& run : runs) bars += run.first;
+    analysis::BeatGrid grid = analysis::regularGrid(120.0, Time{}, Time::fromSecondsRounded(bars * 2.0));
+    std::size_t beat = 0;
+    for (const auto& [count, level] : runs) {
+        for (int i = 0; i < count * 4 && beat < grid.energy.size(); ++i) grid.energy[beat++] = level;
+    }
+    return grid;
+}
+
+}  // namespace
+
+TEST_CASE("the parts of the music are found: quiet, the build, and each drop on its bar line", "[beat][parts]") {
+    using analysis::MusicPart;
+    // A quiet introduction, a verse, the first drop, a breakdown, the second drop.
+    analysis::BeatGrid grid = gridOfParts({{8, 0.1f}, {8, 0.5f}, {16, 1.0f}, {8, 0.2f}, {16, 0.95f}});
+    analysis::findParts(grid);
+    REQUIRE(grid.parts.size() == grid.beats.size());
+    CHECK(grid.drops() == std::vector<std::size_t>{16 * 4, 40 * 4});
+    CHECK(grid.parts[0] == MusicPart::Quiet);
+    CHECK(grid.parts[10 * 4] == MusicPart::Steady);
+    // The four bars before each drop build to it, whatever they were.
+    CHECK(grid.parts[12 * 4] == MusicPart::Build);
+    CHECK(grid.parts[16 * 4 - 1] == MusicPart::Build);
+    CHECK(grid.parts[16 * 4] == MusicPart::Drop);
+    CHECK(grid.parts[31 * 4 + 3] == MusicPart::Drop);
+    CHECK(grid.parts[33 * 4] == MusicPart::Quiet);
+    CHECK(grid.parts[39 * 4] == MusicPart::Build);
+    CHECK(grid.parts.back() == MusicPart::Drop);
+}
+
+TEST_CASE("music at one level has no drop, and neither has a slow swell", "[beat][parts]") {
+    analysis::BeatGrid flat = gridOfParts({{40, 0.8f}});
+    analysis::findParts(flat);
+    CHECK(flat.drops().empty());
+    CHECK(std::all_of(flat.parts.begin(), flat.parts.end(), [](analysis::MusicPart p) { return p == analysis::MusicPart::Steady; }));
+
+    // Rising a little every bar: no bar line where it kicks in.
+    analysis::BeatGrid swell = analysis::regularGrid(120.0, Time{}, Time::fromSecondsRounded(80.0));
+    for (std::size_t i = 0; i < swell.energy.size(); ++i) swell.energy[i] = static_cast<float>(i) / static_cast<float>(swell.energy.size());
+    analysis::findParts(swell);
+    CHECK(swell.drops().empty());
+
+    // Too short to have parts, and a grid with no energy: nothing found, no crash.
+    analysis::BeatGrid brief = gridOfParts({{2, 0.1f}, {3, 1.0f}});
+    analysis::findParts(brief);
+    CHECK(brief.drops().empty());
+    analysis::BeatGrid bare;
+    analysis::findParts(bare);
+    CHECK(bare.parts.empty());
+}
+
+TEST_CASE("moving the bar lines moves the parts with them", "[beat][parts]") {
+    analysis::BeatGrid grid = gridOfParts({{8, 0.2f}, {16, 1.0f}});
+    analysis::findParts(grid);
+    REQUIRE(grid.drops() == std::vector<std::size_t>{32});
+    analysis::shiftDownbeat(grid, 1);
+    // The level steps at beat 32; the nearest bar line is now beat 33.
+    REQUIRE(grid.drops().size() == 1);
+    CHECK(grid.drops().front() % 4 == 1);
+    CHECK(std::llabs(static_cast<long long>(grid.drops().front()) - 32) <= 3);
 }

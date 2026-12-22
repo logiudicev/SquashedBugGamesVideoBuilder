@@ -2,6 +2,7 @@
 #include "core/SpeedRamp.hpp"
 #include "editor/AutoEditor.hpp"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
@@ -847,4 +848,104 @@ TEST_CASE("transition sounds can be turned off, and the speed scales every trans
     }
     CHECK(longer > 0);
     CHECK(validateProject(s.asProject(slow.cut)).empty());
+}
+
+namespace {
+
+/// 120 BPM music of `bars` bars: quiet, then loud from bar `dropBar` on.
+BeatGrid musicWithDrop(int bars, int dropBar, double bpm = 120.0) {
+    BeatGrid grid = analysis::regularGrid(bpm, Time{}, Time::fromSecondsRounded(bars * 4 * 60.0 / bpm));
+    for (std::size_t i = 0; i < grid.energy.size(); ++i) grid.energy[i] = i < static_cast<std::size_t>(dropBar) * 4 ? 0.3f : 1.0f;
+    analysis::findParts(grid);
+    return grid;
+}
+
+}  // namespace
+
+TEST_CASE("the fast montage starts on the music's drop, with a cut, a riser and the bold transition", "[autoedit][drop]") {
+    Setup setup(6, 120.0);
+    // 80 bars (160 s); the music kicks in at bar 40 (80 s).
+    setup.options.beats = musicWithDrop(80, 40);
+    REQUIRE(setup.options.beats.drops() == std::vector<std::size_t>{160});
+    const AutoEditResult result = autoEdit(setup.sources, setup.options);
+    REQUIRE(result.error.empty());
+    const Rate rate = setup.options.frameRate;
+    const std::int64_t body = result.cut.bodyFrames();
+
+    // The passage was chosen so the drop falls where the montage belongs.
+    REQUIRE(result.dropFrame > 0);
+    const double at = static_cast<double>(result.dropFrame) / static_cast<double>(body);
+    CHECK(at >= 0.6);
+    CHECK(at <= 0.88);
+    // In the music's own time it is the drop: 80 s.
+    CHECK((result.musicIn + rate.timeOf(result.dropFrame)).seconds() == Catch::Approx(80.0).margin(0.02));
+
+    // A cut falls exactly on it; every shot after it is a quick one, and no quick ones come before.
+    const std::int64_t beat = rate.indexAt(Time::fromSecondsRounded(0.5));
+    bool cutOnDrop = false;
+    for (const Clip& clip : result.cut.clips) {
+        if (clip.timelineFrame == result.dropFrame) cutOnDrop = true;
+        if (clip.timelineFrame >= result.dropFrame) {
+            CHECK(clip.durationFrames <= beat + 1);
+        } else {
+            CHECK(clip.durationFrames >= beat * 2 - 1);
+        }
+    }
+    CHECK(cutOnDrop);
+    // The riser builds into the drop, and the shot on it arrives with a transition.
+    CHECK(std::any_of(result.cut.soundEffects.begin(), result.cut.soundEffects.end(),
+                      [&](const SoundEffect& e) { return e.kind == SfxKind::Riser && e.timelineFrame == result.dropFrame; }));
+    const auto onDrop = std::find_if(result.cut.clips.begin(), result.cut.clips.end(), [&](const Clip& c) { return c.timelineFrame == result.dropFrame; });
+    REQUIRE(onDrop != result.cut.clips.end());
+    CHECK(onDrop->transition.type != TransitionType::Cut);
+    CHECK(validateProject(setup.asProject(result.cut)).empty());
+}
+
+TEST_CASE("music with no drop is edited as before, and loops ignore drops", "[autoedit][drop]") {
+    Setup setup;
+    CHECK(autoEdit(setup.sources, setup.options).dropFrame == -1);  // no parts were looked for
+    BeatGrid flat = analysis::regularGrid(120.0, Time{}, Time::fromSecondsRounded(160.0));
+    analysis::findParts(flat);
+    setup.options.beats = flat;
+    CHECK(autoEdit(setup.sources, setup.options).dropFrame == -1);
+
+    setup.options.beats = musicWithDrop(80, 40);
+    setup.options.profile = PacingProfile::Loop;
+    CHECK(autoEdit(setup.sources, setup.options).dropFrame == -1);
+    setup.options.profile = PacingProfile::Teaser;
+    const AutoEditResult teaser = autoEdit(setup.sources, setup.options);
+    REQUIRE(teaser.error.empty());
+    REQUIRE(teaser.dropFrame > 0);
+    CHECK((teaser.musicIn + setup.options.frameRate.timeOf(teaser.dropFrame)).seconds() == Catch::Approx(80.0).margin(0.02));
+}
+
+TEST_CASE("a drop placed by hand is used instead of the ones found, on the nearest bar line", "[autoedit][drop]") {
+    Setup setup(6, 120.0);
+    setup.options.beats = musicWithDrop(80, 40);
+    // The user says the big moment is at 61.2 s: bar 31 starts at 62 s, bar 30 at 60 s... the nearest is 62 s.
+    setup.options.dropSeconds = 61.2;
+    const AutoEditResult result = autoEdit(setup.sources, setup.options);
+    REQUIRE(result.error.empty());
+    REQUIRE(result.dropFrame > 0);
+    CHECK((result.musicIn + setup.options.frameRate.timeOf(result.dropFrame)).seconds() == Catch::Approx(62.0).margin(0.02));
+    CHECK(std::any_of(result.cut.clips.begin(), result.cut.clips.end(), [&](const Clip& c) { return c.timelineFrame == result.dropFrame; }));
+    // It also works on music where nothing was found, such as a steady track.
+    setup.options.beats = analysis::regularGrid(120.0, Time{}, Time::fromSecondsRounded(160.0));
+    setup.options.dropSeconds = 100.0;
+    const AutoEditResult steady = autoEdit(setup.sources, setup.options);
+    REQUIRE(steady.error.empty());
+    CHECK((steady.musicIn + setup.options.frameRate.timeOf(steady.dropFrame)).seconds() == Catch::Approx(100.0).margin(0.02));
+    // The same seed still gives the same edit.
+    CHECK(autoEdit(setup.sources, setup.options).cut == steady.cut);
+}
+
+TEST_CASE("slow music keeps its drop on its own bar line when cut in half-beats", "[autoedit][drop]") {
+    Setup setup(6, 120.0);
+    // 90 BPM: a bar is 2.667 s. 60 bars (160 s), the drop at bar 30 (80 s).
+    setup.options.beats = musicWithDrop(60, 30, 90.0);
+    const AutoEditResult result = autoEdit(setup.sources, setup.options);
+    REQUIRE(result.error.empty());
+    REQUIRE(result.dropFrame > 0);
+    CHECK((result.musicIn + setup.options.frameRate.timeOf(result.dropFrame)).seconds() == Catch::Approx(80.0).margin(0.02));
+    CHECK(std::any_of(result.cut.clips.begin(), result.cut.clips.end(), [&](const Clip& c) { return c.timelineFrame == result.dropFrame; }));
 }
