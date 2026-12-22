@@ -1,7 +1,8 @@
 // The automatic editor: turns analyzed footage and music into a cut.
 //
 // Cuts fall on beats, shots get shorter as the music gets louder and the
-// trailer builds, the most exciting moments go where the music peaks, no
+// trailer builds, the fast montage starts on the music's drop when it has
+// one, the most exciting moments go where the music peaks, no
 // moment is used twice, and every vertical or square crop is aimed at the
 // action. The same seed always gives the same edit.
 #pragma once
@@ -45,6 +46,10 @@ struct AutoEditOptions {
     /// Beat grid of the music, in the music's own time. Empty beats means no
     /// music: a steady 120 BPM grid is used so the rhythm is still even.
     analysis::BeatGrid beats;
+    /// Where the music's big moment (its drop) is, in seconds of the music's
+    /// own time, when the user has placed it by hand; below zero, the drops
+    /// the beat tracker found are used. The fast montage starts there.
+    double dropSeconds = -1.0;
     /// Feature callouts to place as text overlays (from the brand profile).
     std::vector<std::string> callouts;
     /// Open with the studio's card over the first shot (trailers only).
@@ -71,6 +76,9 @@ struct AutoEditOptions {
 struct AutoEditResult {
     Cut cut;             ///< Valid when `error` is empty. Keeps the id and name of `keepLockedFrom` if given.
     Time musicIn{};      ///< Where in the music the cut starts (a bar line).
+    /// The timeline frame the music's drop falls on, where the fast montage
+    /// starts; -1 when the music has no drop to follow.
+    std::int64_t dropFrame = -1;
     std::string error;
     std::vector<std::string> notes;  ///< Things worth telling the user (footage reused, and so on).
 };

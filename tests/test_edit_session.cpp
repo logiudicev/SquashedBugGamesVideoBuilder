@@ -254,6 +254,13 @@ TEST_CASE("the automatic edit's settings belong to the project: a new project st
     CHECK(session.modified());
     CHECK_FALSE(session.setEditChoices({5, 0.0, 0, 0.0, 0, true, true}));    // no such kind
     CHECK_FALSE(session.setEditChoices({1, 0.0, 0, 9000.0, 0, true, true})); // no such tempo
+    EditChoices withDrop = session.project().edit;
+    withDrop.drop = 1e9;  // no song is that long
+    CHECK_FALSE(session.setEditChoices(withDrop));
+    withDrop.drop = 42.5;  // the music's big moment, placed by hand
+    CHECK(session.setEditChoices(withDrop));
+    withDrop.drop = -1.0;  // and handed back to the program
+    CHECK(session.setEditChoices(withDrop));
     CHECK(session.project().edit == choices);
 
     // Saved with the project and back when it is opened...

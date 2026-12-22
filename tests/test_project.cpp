@@ -518,7 +518,11 @@ TEST_CASE("the automatic transition settings survive a save, and defaults are no
     project.edit.transitionLength = 1.75;
     project.edit.transitionSounds = false;
     project.edit.transitionAtDrop = false;
+    // The music's big moment, placed by hand: written only then.
+    CHECK(projectToJson(project, dir).find("\"drop\"") == std::string::npos);
+    project.edit.drop = 102.375;
     const std::string json = projectToJson(project, dir);
+    CHECK(json.find("\"drop\"") != std::string::npos);
     CHECK(json.find("\"shutter\"") != std::string::npos);  // ticked ones by name, so they survive new types
     const ProjectLoadResult again = parseProject(json, dir);
     INFO(again.error);

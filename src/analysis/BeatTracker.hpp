@@ -5,10 +5,19 @@
 
 #include "core/Time.hpp"
 
+#include <cstdint>
 #include <span>
 #include <vector>
 
 namespace tbr::analysis {
+
+/// What a stretch of the music is doing, as an edit cares about it.
+enum class MusicPart : std::uint8_t {
+    Steady,  ///< Carrying on at its level.
+    Quiet,   ///< An introduction, a breakdown: well below the track's loudest.
+    Build,   ///< The bars that lead into a drop.
+    Drop,    ///< Where the music kicks in after something quieter, and stays loud.
+};
 
 struct BeatGrid {
     double bpm = 0.0;              ///< 0 when no steady pulse was found.
@@ -22,6 +31,18 @@ struct BeatGrid {
     /// How confident the tempo estimate is, 0 to 1. Below about 0.3 the
     /// interface should ask the user to check or tap the tempo.
     double confidence = 0.0;
+    /// The part of the music each beat belongs to. Same length as `beats`, or
+    /// empty when the parts were not looked for. Parts change on bar lines.
+    std::vector<MusicPart> parts;
+
+    /// The beats on which a drop starts, ascending.
+    [[nodiscard]] std::vector<std::size_t> drops() const {
+        std::vector<std::size_t> found;
+        for (std::size_t i = 1; i < parts.size(); ++i) {
+            if (parts[i] == MusicPart::Drop && parts[i - 1] != MusicPart::Drop) found.push_back(i);
+        }
+        return found;
+    }
 
     [[nodiscard]] bool isDownbeat(std::size_t beatIndex) const {
         return beatIndex >= static_cast<std::size_t>(firstDownbeat) &&
@@ -49,8 +70,13 @@ struct BeatOptions {
 
 /// Moves the bar lines of `grid` later by `beats` (0 to 3) without touching
 /// the beats themselves: for when the tempo is right but the edit treats the
-/// wrong beat as "one".
+/// wrong beat as "one". The parts are found again, since they follow the bars.
 void shiftDownbeat(BeatGrid& grid, int beats);
+
+/// Fills `grid.parts` from its energy and bar lines: where the music is
+/// quiet, where it drops, and the bars that build up to each drop. Music at
+/// one level throughout is all `Steady`. trackBeats has already done this.
+void findParts(BeatGrid& grid);
 
 [[nodiscard]] BeatGrid regularGrid(double bpm, Time firstDownbeat, Time length);
 

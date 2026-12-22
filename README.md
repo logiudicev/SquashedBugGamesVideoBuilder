@@ -446,7 +446,15 @@ Adjusting by hand:
 - If cuts feel off the beat, fix the tempo in Auto Edit: play the music and click
   **Tap** on each beat (four or more times), or press **Half** or **Double** if the
   edit feels twice too busy or too slow. If cuts are on the beat but the title and
-  section changes land on the wrong beat of the bar, change **Bars start**. The edit
+  section changes land on the wrong beat of the bar, change **Bars start**.
+- **The music's big moment.** The program listens for where the music kicks in after a
+  quieter stretch (its drop). A trailer or teaser builds up to it and starts its fast
+  part exactly there, with a riser into it and the boldest transition on it. The timeline
+  shows what it heard as a strip under the music: orange where the music drops, yellow
+  where it builds, blue where it is quiet. If it picked the wrong moment, or the music
+  has no clear drop, play the edit, stop where the music kicks in, and click **Set at
+  the playhead** in Auto Edit; **Find it for me** hands the choice back. On the command
+  line: `autoedit --drop 62.5` (seconds into the song). The edit
   is made again by itself when a setting changes (unless you locked or placed
   clips by hand; then press **Generate again**). These settings are saved with
   the project, so a new project starts from the defaults.

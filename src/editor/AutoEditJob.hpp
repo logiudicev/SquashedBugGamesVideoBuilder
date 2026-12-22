@@ -42,6 +42,7 @@ struct AutoEditJobResult {
     std::vector<MusicPiece> musicPlan;  ///< How the songs are joined; empty for one song as it is.
     std::vector<std::string> notes;
     std::vector<Chapter> chapters;  ///< A spotlight's intro and moves; empty for trailers.
+    std::int64_t dropFrame = -1;  ///< As AutoEditResult::dropFrame; -1 for spotlights and dev logs.
     double bpm = 0.0;          ///< 0 when the project has no music.
     double beatConfidence = 0.0;
     /// For each capture analyzed (by source id): the stretches the edit skips

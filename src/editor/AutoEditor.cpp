@@ -181,12 +181,15 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
         doubled.bpm = grid.bpm * 2.0;
         doubled.confidence = grid.confidence;
         doubled.firstDownbeat = grid.firstDownbeat * 2;
+        const bool hasParts = grid.parts.size() == grid.beats.size();
         for (std::size_t i = 0; i < grid.beats.size(); ++i) {
             doubled.beats.push_back(grid.beats[i]);
             if (grid.energy.size() == grid.beats.size()) doubled.energy.push_back(grid.energy[i]);
+            if (hasParts) doubled.parts.push_back(grid.parts[i]);
             if (i + 1 < grid.beats.size()) {
                 doubled.beats.push_back(Time{(grid.beats[i].ticks() + grid.beats[i + 1].ticks()) / 2});
                 if (grid.energy.size() == grid.beats.size()) doubled.energy.push_back((grid.energy[i] + grid.energy[i + 1]) / 2);
+                if (hasParts) doubled.parts.push_back(grid.parts[i]);
             }
         }
         grid = std::move(doubled);
@@ -221,26 +224,79 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
         }
         return end;
     };
+    // The music's drops: where it kicks in after something quieter. The fast
+    // montage of a trailer or teaser starts on one, so the passage is chosen
+    // to put a drop where the montage belongs. A drop placed by hand is the
+    // only one considered. Loops have one pace and no use for a drop.
+    const bool followsDrop = options.profile != PacingProfile::Loop;
+    const double montageAt = options.profile == PacingProfile::Teaser ? 0.7 : 0.8;  // where beatsPerShot starts the montage
+    const double dropIdeal = options.profile == PacingProfile::Teaser ? 0.68 : 0.75;
+    const double dropEarliest = options.profile == PacingProfile::Teaser ? 0.5 : 0.6, dropLatest = 0.88;
+    const std::size_t barPhase = first;
+    std::vector<std::size_t> dropBeats;
+    bool dropByHand = false;
+    if (followsDrop && options.dropSeconds >= 0.0) {
+        // The bar line nearest the moment the user chose.
+        std::size_t nearest = grid.beats.size();
+        double distance = 1e18;
+        for (std::size_t beat = barPhase; beat < grid.beats.size(); beat += barBeats) {
+            const double d = std::fabs(grid.beats[beat].seconds() - options.dropSeconds);
+            if (d < distance) distance = d, nearest = beat;
+        }
+        if (nearest < grid.beats.size()) dropBeats.push_back(nearest), dropByHand = true;
+    } else if (followsDrop) {
+        for (const std::size_t beat : grid.drops()) {
+            if (beat >= barPhase && (beat - barPhase) % barBeats == 0) dropBeats.push_back(beat);
+        }
+    }
+    // How well a passage from `start` to `end` places a drop, and which: above
+    // zero when one falls where the montage can start on it.
+    const auto dropIn = [&](std::size_t start, std::size_t end, std::size_t& which) {
+        double best = 0.0;
+        const double length = (grid.beats[end] - grid.beats[start]).seconds();
+        for (const std::size_t drop : dropBeats) {
+            if (drop <= start || drop >= end || length <= 0.0) continue;
+            const double at = (grid.beats[drop] - grid.beats[start]).seconds() / length;
+            double value;
+            if (dropByHand) {
+                value = 10.0 - std::fabs(at - dropIdeal);  // anywhere, but nearest the ideal place wins
+            } else {
+                if (at < dropEarliest || at > dropLatest) continue;
+                const double lift = std::clamp(energyAt(drop, drop + barBeats) - energyAt(drop - std::min(drop, barBeats), drop), 0.0, 1.0);
+                // More than a passage without a drop can score, however loud it is and well it ends.
+                value = 4.0 + lift - std::fabs(at - dropIdeal);
+            }
+            if (value > best) best = value, which = drop;
+        }
+        return best;
+    };
     // Which passage of the music to use. It starts on a bar where the music is
-    // at least half as energetic as it gets (no quiet introduction), with enough
-    // music after it for the end card. Of those, the passage that is loud
-    // throughout and loudest at the end wins, best of all one that ends just
-    // before the music drops: the end of a section, where an edit can stop.
+    // at least half as energetic as it gets (no quiet introduction; a passage
+    // that builds to a drop may start as low as it likes: the quiet before
+    // is what makes the drop), with enough music after it for
+    // the end card. A passage with a drop where the montage starts wins; then
+    // the passage that is loud throughout and loudest at the end, best of all
+    // one that ends just before the music falls away: the end of a section,
+    // where an edit can stop.
+    std::size_t dropBeat = 0;  // 0: none (a drop is always after the start)
     if (grid.energy.size() == grid.beats.size()) {
         const double introBeatSeconds = grid.bpm > 0 ? 60.0 / grid.bpm : 0.5;
         const auto needed = static_cast<std::size_t>(wanted / introBeatSeconds) + 8;
         double bestScore = -1.0;
         std::size_t best = first;
         for (std::size_t beat = first; beat + needed < grid.beats.size(); beat += barBeats) {
-            if (energyAt(beat, beat + barBeats) < 0.5) continue;
             const std::size_t end = endFor(beat);
+            std::size_t drop = 0;
+            const double onDrop = dropIn(beat, end, drop);
+            if (dropByHand ? onDrop <= 0.0 && bestScore >= 10.0 : onDrop <= 0.0 && energyAt(beat, beat + barBeats) < 0.5) continue;
             const std::size_t tailBeats = std::max<std::size_t>(4, (end - beat) / 4);
             const double whole = energyAt(beat, end), tail = energyAt(end - std::min(tailBeats, end - beat), end);
             const double after = energyAt(end, end + 8);
-            const double score = whole + tail + 1.5 * std::max(0.0, tail - after);
+            const double score = (dropByHand && onDrop > 0.0 ? 0.0 : whole + tail + 1.5 * std::max(0.0, tail - after)) + onDrop;
             if (score > bestScore + 1e-9) {  // ties go to the earlier start
                 bestScore = score;
                 best = beat;
+                dropBeat = drop;
             }
         }
         first = best;
@@ -256,15 +312,27 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
 
     // --- where the cuts go ---------------------------------------------------------
     const double beatSeconds = (grid.beats[last] - grid.beats[first]).seconds() / static_cast<double>(last - first);
+    // With a drop to follow, the edit's own clock is bent so that its montage
+    // starts exactly there: everything before the drop is the build-up,
+    // everything after it the montage.
+    if (dropBeat <= first || dropBeat >= last) dropBeat = 0;
+    const double dropAt = dropBeat ? static_cast<double>(beatFrame(dropBeat)) / static_cast<double>(bodyFrames) : 0.0;
+    if (dropBeat) result.dropFrame = beatFrame(dropBeat);
+    const auto paced = [&](double progress) {
+        if (!dropBeat || dropAt <= 0.0 || dropAt >= 1.0) return progress;
+        return progress < dropAt ? progress / dropAt * montageAt : montageAt + (progress - dropAt) / (1.0 - dropAt) * (1.0 - montageAt);
+    };
     std::vector<Slot> slots;
     for (std::size_t beat = first; beat < last;) {
-        const double progress = static_cast<double>(beatFrame(beat)) / static_cast<double>(bodyFrames);
+        const double progress = paced(static_cast<double>(beatFrame(beat)) / static_cast<double>(bodyFrames));
         int length = beatsPerShot(options.profile, progress, energyAt(beat, std::min(beat + 4, last)), beatSeconds);
         // Long shots start and end on bar lines; never run past the end.
         const std::size_t inBar = (beat - first) % 4;
         if (length >= 4 && inBar != 0) length = static_cast<int>(4 - inBar);
         if (length == 2 && inBar % 2 == 1) length = 1;
         length = static_cast<int>(std::min<std::size_t>(static_cast<std::size_t>(length), last - beat));
+        // Nor past the drop: a cut always falls on it.
+        if (dropBeat && beat < dropBeat) length = static_cast<int>(std::min<std::size_t>(static_cast<std::size_t>(length), dropBeat - beat));
         Slot slot;
         slot.start = beatFrame(beat);
         slot.end = beatFrame(beat + static_cast<std::size_t>(length));
@@ -687,8 +755,12 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
     const std::int64_t bodyEnd = result.cut.bodyFrames();
     const auto riserRoom = static_cast<std::int64_t>(rate.perSecond() * 3.0);
     // The first one-beat shot after longer ones, in the second half, starts the montage.
+    // When the music has a drop, that is the shot that starts on it.
     std::size_t montage = 0;
-    for (std::size_t i = 1; i < result.cut.clips.size(); ++i) {
+    for (std::size_t i = 1; i < result.cut.clips.size() && result.dropFrame >= riserRoom; ++i) {
+        if (result.cut.clips[i].timelineFrame == result.dropFrame) montage = i;
+    }
+    for (std::size_t i = 1; i < result.cut.clips.size() && montage == 0; ++i) {
         const Clip& clip = result.cut.clips[i];
         if (result.cut.clips[i - 1].durationFrames > clip.durationFrames && clip.durationFrames <= beatLength + 1 &&
             clip.timelineFrame >= riserRoom && clip.timelineFrame * 2 >= bodyEnd) {
