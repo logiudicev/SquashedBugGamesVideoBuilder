@@ -241,6 +241,7 @@ Cut readCut(const Node& node, const fs::path& baseDir, const CutTiming& timing) 
         }
         cut.timing.kind = static_cast<int>(own.integer("kind", 0, 2, timing.kind));
         cut.timing.seconds = own.number("seconds", 0.0, 600.0, timing.seconds);
+        cut.timing.opening = static_cast<int>(own.integer("opening", 0, 2, timing.opening));
         if (own.has("music_plan")) {
             cut.timing.musicPlan.clear();
             own.each("music_plan", [&](const Node& item) { cut.timing.musicPlan.push_back(readPiece(item)); });
@@ -361,6 +362,9 @@ Project readProject(const Node& root, const fs::path& baseDir) {
         project.edit.notice = edit.boolean("notice", true);
         project.edit.drop = edit.number("drop", -1.0, 36000.0, -1.0);
         project.edit.impacts = static_cast<int>(edit.integer("impacts", 0, 2, 1));
+        project.edit.hook = edit.boolean("hook", true);
+        project.edit.hookText = edit.string("hook_text", "");
+        project.edit.opening = static_cast<int>(edit.integer("opening", 0, 2, 0));
         if (edit.has("transitions")) {
             const Node t = edit.at("transitions");
             t.requireObject();
@@ -900,7 +904,7 @@ std::string planProblem(const Project& project, const std::vector<MusicPiece>& p
 }  // namespace
 
 CutTiming Project::timing() const {
-    return CutTiming{musicIn, musicPlan, seed, edit.kind, edit.seconds};
+    return CutTiming{musicIn, musicPlan, seed, edit.kind, edit.seconds, edit.opening};
 }
 
 void Project::useTiming(const CutTiming& own) {
@@ -909,6 +913,7 @@ void Project::useTiming(const CutTiming& own) {
     seed = own.seed;
     edit.kind = own.kind;
     edit.seconds = own.seconds;
+    edit.opening = own.opening;
 }
 
 std::string validateProject(const Project& project) {
@@ -1216,6 +1221,9 @@ std::string projectToJson(const Project& given, const fs::path& baseDir) {
         const EditChoices& e = project.edit;
         if (e.drop >= 0.0) root["auto_edit"]["drop"] = e.drop;
         if (e.impacts != usual.impacts) root["auto_edit"]["impacts"] = e.impacts;
+        if (e.hook != usual.hook) root["auto_edit"]["hook"] = e.hook;
+        if (!e.hookText.empty()) root["auto_edit"]["hook_text"] = e.hookText;
+        if (e.opening != 0) root["auto_edit"]["opening"] = e.opening;
         if (e.transitions != usual.transitions || e.transitionStyle != usual.transitionStyle || e.transitionPick != usual.transitionPick ||
             e.transitionLength != usual.transitionLength || e.transitionSounds != usual.transitionSounds ||
             e.transitionAtDrop != usual.transitionAtDrop) {
@@ -1271,6 +1279,7 @@ std::string projectToJson(const Project& given, const fs::path& baseDir) {
         if (project.cuts.size() > 1) {
             const CutTiming& own = cut.timing;
             cutJson["timing"] = {{"music_in_ticks", own.musicIn.ticks()}, {"seed", own.seed}, {"kind", own.kind}, {"seconds", own.seconds}};
+            if (own.opening != 0) cutJson["timing"]["opening"] = own.opening;
             if (!own.musicPlan.empty()) {
                 cutJson["timing"]["music_plan"] = OrderedJson::array();
                 for (const MusicPiece& piece : own.musicPlan) cutJson["timing"]["music_plan"].push_back(pieceToJson(piece));

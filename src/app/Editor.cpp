@@ -3425,6 +3425,30 @@ void Editor::autoEditPanel() {
             footageMarksButton(session_.project().sources.front().id);
             footageMarksSummary();
         }
+        if (autoProfile_ != 1) {
+            // Short videos are kept or swiped away in their first two seconds.
+            ImGui::Checkbox("Open on the strongest moment", &autoHook_);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("The hook: the video starts on the hardest hit in all your footage, a third of a second in,\nbecause viewers of short videos decide in the first two seconds whether to keep watching.");
+            }
+            if (autoHook_) {
+                ImGui::Combo("Opening", &autoOpening_, "The strongest moment\0The second strongest\0The third strongest\0");
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Which moment the video opens on. Each cut keeps its own.");
+                ImGui::InputTextWithHint("Hook words", "none (for example: THIS BOSS HAS NO MERCY)", &autoHookText_);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Shown large at the top for the first two seconds. Leave empty for none.");
+                const bool room = session_.project().cuts.size() + 2 <= kMaxCuts;
+                ImGui::BeginDisabled(!room || noFootage || !openingsQueued_.empty() || session_.cut().clips.empty());
+                if (ImGui::Button("Make all three openings to compare")) {
+                    // This cut becomes opening A; B and C are made as cuts of their own.
+                    autoOpening_ = 0;
+                    openingsQueued_ = {1, 2};
+                }
+                ImGui::EndDisabled();
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                    ImGui::SetTooltip("Makes two more cuts of this edit, each opening on a different moment (B and C).\nExport all three, post them, and keep the one that holds viewers best.");
+                }
+            }
+        }
     }
     ImGui::Combo("Not action", &autoMask_, "Nothing\0Bars at top and bottom\0The four corners\0");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Parts of the screen to disregard when judging how much is happening,\nso health bars and timers do not count as action.");
@@ -3926,7 +3950,7 @@ void Editor::popups(bool& quit) {
 EditChoices Editor::shownChoices() const {
     return {autoProfile_, static_cast<double>(autoLength_), autoMask_, static_cast<double>(autoBpm_), autoBarShift_, autoStudioCard_, autoHideHud_, autoNotice_,
             autoTransitions_, autoTransitionStyle_, autoTransitionPick_, static_cast<double>(autoTransitionLength_),
-            autoTransitionSounds_, autoTransitionAtDrop_, autoImpacts_, autoDrop_};
+            autoTransitionSounds_, autoTransitionAtDrop_, autoImpacts_, autoDrop_, autoHook_, autoHookText_, autoOpening_};
 }
 
 void Editor::frame(const char* rendererName, bool& quit) {
@@ -3950,9 +3974,36 @@ void Editor::frame(const char* rendererName, bool& quit) {
         autoTransitionAtDrop_ = kept.transitionAtDrop;
         autoDrop_ = kept.drop;
         autoImpacts_ = kept.impacts;
+        autoHook_ = kept.hook;
+        autoHookText_ = kept.hookText;
+        autoOpening_ = kept.opening;
         choicesShown_ = shownChoices();
     }
     finishAutoEdit();
+    // The other openings of a short video, one cut at a time: a copy of the
+    // cut shown, then its own edit with the next strongest moment first.
+    if (!openingsQueued_.empty() && !autoEdit_.running && !autoEditWanted_ && !choicesRemake_ && !ImGui::IsAnyItemActive()) {
+        const int opening = openingsQueued_.front();
+        openingsQueued_.erase(openingsQueued_.begin());
+        // "Teaser" gives "Teaser B" and "Teaser C"; made from "Teaser B", C is still "Teaser C".
+        std::string base = session_.cut().name;
+        if (base.size() > 2 && base[base.size() - 2] == ' ' && (base.back() == 'B' || base.back() == 'C')) base.resize(base.size() - 2);
+        pause();
+        if (session_.addCut(base + (opening == 1 ? " B" : " C"), true).empty()) {
+            openingsQueued_.clear();
+            status(std::format("A project can hold {} cuts at most.", kMaxCuts), true);
+        } else {
+            EditChoices choices = session_.project().edit;
+            choices.opening = opening;
+            session_.setEditChoices(choices, false);
+            selectedClip_.clear();
+            selectedOverlay_.clear();
+            selectedEndCard_ = false;
+            frame_ = 0;
+            autoEditWanted_ = true;
+            if (openingsQueued_.empty()) status("Made openings B and C as cuts of their own. Choose between them in the cut list on the timeline.");
+        }
+    }
     if (autoEditWanted_ && !autoEdit_.running) {
         autoEditWanted_ = false;
         if (!session_.project().sources.empty() && spotlightReady()) {

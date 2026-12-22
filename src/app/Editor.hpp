@@ -272,6 +272,10 @@ private:
     bool autoTransitionSounds_ = true;
     bool autoTransitionAtDrop_ = true;
     int autoImpacts_ = 1;             // impact frames: 0 none, 1 a few, 2 more
+    bool autoHook_ = true;            // teasers and loops open on the strongest moment
+    std::string autoHookText_;        // words over the first two seconds
+    int autoOpening_ = 0;             // 0 to 2: which of the strongest moments opens the edit
+    std::vector<int> openingsQueued_; // openings still to be made as cuts of their own
     double autoDrop_ = -1.0;          // seconds into the music; below zero: found by the program
     std::int64_t autoDropFrame_ = -1; // where the last edit put the drop; -1 none or not known
     std::vector<std::filesystem::path> hudLookedIn_;  // captures already searched for a HUD

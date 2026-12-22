@@ -797,7 +797,8 @@ bool EditSession::setEditChoices(const EditChoices& choices, bool coalesce) {
     if (project_.edit == choices) return true;
     if (choices.kind < 0 || choices.kind > 2 || choices.ignoreHud < 0 || choices.ignoreHud > 2 || choices.barShift < 0 ||
         choices.barShift > 3 || !(choices.seconds >= 0.0 && choices.seconds <= 600.0) || !(choices.bpm >= 0.0 && choices.bpm <= 400.0) ||
-        !(choices.drop <= 36000.0) || choices.impacts < 0 || choices.impacts > 2) {
+        !(choices.drop <= 36000.0) || choices.impacts < 0 || choices.impacts > 2 ||
+        choices.opening < 0 || choices.opening > 2 || choices.hookText.size() > 200) {
         return false;
     }
     begin("Change the automatic edit", coalesce);

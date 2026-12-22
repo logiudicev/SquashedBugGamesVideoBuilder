@@ -5,6 +5,10 @@
 New:
 - The edit follows the music's drop. The program now hears the parts of a song (quiet, build-up, drop) and a trailer or teaser builds up to a drop and starts its fast part exactly on it, with a riser into it and the boldest transition on it. The timeline shows the parts as a strip under the music. If it picks the wrong moment, stop the playhead where the music kicks in and click **Set at the playhead** in Auto Edit (`autoedit --drop` on the command line).
 - Impact frames. On the hardest hits the picture freezes for a moment, punched in, shaken and flashed, with a heavy impact sound, then snaps back up to speed, the way fighting-game trailers land a blow. The automatic edit places a few by itself, exactly on the hit (it listens to the capture's sound to find it). Choose none, a few or more with **Impact frames** in Auto Edit (`autoedit --impacts`), and give any shot one, move it or take it away with **Freeze on the hit** in the Inspector.
+- A hook for short videos. A teaser or loop now opens on the strongest moment in all your footage, its hit landing a third of a second in (and frozen as an impact frame), because viewers of short videos decide in the first two seconds whether to keep watching. **Hook words** puts a line of your own large at the top for those two seconds, whole on the very first frame. **Make all three openings to compare** makes two more cuts of the same edit, each opening on a different moment, so you can post all three and keep the one that holds viewers best. On the command line: `autoedit --opening`, `--hook-text` and `--no-hook`.
+
+Improved:
+- Words that are on screen when a video starts are whole on its first frame instead of fading in, since that frame is the one a viewer (and a thumbnail) sees first. Choose an arrival for the text in the Inspector to animate it anyway.
 
 ## 0.6.1
 

@@ -194,6 +194,13 @@ int main(int argc, char** argv) {
     autoCommand->add_option("--seed", autoSeed, "Which version to make (default: the project's seed)");
     autoCommand->add_option("--length", autoLength, "Length of the clips part in seconds (default: the profile's)");
     autoCommand->add_option("--bpm", autoBpm, "Use this tempo instead of detecting it");
+    bool autoNoHook = false;
+    autoCommand->add_flag("--no-hook", autoNoHook, "Do not open a teaser or loop on the strongest moment of the footage");
+    int autoOpening = -1;
+    autoCommand->add_option("--opening", autoOpening, "Which moment a teaser or loop opens on: 0 the strongest, 1 the second, 2 the third")
+        ->check(CLI::Range(0, 2));
+    std::string autoHookText;
+    autoCommand->add_option("--hook-text", autoHookText, "Words shown large over the first two seconds of a teaser or loop");
     int autoImpacts = -1;
     autoCommand->add_option("--impacts", autoImpacts, "Impact frames on the hardest hits: 0 none, 1 a few, 2 more (default: the project's, usually 1)")
         ->check(CLI::Range(0, 2));
@@ -518,8 +525,11 @@ int main(int argc, char** argv) {
                 return 1;
             }
         }
-        if (autoDrop >= 0.0 || autoImpacts >= 0) {
+        if (autoDrop >= 0.0 || autoImpacts >= 0 || autoNoHook || autoOpening >= 0 || !autoHookText.empty()) {
             tbr::EditChoices choices = session.project().edit;
+            if (autoNoHook) choices.hook = false;
+            if (autoOpening >= 0) choices.opening = autoOpening;
+            if (!autoHookText.empty()) choices.hookText = autoHookText;
             if (autoDrop >= 0.0) choices.drop = autoDrop;
             if (autoImpacts >= 0) choices.impacts = autoImpacts;
             session.setEditChoices(choices, false);

@@ -542,3 +542,40 @@ TEST_CASE("an impact frame flashes and punches in on the hit, and leaves the res
     CHECK(difference(still(hit, 22), still(f.project, 22)) < 0.5);
     CHECK(difference(still(hit, 40), still(f.project, 40)) < 0.5);
 }
+
+TEST_CASE("words that are there when the video starts are whole on its first frame", "[render][hook]") {
+    Fixture f;
+    RenderOptions options = f.options("16x9-1080p");
+    options.preset.width = 480;
+    options.preset.height = 270;
+    RenderReport report;
+    const auto still = [&](const Project& project, std::int64_t frame) {
+        media::Image out;
+        const std::string error = renderStill(project, f.brand, options, frame, out, report);
+        INFO(error);
+        REQUIRE(error.empty());
+        return out;
+    };
+    // The same callout from frame 0, and from frame 20 as any callout.
+    Project hooked = f.project;
+    Overlay& words = hooked.cuts.front().overlays.front();
+    words.style = "callout";
+    words.timelineFrame = 0;
+    words.durationFrames = 50;
+    Project bare = f.project;
+    bare.cuts.front().overlays.clear();
+    // On the first frame the words already change the picture as much as when they have settled.
+    const double first = difference(still(hooked, 0), still(bare, 0));
+    const double settled = difference(still(hooked, 30), still(bare, 30));
+    CHECK(settled > 0.5);
+    CHECK(first > settled * 0.9);
+    // A callout that starts later still arrives: it is barely there on its own first frame.
+    Project later = hooked;
+    later.cuts.front().overlays.front().timelineFrame = 20;
+    later.cuts.front().overlays.front().durationFrames = 30;
+    CHECK(difference(still(later, 20), still(bare, 20)) < settled * 0.5);
+    // And one given an arrival by hand keeps it, even from the first frame.
+    Project chosen = hooked;
+    chosen.cuts.front().overlays.front().animation = TextAnimation::Rise;
+    CHECK(difference(still(chosen, 0), still(bare, 0)) < settled * 0.5);
+}

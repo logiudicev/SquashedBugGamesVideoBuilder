@@ -520,6 +520,9 @@ TEST_CASE("the automatic transition settings survive a save, and defaults are no
     project.edit.transitionSounds = false;
     project.edit.transitionAtDrop = false;
     project.edit.impacts = 2;
+    project.edit.hook = false;
+    project.edit.hookText = "THIS BOSS HAS \"NO\" MERCY";
+    project.edit.opening = 2;
     // The music's big moment, placed by hand: written only then.
     CHECK(projectToJson(project, dir).find("\"drop\"") == std::string::npos);
     project.edit.drop = 102.375;

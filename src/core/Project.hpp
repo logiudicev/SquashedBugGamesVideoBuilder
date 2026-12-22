@@ -367,6 +367,7 @@ struct CutTiming {
     std::uint64_t seed = 1;
     int kind = 1;           ///< As EditChoices::kind.
     double seconds = 0.0;   ///< As EditChoices::seconds.
+    int opening = 0;        ///< As EditChoices::opening.
     bool operator==(const CutTiming&) const = default;
 };
 inline constexpr std::size_t kMaxCuts = 16;
@@ -420,6 +421,15 @@ struct EditChoices {
     /// own time, when placed by hand; below zero, the program finds it. The
     /// fast montage of a trailer or teaser starts there.
     double drop = -1.0;
+    /// The hook: teasers and loops open on the strongest moment of all the
+    /// footage, since a short video is kept or swiped away in two seconds.
+    bool hook = true;
+    /// Words shown large over the first two seconds of a hooked edit; may be empty.
+    std::string hookText = {};
+    /// Which moment the hook opens on: 0 the strongest, 1 the second, 2 the
+    /// third. Each cut keeps its own (see CutTiming), so the same edit can
+    /// be made with three openings and compared.
+    int opening = 0;
     bool operator==(const EditChoices&) const = default;
 };
 
@@ -601,7 +611,7 @@ struct Project {
     [[nodiscard]] const Cut* findCut(const std::string& id) const;
     /// The project's fields that each cut has its own of.
     [[nodiscard]] CutTiming timing() const;
-    /// Sets the project's fields from a cut's own (musicIn, musicPlan, seed, edit kind and length).
+    /// Sets the project's fields from a cut's own (musicIn, musicPlan, seed, edit kind, length and opening).
     void useTiming(const CutTiming& timing);
     /// What `cut` uses: its own timing when the project has several cuts, the project's otherwise.
     [[nodiscard]] CutTiming timingOf(const Cut& cut) const { return cuts.size() > 1 ? cut.timing : timing(); }

@@ -217,6 +217,9 @@ AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
     edit.transitionAtDrop = project.edit.transitionAtDrop;
     edit.dropSeconds = project.edit.drop;
     edit.impactAmount = project.edit.impacts;
+    edit.hook = project.edit.hook;
+    edit.hookRank = project.edit.opening;
+    edit.hookText = project.edit.hookText;
     // The song credit occupies the bottom of the frame for the first six seconds.
     if (!project.music.empty() && project.musicCredit.visible()) edit.calloutsNotBeforeSeconds = 6.0;
     if (options.keepLocked && options.cutIndex < project.cuts.size()) edit.keepLockedFrom = &project.cuts[options.cutIndex];

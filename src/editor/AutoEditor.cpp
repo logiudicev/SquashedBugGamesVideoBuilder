@@ -597,6 +597,23 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
     // Shots kept for must-use parts choose first, so nothing else takes the footage around a part.
     std::stable_partition(order.begin(), order.end(), [&](std::size_t i) { return reserved[i] >= 0; });
 
+    // The hook: the first shot of a teaser or loop chooses before every other
+    // (bar the must-use parts) and takes the strongest moment there is, or
+    // the second or third strongest when another opening is asked for. No
+    // slow motion in it: it has to hit at once.
+    const bool hooked = options.hook && options.profile != PacingProfile::Trailer && !slots.empty() && slots[0].locked < 0 && reserved[0] < 0;
+    if (hooked) {
+        ramps[0] = {};
+        order.erase(std::remove(order.begin(), order.end(), std::size_t{0}), order.end());
+        const auto afterReserved = std::find_if(order.begin(), order.end(), [&](std::size_t i) { return reserved[i] < 0; });
+        order.insert(afterReserved, 0);
+    }
+    struct HookChoice {
+        double score, action;
+        std::size_t source;
+        Time in;
+    };
+
     std::vector<Clip> filled(slots.size());
     std::vector<int> slotSource(slots.size(), -1);
     int unfilled = 0;
@@ -609,7 +626,11 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
         // a third of the way in, so the hit lands just after the cut, or in
         // the slow section of a speed ramp.
         const Time length = sourceSpan(rate, frames, ramp, frames);
-        const Time lead = ramp.enabled ? sourceSpan(rate, frames, ramp, ramp.slowAtFrame) : Time{length.ticks() / 3};
+        // The hook's hit comes sooner: three tenths of a second after the video starts.
+        const bool hookShot = hooked && index == 0;
+        std::vector<HookChoice> hookChoices;
+        const Time lead = ramp.enabled ? sourceSpan(rate, frames, ramp, ramp.slowAtFrame)
+                          : hookShot ? std::min(Time::fromSecondsRounded(0.3), Time{length.ticks() / 2}) : Time{length.ticks() / 3};
         double bestScore = -1e9, bestAction = 0;
         std::size_t bestSource = sources.size();
         Time bestIn{};
@@ -647,6 +668,11 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
             if (index > 0 && slotSource[index - 1] == static_cast<int>(s)) score -= 0.05;
             if (index + 1 < slots.size() && slotSource[index + 1] == static_cast<int>(s)) score -= 0.05;
             score += random.range(0.0, 0.06);  // the seed's say in the matter
+            if (hookShot) {
+                // What counts for the hook is the hit itself, whatever the seed.
+                score = 0.3 * mean / topIntensity + 0.7 * atPeak / topIntensity + (marked ? 10.0 * onMust : 0.0);
+                hookChoices.push_back({score, shotAction, s, in});
+            }
             if (score > bestScore) {
                 bestScore = score;
                 bestAction = shotAction;
@@ -676,6 +702,24 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
                     if (showsPart(part, at, at + length)) consider(s, at, coverage(part, at, at + length));
                 }
             }
+        }
+        if (hookShot && options.hookRank > 0 && !hookChoices.empty()) {
+            // The moments in order of strength, each a different one: not the
+            // same capture within three seconds of a stronger one.
+            std::stable_sort(hookChoices.begin(), hookChoices.end(), [](const HookChoice& a, const HookChoice& b) { return a.score > b.score; });
+            std::vector<HookChoice> moments;
+            const Time apart = Time::fromSeconds(3);
+            for (const HookChoice& choice : hookChoices) {
+                const bool same = std::any_of(moments.begin(), moments.end(), [&](const HookChoice& m) {
+                    return m.source == choice.source && choice.in < m.in + apart && m.in < choice.in + apart;
+                });
+                if (!same) moments.push_back(choice);
+                if (moments.size() > static_cast<std::size_t>(options.hookRank)) break;
+            }
+            const HookChoice& chosen = moments.back();  // the one asked for, or the last there is
+            bestSource = chosen.source;
+            bestIn = chosen.in;
+            bestAction = chosen.action;
         }
         if (bestSource == sources.size()) {
             ++unfilled;
@@ -885,6 +929,8 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
                 if (at < earliest || at > latest || score <= best.score) continue;
                 best = {i, at, score};
             }
+            // The hook's own hit comes before any other.
+            if (best.score > 0.0 && hooked && i == 0 && clip.timelineFrame == 0) best.score += 1.0;
             if (best.score > 0.0) hits.push_back(best);
         }
         std::stable_sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) { return a.score > b.score; });
@@ -990,6 +1036,19 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
         card.durationFrames = std::clamp<std::int64_t>(end, openingEnd + 1, limit) - openingEnd;
         openingEnd = card.endFrame();
         result.cut.overlays.push_back(std::move(card));
+    }
+    // The hook's words: large, at the top, over the first two seconds.
+    if (hooked && !options.hookText.empty() &&
+        std::none_of(result.cut.overlays.begin(), result.cut.overlays.end(), [](const Overlay& o) { return o.id == "hook"; })) {
+        Overlay words;
+        words.id = "hook";
+        words.text = options.hookText;
+        words.style = "callout";
+        words.anchor = Anchor::Top;
+        words.timelineFrame = 0;
+        words.durationFrames = std::clamp<std::int64_t>(beatAfter(1.9), 1, std::max<std::int64_t>(body * 2 / 3, 1));
+        openingEnd = words.endFrame();
+        result.cut.overlays.push_back(std::move(words));
     }
     calloutsNotBefore += static_cast<double>(openingEnd) / rate.perSecond();
     const std::size_t bars = (last - first) / 4;

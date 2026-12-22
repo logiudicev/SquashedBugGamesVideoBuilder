@@ -1468,7 +1468,11 @@ private:
             animation = overlay.style == "title" ? TextAnimation::Slam : overlay.style == "callout" ? TextAnimation::Rise : TextAnimation::Fade;
         }
         const float fps = static_cast<float>(project_.frameRate.perSecond());
-        const float local = static_cast<float>(frame - overlay.timelineFrame) + 1.0f;
+        // Words that are there when the video starts (a short video's hook) are
+        // whole on its very first frame, the one a viewer and a thumbnail see:
+        // they do not arrive, unless an arrival was chosen for them by hand.
+        const bool thereFromTheStart = overlay.animation == TextAnimation::Auto && overlay.timelineFrame == 0;
+        const float local = static_cast<float>(frame - overlay.timelineFrame) + 1.0f + (thereFromTheStart ? fps : 0.0f);
         const float leaving = ease(static_cast<float>(overlay.endFrame() - frame) / std::max(1.0f, fps * 0.15f));
         float scale = 1.0f, offsetY = 0.0f, alpha = opacity;
         if (animation == TextAnimation::Slam) {
