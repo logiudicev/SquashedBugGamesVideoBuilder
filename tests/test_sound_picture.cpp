@@ -118,3 +118,26 @@ TEST_CASE("the song playing at each moment of the joined music", "[sound-picture
     CHECK(songAt(plan, Time::fromSeconds(70)).track == 1);
     CHECK(songAt(plan, Time::fromSeconds(70)).at == Time::fromSeconds(42));
 }
+
+#include "editor/AutoEditJob.hpp"
+
+TEST_CASE("the sharpest rise in a sound is the hit, to the hundredth of a second", "[impact]") {
+    using tbr::editor::sharpestRise;
+    // 0.4 s of quiet rumble with a loud crack starting at 0.23 s.
+    std::vector<float> sound(19200);
+    for (std::size_t i = 0; i < sound.size(); ++i) {
+        const double t = static_cast<double>(i) / 48000.0;
+        sound[i] = static_cast<float>(0.03 * std::sin(t * 2.0 * std::numbers::pi * 90.0));
+        if (t >= 0.23) sound[i] += static_cast<float>(0.8 * std::exp(-(t - 0.23) * 30.0) * std::sin(t * 2.0 * std::numbers::pi * 1700.0));
+    }
+    const std::optional<std::size_t> rise = sharpestRise(sound);
+    REQUIRE(rise.has_value());
+    CHECK(static_cast<double>(*rise) / 48000.0 == Catch::Approx(0.23).margin(0.011));
+
+    // Nothing stands out in a steady tone or in silence, so no hit is claimed.
+    std::vector<float> tone(19200);
+    for (std::size_t i = 0; i < tone.size(); ++i) tone[i] = static_cast<float>(0.5 * std::sin(static_cast<double>(i) * 0.05));
+    CHECK_FALSE(sharpestRise(tone).has_value());
+    CHECK_FALSE(sharpestRise(std::vector<float>(19200, 0.0f)).has_value());
+    CHECK_FALSE(sharpestRise(std::vector<float>(100, 0.5f)).has_value());  // too short to judge
+}

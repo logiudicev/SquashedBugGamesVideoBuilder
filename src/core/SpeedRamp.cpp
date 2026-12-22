@@ -16,9 +16,37 @@ double smooth(double t) {
 
 }  // namespace
 
+ImpactTiming impactTiming(const Clip& clip) {
+    ImpactTiming timing;
+    if (!clip.impact.enabled || clip.impact.atFrame < 0 || clip.impact.atFrame >= clip.durationFrames) return timing;
+    timing.at = clip.impact.atFrame;
+    // The freeze and the catching up after it share what is left of the clip.
+    timing.hold = std::clamp<std::int64_t>(clip.impact.holdFrames, 0, (clip.durationFrames - timing.at) / 2);
+    return timing;
+}
+
+ImpactFrame defaultImpact(std::int64_t atFrame, double framesPerSecond) {
+    ImpactFrame impact;
+    impact.enabled = true;
+    impact.atFrame = std::max<std::int64_t>(atFrame, 0);
+    impact.holdFrames = std::clamp<std::int64_t>(static_cast<std::int64_t>(framesPerSecond * 0.13 + 0.5), 2, 120);
+    return impact;
+}
+
+namespace {
+
+/// The speed of the clip's own clock at `offset`: stopped while an impact
+/// frame holds, double while it catches up, else 1.
+double impactFactor(const ImpactTiming& timing, std::int64_t offset) {
+    return timing.holds(offset) ? 0.0 : timing.catchesUp(offset) ? 2.0 : 1.0;
+}
+
+}  // namespace
+
 double clipSpeedAt(const Clip& clip, std::int64_t offset) {
     const SpeedRamp& ramp = clip.ramp;
-    if (!ramp.enabled || ramp.slowFrames <= 0) return clip.speed;
+    const double impact = impactFactor(impactTiming(clip), offset);
+    if (!ramp.enabled || ramp.slowFrames <= 0) return clip.speed * impact;
     const double slowStart = static_cast<double>(ramp.slowAtFrame) - static_cast<double>(ramp.slowFrames) / 2.0;
     const double slowEnd = slowStart + static_cast<double>(ramp.slowFrames);
     const double n = static_cast<double>(offset) + 0.5;
@@ -28,11 +56,18 @@ double clipSpeedAt(const Clip& clip, std::int64_t offset) {
     const double outOfSlow = smooth((n - slowEnd) / kBlendFrames);
     double speed = ramp.leadSpeed + (ramp.slowSpeed - ramp.leadSpeed) * intoSlow;
     speed += (1.0 - speed) * outOfSlow;
-    return speed * clip.speed;
+    return speed * clip.speed * impact;
 }
 
 double clipSourceFrames(const Clip& clip, std::int64_t offset) {
-    if (!clip.ramp.enabled || clip.ramp.slowFrames <= 0) return static_cast<double>(offset) * clip.speed;
+    const ImpactTiming timing = impactTiming(clip);
+    if (!clip.ramp.enabled || clip.ramp.slowFrames <= 0) {
+        // Stopped at the hit, then twice as fast until it is where it would have been.
+        std::int64_t played = offset;
+        if (timing.holds(offset)) played = timing.at;
+        else if (timing.catchesUp(offset)) played = timing.at + 2 * (offset - timing.at - timing.hold);
+        return static_cast<double>(played) * clip.speed;
+    }
     double total = 0.0;
     for (std::int64_t i = 0; i < offset; ++i) total += clipSpeedAt(clip, i);
     return total;

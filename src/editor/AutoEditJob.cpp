@@ -6,10 +6,81 @@
 #include "media/AudioReader.hpp"
 #include "media/MediaInfo.hpp"
 
+#include "core/SpeedRamp.hpp"
+
 #include <algorithm>
+#include <cmath>
+#include <map>
 #include <memory>
 
 namespace tbr::editor {
+
+std::optional<std::size_t> sharpestRise(std::span<const float> mono) {
+    constexpr std::size_t kBlock = 480;  // 10 ms
+    const std::size_t blocks = mono.size() / kBlock;
+    if (blocks < 3) return std::nullopt;
+    std::vector<double> level(blocks);
+    double loudest = 0.0;
+    for (std::size_t b = 0; b < blocks; ++b) {
+        double squares = 0.0;
+        for (std::size_t i = 0; i < kBlock; ++i) squares += static_cast<double>(mono[b * kBlock + i]) * mono[b * kBlock + i];
+        level[b] = std::sqrt(squares / static_cast<double>(kBlock));
+        loudest = std::max(loudest, level[b]);
+    }
+    double biggest = 0.0;
+    std::size_t at = 0;
+    for (std::size_t b = 1; b < blocks; ++b) {
+        if (level[b] - level[b - 1] > biggest) biggest = level[b] - level[b - 1], at = b;
+    }
+    // A hit is a real step up: a good part of the loudest level here, and not near silence.
+    if (loudest < 0.01 || biggest < 0.25 * loudest) return std::nullopt;
+    return at * kBlock;
+}
+
+void aimImpacts(Cut& cut, const Project& project) {
+    const Rate rate = project.frameRate;
+    if (!rate.exact()) return;
+    struct Listener {
+        std::unique_ptr<media::AudioReader> reader;  // null: the capture has no sound to hear
+    };
+    std::map<std::string, Listener> listeners;
+    constexpr std::int64_t kReach = 9600;  // a fifth of a second either way
+    std::vector<float> stereo(static_cast<std::size_t>(kReach) * 4), mono(static_cast<std::size_t>(kReach) * 2);
+    for (Clip& clip : cut.clips) {
+        const ImpactTiming timing = impactTiming(clip);
+        if (clip.locked || timing.hold <= 0 || clip.ramp.enabled || clip.speed != 1.0) continue;
+        const ProjectSource* source = project.findSource(clip.source);
+        if (!source) continue;
+        auto found = listeners.find(source->id);
+        if (found == listeners.end()) {
+            Listener listener;
+            if (const media::ProbeResult probed = media::probe(source->file); probed.ok() && probed.info->audio) {
+                std::string error;
+                listener.reader = media::AudioReader::open(*probed.info, error);
+            }
+            found = listeners.emplace(source->id, std::move(listener)).first;
+        }
+        media::AudioReader* reader = found->second.reader.get();
+        if (!reader) continue;
+        const Time guess = clip.sourceIn + rate.timeOf(timing.at);
+        const std::int64_t from = std::max<std::int64_t>(0, rates::audio48k.indexAt(guess) - kReach);
+        if (!reader->seek(from)) continue;
+        const std::size_t got = reader->read(stereo.data(), static_cast<std::size_t>(kReach) * 2);
+        for (std::size_t i = 0; i < got; ++i) mono[i] = 0.5f * (stereo[i * 2] + stereo[i * 2 + 1]);
+        const std::optional<std::size_t> rise = sharpestRise(std::span<const float>(mono.data(), got));
+        if (!rise) continue;
+        const Time hit = rates::audio48k.timeOf(from + static_cast<std::int64_t>(*rise));
+        const std::int64_t at = rate.indexAt(rate.snapNearest(hit - clip.sourceIn));
+        // Still clear of the cut into the shot, and with room to freeze and catch up.
+        const std::int64_t earliest = clip.transition.frames - clip.transition.frames / 2 + 2;
+        if (at == timing.at || at < earliest || at + 2 * clip.impact.holdFrames >= clip.durationFrames) continue;
+        const std::int64_t was = clip.timelineFrame + timing.at, now = clip.timelineFrame + at;
+        clip.impact.atFrame = at;
+        for (SoundEffect& effect : cut.soundEffects) {
+            if (!effect.locked && effect.kind == SfxKind::Impact && effect.timelineFrame == was) effect.timelineFrame = now;
+        }
+    }
+}
 
 std::vector<analysis::MaskRect> maskPreset(MaskPreset preset) {
     switch (preset) {
@@ -145,6 +216,10 @@ AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
     edit.transitionSounds = project.edit.transitionSounds;
     edit.transitionAtDrop = project.edit.transitionAtDrop;
     edit.dropSeconds = project.edit.drop;
+    edit.impactAmount = project.edit.impacts;
+    edit.hook = project.edit.hook;
+    edit.hookRank = project.edit.opening;
+    edit.hookText = project.edit.hookText;
     // The song credit occupies the bottom of the frame for the first six seconds.
     if (!project.music.empty() && project.musicCredit.visible()) edit.calloutsNotBeforeSeconds = 6.0;
     if (options.keepLocked && options.cutIndex < project.cuts.size()) edit.keepLockedFrom = &project.cuts[options.cutIndex];
@@ -252,6 +327,7 @@ AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
         return result;
     }
     result.cut = std::move(edited.cut);
+    aimImpacts(result.cut, project);
     result.musicIn = edited.musicIn;
     result.dropFrame = edited.dropFrame;
     result.musicPlan = finishPlan(joined, result.musicIn, result.cut, project.frameRate);

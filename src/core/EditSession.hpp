@@ -111,6 +111,8 @@ public:
     bool setClipLocked(const std::string& clipId, bool locked);
     /// Sets the clip's speed ramp. A ramped clip's own sound is muted, since it cannot follow the picture.
     bool setClipRamp(const std::string& clipId, const SpeedRamp& ramp, bool coalesce = false);
+    /// A freeze on a hit inside the clip; `impact.enabled` false takes it away.
+    bool setClipImpact(const std::string& clipId, const ImpactFrame& impact, bool coalesce = false);
     /// Sets how the clip arrives. `frames` 0 or less: the type's usual length.
     /// The length is shortened to fit both shots. `coalesce` merges a run of
     /// changes (dragging the length) into one undo step.

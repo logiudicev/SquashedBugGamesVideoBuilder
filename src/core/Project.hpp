@@ -175,6 +175,17 @@ struct SpeedRamp {
     bool operator==(const SpeedRamp&) const = default;
 };
 
+/// An impact frame: on a hit the picture freezes for a moment, punched in,
+/// shaken and flashed, then snaps forward at double speed until it has caught
+/// up, so the shot ends where it would have. See core/SpeedRamp.hpp.
+struct ImpactFrame {
+    bool enabled = false;
+    std::int64_t atFrame = 0;     ///< Where the picture freezes, in frames from the clip's start.
+    std::int64_t holdFrames = 0;  ///< How long it holds (1 to 120). Cut short if the clip ends sooner.
+    double strength = 1.0;        ///< Of the punch-in, shake and flash, 0.25 to 2.
+    bool operator==(const ImpactFrame&) const = default;
+};
+
 struct Clip {
     std::string id;
     std::string source;              ///< A ProjectSource id.
@@ -187,6 +198,7 @@ struct Clip {
     bool locked = false;             ///< Kept as is when the automatic editor re-rolls.
     Transition transition;           ///< How this clip arrives from the one before.
     SpeedRamp ramp;                  ///< Optional slow motion inside the clip.
+    ImpactFrame impact;              ///< Optional freeze on a hit inside the clip.
     /// Framing per output shape, keyed "16:9", "9:16", "1:1", "4:5". A shape
     /// without an entry uses the default: Fill, centered.
     std::map<std::string, Framing> framing;
@@ -355,6 +367,7 @@ struct CutTiming {
     std::uint64_t seed = 1;
     int kind = 1;           ///< As EditChoices::kind.
     double seconds = 0.0;   ///< As EditChoices::seconds.
+    int opening = 0;        ///< As EditChoices::opening.
     bool operator==(const CutTiming&) const = default;
 };
 inline constexpr std::size_t kMaxCuts = 16;
@@ -401,10 +414,22 @@ struct EditChoices {
     /// The biggest moment of the edit (where the fast montage starts) gets a
     /// transition of its own, chosen from the style, whatever the amount.
     bool transitionAtDrop = true;
+    /// Impact frames (a freeze, punch-in and flash on the hardest hits):
+    /// 0 none, 1 a few, 2 more.
+    int impacts = 1;
     /// Where the music's big moment (its drop) is, in seconds of the music's
     /// own time, when placed by hand; below zero, the program finds it. The
     /// fast montage of a trailer or teaser starts there.
     double drop = -1.0;
+    /// The hook: teasers and loops open on the strongest moment of all the
+    /// footage, since a short video is kept or swiped away in two seconds.
+    bool hook = true;
+    /// Words shown large over the first two seconds of a hooked edit; may be empty.
+    std::string hookText = {};
+    /// Which moment the hook opens on: 0 the strongest, 1 the second, 2 the
+    /// third. Each cut keeps its own (see CutTiming), so the same edit can
+    /// be made with three openings and compared.
+    int opening = 0;
     bool operator==(const EditChoices&) const = default;
 };
 
@@ -586,7 +611,7 @@ struct Project {
     [[nodiscard]] const Cut* findCut(const std::string& id) const;
     /// The project's fields that each cut has its own of.
     [[nodiscard]] CutTiming timing() const;
-    /// Sets the project's fields from a cut's own (musicIn, musicPlan, seed, edit kind and length).
+    /// Sets the project's fields from a cut's own (musicIn, musicPlan, seed, edit kind, length and opening).
     void useTiming(const CutTiming& timing);
     /// What `cut` uses: its own timing when the project has several cuts, the project's otherwise.
     [[nodiscard]] CutTiming timingOf(const Cut& cut) const { return cuts.size() > 1 ? cut.timing : timing(); }

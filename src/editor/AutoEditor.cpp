@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <iterator>
 
 namespace tbr::editor {
@@ -596,6 +597,23 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
     // Shots kept for must-use parts choose first, so nothing else takes the footage around a part.
     std::stable_partition(order.begin(), order.end(), [&](std::size_t i) { return reserved[i] >= 0; });
 
+    // The hook: the first shot of a teaser or loop chooses before every other
+    // (bar the must-use parts) and takes the strongest moment there is, or
+    // the second or third strongest when another opening is asked for. No
+    // slow motion in it: it has to hit at once.
+    const bool hooked = options.hook && options.profile != PacingProfile::Trailer && !slots.empty() && slots[0].locked < 0 && reserved[0] < 0;
+    if (hooked) {
+        ramps[0] = {};
+        order.erase(std::remove(order.begin(), order.end(), std::size_t{0}), order.end());
+        const auto afterReserved = std::find_if(order.begin(), order.end(), [&](std::size_t i) { return reserved[i] < 0; });
+        order.insert(afterReserved, 0);
+    }
+    struct HookChoice {
+        double score, action;
+        std::size_t source;
+        Time in;
+    };
+
     std::vector<Clip> filled(slots.size());
     std::vector<int> slotSource(slots.size(), -1);
     int unfilled = 0;
@@ -608,7 +626,11 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
         // a third of the way in, so the hit lands just after the cut, or in
         // the slow section of a speed ramp.
         const Time length = sourceSpan(rate, frames, ramp, frames);
-        const Time lead = ramp.enabled ? sourceSpan(rate, frames, ramp, ramp.slowAtFrame) : Time{length.ticks() / 3};
+        // The hook's hit comes sooner: three tenths of a second after the video starts.
+        const bool hookShot = hooked && index == 0;
+        std::vector<HookChoice> hookChoices;
+        const Time lead = ramp.enabled ? sourceSpan(rate, frames, ramp, ramp.slowAtFrame)
+                          : hookShot ? std::min(Time::fromSecondsRounded(0.3), Time{length.ticks() / 2}) : Time{length.ticks() / 3};
         double bestScore = -1e9, bestAction = 0;
         std::size_t bestSource = sources.size();
         Time bestIn{};
@@ -646,6 +668,11 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
             if (index > 0 && slotSource[index - 1] == static_cast<int>(s)) score -= 0.05;
             if (index + 1 < slots.size() && slotSource[index + 1] == static_cast<int>(s)) score -= 0.05;
             score += random.range(0.0, 0.06);  // the seed's say in the matter
+            if (hookShot) {
+                // What counts for the hook is the hit itself, whatever the seed.
+                score = 0.3 * mean / topIntensity + 0.7 * atPeak / topIntensity + (marked ? 10.0 * onMust : 0.0);
+                hookChoices.push_back({score, shotAction, s, in});
+            }
             if (score > bestScore) {
                 bestScore = score;
                 bestAction = shotAction;
@@ -675,6 +702,24 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
                     if (showsPart(part, at, at + length)) consider(s, at, coverage(part, at, at + length));
                 }
             }
+        }
+        if (hookShot && options.hookRank > 0 && !hookChoices.empty()) {
+            // The moments in order of strength, each a different one: not the
+            // same capture within three seconds of a stronger one.
+            std::stable_sort(hookChoices.begin(), hookChoices.end(), [](const HookChoice& a, const HookChoice& b) { return a.score > b.score; });
+            std::vector<HookChoice> moments;
+            const Time apart = Time::fromSeconds(3);
+            for (const HookChoice& choice : hookChoices) {
+                const bool same = std::any_of(moments.begin(), moments.end(), [&](const HookChoice& m) {
+                    return m.source == choice.source && choice.in < m.in + apart && m.in < choice.in + apart;
+                });
+                if (!same) moments.push_back(choice);
+                if (moments.size() > static_cast<std::size_t>(options.hookRank)) break;
+            }
+            const HookChoice& chosen = moments.back();  // the one asked for, or the last there is
+            bestSource = chosen.source;
+            bestIn = chosen.in;
+            bestAction = chosen.action;
         }
         if (bestSource == sources.size()) {
             ++unfilled;
@@ -841,6 +886,68 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
         }
     }
 
+    // --- impact frames: the hardest hits freeze for a moment ----------------------------
+    // A hit is where the capture's sound jumps or the picture flashes. The
+    // hardest ones in the chosen shots get an impact frame, far enough apart
+    // to stay special. Shots with slow motion already have their moment, and
+    // quick montage shots are too short to stop in. Locked clips keep theirs.
+    std::vector<std::int64_t> impactFrames;  // on the timeline, for their sounds
+    {
+        const double fps = rate.perSecond();
+        const int amount = std::clamp(options.impactAmount, 0, 2);
+        struct Hit {
+            std::size_t clip;
+            std::int64_t at;
+            double score;
+        };
+        std::vector<Hit> hits;
+        const auto shortest = static_cast<std::int64_t>(fps * 0.7), edge = static_cast<std::int64_t>(fps * 0.15);
+        for (std::size_t i = 0; i < result.cut.clips.size(); ++i) {
+            Clip& clip = result.cut.clips[i];
+            if (clip.locked) {
+                // A locked clip keeps its impact frame, and so its sound; new ones keep their distance from it.
+                if (const ImpactTiming timing = impactTiming(clip); timing.hold > 0) impactFrames.push_back(clip.timelineFrame + timing.at);
+                continue;
+            }
+            clip.impact = {};
+            if (amount == 0 || clip.ramp.enabled || clip.durationFrames < shortest || clip.timelineFrame < coveredUntil) continue;
+            const auto source = std::find_if(sources.begin(), sources.end(), [&](const AutoEditSource& s) { return s.id == clip.source; });
+            if (source == sources.end() || !source->analysis || source->analysis->windows.empty()) continue;
+            const FootageAnalysis& footage = *source->analysis;
+            const ImpactFrame shape = defaultImpact(0, fps);
+            // Clear of the transition into the shot, and with room to freeze and catch up before the next.
+            const std::int64_t earliest = std::max(edge, clip.transition.frames - clip.transition.frames / 2 + 2);
+            const std::int64_t latest = clip.durationFrames - 2 * shape.holdFrames - edge;
+            const Time out = clip.sourceIn + clipSourceTime(rate, clip, clip.durationFrames);
+            Hit best{i, 0, 0.0};
+            for (std::size_t w = footage.windowAt(clip.sourceIn), lastWindow = footage.windowAt(out - Time{1}); w <= lastWindow; ++w) {
+                const analysis::FootageWindow& window = footage.windows[w];
+                if (std::max(window.sound, window.flash) < 0.75f) continue;
+                const double score = 0.6 * window.sound + 0.4 * window.flash;
+                const Time middle = footage.windowLength * static_cast<std::int64_t>(w) + Time{footage.windowLength.ticks() / 2};
+                const std::int64_t at = rate.indexAt(rate.snapNearest(middle - clip.sourceIn));
+                if (at < earliest || at > latest || score <= best.score) continue;
+                best = {i, at, score};
+            }
+            // The hook's own hit comes before any other.
+            if (best.score > 0.0 && hooked && i == 0 && clip.timelineFrame == 0) best.score += 1.0;
+            if (best.score > 0.0) hits.push_back(best);
+        }
+        std::stable_sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) { return a.score > b.score; });
+        const auto apart = static_cast<std::int64_t>(fps * (amount == 2 ? 2.5 : 5.0));
+        const auto most = static_cast<std::size_t>(std::max(1.0, static_cast<double>(bodyEnd) / fps / (amount == 2 ? 5.0 : 12.0)));
+        const std::size_t keptImpacts = impactFrames.size();
+        for (const Hit& hit : hits) {
+            if (impactFrames.size() - keptImpacts >= most) break;
+            Clip& clip = result.cut.clips[hit.clip];
+            const std::int64_t hitFrame = clip.timelineFrame + hit.at;
+            if (std::any_of(impactFrames.begin(), impactFrames.end(), [&](std::int64_t other) { return std::llabs(other - hitFrame) < apart; })) continue;
+            clip.impact = defaultImpact(hit.at, fps);
+            impactFrames.push_back(hitFrame);
+        }
+        std::sort(impactFrames.begin(), impactFrames.end());
+    }
+
     // --- sound effects: a whoosh on each moving transition, an impact on each flash and on
     //     the end card, a riser into the final montage and into the end card ---------------
     {
@@ -877,6 +984,8 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
                 lastRiser = clip.timelineFrame;
             }
         }
+        // Each impact frame lands with a hit of its own.
+        for (const std::int64_t hitFrame : impactFrames) add(SfxKind::Impact, hitFrame, -4.0);
         if (result.cut.endCard.enabled) {
             if (bodyEnd - lastRiser >= riserRoom && bodyEnd >= riserRoom) add(SfxKind::Riser, bodyEnd, -8.0);
             add(SfxKind::Impact, bodyEnd, -2.0);  // the title lands
@@ -927,6 +1036,19 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
         card.durationFrames = std::clamp<std::int64_t>(end, openingEnd + 1, limit) - openingEnd;
         openingEnd = card.endFrame();
         result.cut.overlays.push_back(std::move(card));
+    }
+    // The hook's words: large, at the top, over the first two seconds.
+    if (hooked && !options.hookText.empty() &&
+        std::none_of(result.cut.overlays.begin(), result.cut.overlays.end(), [](const Overlay& o) { return o.id == "hook"; })) {
+        Overlay words;
+        words.id = "hook";
+        words.text = options.hookText;
+        words.style = "callout";
+        words.anchor = Anchor::Top;
+        words.timelineFrame = 0;
+        words.durationFrames = std::clamp<std::int64_t>(beatAfter(1.9), 1, std::max<std::int64_t>(body * 2 / 3, 1));
+        openingEnd = words.endFrame();
+        result.cut.overlays.push_back(std::move(words));
     }
     calloutsNotBefore += static_cast<double>(openingEnd) / rate.perSecond();
     const std::size_t bars = (last - first) / 4;

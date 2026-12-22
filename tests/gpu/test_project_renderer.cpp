@@ -507,3 +507,75 @@ TEST_CASE("every transition changes the picture around its cut, and only there",
     // Dropping in, the new shot is still above where it comes to rest.
     CHECK(difference(still(TransitionType::DropIn, 62), still(TransitionType::Cut, 62)) > 6.0);
 }
+
+TEST_CASE("an impact frame flashes and punches in on the hit, and leaves the rest of the shot as it was", "[render][impact]") {
+    Fixture f;
+    f.project.cuts.front().overlays.clear();
+    RenderOptions options = f.options("16x9-1080p");
+    options.preset.width = 480;
+    options.preset.height = 270;
+    RenderReport report;
+    const auto still = [&](const Project& project, std::int64_t frame) {
+        media::Image out;
+        const std::string error = renderStill(project, f.brand, options, frame, out, report);
+        INFO(error);
+        REQUIRE(error.empty());
+        return out;
+    };
+    Project hit = f.project;
+    hit.cuts.front().clips.front().impact = ImpactFrame{true, 10, 6, 1.0};  // frozen 10..15, catching up 16..21
+    REQUIRE(validateProject(hit).empty());
+    const auto brightness = [](const media::Image& image) {
+        double sum = 0;
+        for (int y = 5; y < 270; y += 20) {
+            for (int x = 5; x < 480; x += 20) sum += image.at(x, y)[0] + image.at(x, y)[1] + image.at(x, y)[2];
+        }
+        return sum;
+    };
+    // Before the hit nothing has changed.
+    CHECK(difference(still(hit, 8), still(f.project, 8)) < 0.5);
+    // On the hit: a flash, far brighter than the shot itself.
+    CHECK(brightness(still(hit, 10)) > brightness(still(f.project, 10)) * 1.3);
+    // While it holds: the picture is punched in and shaken, so it differs from the plain shot.
+    CHECK(difference(still(hit, 13), still(f.project, 13)) > 2.0);
+    // Once it has caught up, the shot is exactly where it would have been.
+    CHECK(difference(still(hit, 22), still(f.project, 22)) < 0.5);
+    CHECK(difference(still(hit, 40), still(f.project, 40)) < 0.5);
+}
+
+TEST_CASE("words that are there when the video starts are whole on its first frame", "[render][hook]") {
+    Fixture f;
+    RenderOptions options = f.options("16x9-1080p");
+    options.preset.width = 480;
+    options.preset.height = 270;
+    RenderReport report;
+    const auto still = [&](const Project& project, std::int64_t frame) {
+        media::Image out;
+        const std::string error = renderStill(project, f.brand, options, frame, out, report);
+        INFO(error);
+        REQUIRE(error.empty());
+        return out;
+    };
+    // The same callout from frame 0, and from frame 20 as any callout.
+    Project hooked = f.project;
+    Overlay& words = hooked.cuts.front().overlays.front();
+    words.style = "callout";
+    words.timelineFrame = 0;
+    words.durationFrames = 50;
+    Project bare = f.project;
+    bare.cuts.front().overlays.clear();
+    // On the first frame the words already change the picture as much as when they have settled.
+    const double first = difference(still(hooked, 0), still(bare, 0));
+    const double settled = difference(still(hooked, 30), still(bare, 30));
+    CHECK(settled > 0.5);
+    CHECK(first > settled * 0.9);
+    // A callout that starts later still arrives: it is barely there on its own first frame.
+    Project later = hooked;
+    later.cuts.front().overlays.front().timelineFrame = 20;
+    later.cuts.front().overlays.front().durationFrames = 30;
+    CHECK(difference(still(later, 20), still(bare, 20)) < settled * 0.5);
+    // And one given an arrival by hand keeps it, even from the first frame.
+    Project chosen = hooked;
+    chosen.cuts.front().overlays.front().animation = TextAnimation::Rise;
+    CHECK(difference(still(chosen, 0), still(bare, 0)) < settled * 0.5);
+}
