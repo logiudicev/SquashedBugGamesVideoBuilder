@@ -46,6 +46,10 @@ struct AutoEditOptions {
     /// Beat grid of the music, in the music's own time. Empty beats means no
     /// music: a steady 120 BPM grid is used so the rhythm is still even.
     analysis::BeatGrid beats;
+    /// Impact frames on the hardest hits of the chosen shots (a freeze, a
+    /// punch-in, a flash and an impact sound): 0 none, 1 a few, 2 more. The
+    /// editor's own default is a few; here none, so a bare edit is plain.
+    int impactAmount = 0;
     /// Where the music's big moment (its drop) is, in seconds of the music's
     /// own time, when the user has placed it by hand; below zero, the drops
     /// the beat tracker found are used. The fast montage starts there.

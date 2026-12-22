@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <iterator>
 
 namespace tbr::editor {
@@ -841,6 +842,66 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
         }
     }
 
+    // --- impact frames: the hardest hits freeze for a moment ----------------------------
+    // A hit is where the capture's sound jumps or the picture flashes. The
+    // hardest ones in the chosen shots get an impact frame, far enough apart
+    // to stay special. Shots with slow motion already have their moment, and
+    // quick montage shots are too short to stop in. Locked clips keep theirs.
+    std::vector<std::int64_t> impactFrames;  // on the timeline, for their sounds
+    {
+        const double fps = rate.perSecond();
+        const int amount = std::clamp(options.impactAmount, 0, 2);
+        struct Hit {
+            std::size_t clip;
+            std::int64_t at;
+            double score;
+        };
+        std::vector<Hit> hits;
+        const auto shortest = static_cast<std::int64_t>(fps * 0.7), edge = static_cast<std::int64_t>(fps * 0.15);
+        for (std::size_t i = 0; i < result.cut.clips.size(); ++i) {
+            Clip& clip = result.cut.clips[i];
+            if (clip.locked) {
+                // A locked clip keeps its impact frame, and so its sound; new ones keep their distance from it.
+                if (const ImpactTiming timing = impactTiming(clip); timing.hold > 0) impactFrames.push_back(clip.timelineFrame + timing.at);
+                continue;
+            }
+            clip.impact = {};
+            if (amount == 0 || clip.ramp.enabled || clip.durationFrames < shortest || clip.timelineFrame < coveredUntil) continue;
+            const auto source = std::find_if(sources.begin(), sources.end(), [&](const AutoEditSource& s) { return s.id == clip.source; });
+            if (source == sources.end() || !source->analysis || source->analysis->windows.empty()) continue;
+            const FootageAnalysis& footage = *source->analysis;
+            const ImpactFrame shape = defaultImpact(0, fps);
+            // Clear of the transition into the shot, and with room to freeze and catch up before the next.
+            const std::int64_t earliest = std::max(edge, clip.transition.frames - clip.transition.frames / 2 + 2);
+            const std::int64_t latest = clip.durationFrames - 2 * shape.holdFrames - edge;
+            const Time out = clip.sourceIn + clipSourceTime(rate, clip, clip.durationFrames);
+            Hit best{i, 0, 0.0};
+            for (std::size_t w = footage.windowAt(clip.sourceIn), lastWindow = footage.windowAt(out - Time{1}); w <= lastWindow; ++w) {
+                const analysis::FootageWindow& window = footage.windows[w];
+                if (std::max(window.sound, window.flash) < 0.75f) continue;
+                const double score = 0.6 * window.sound + 0.4 * window.flash;
+                const Time middle = footage.windowLength * static_cast<std::int64_t>(w) + Time{footage.windowLength.ticks() / 2};
+                const std::int64_t at = rate.indexAt(rate.snapNearest(middle - clip.sourceIn));
+                if (at < earliest || at > latest || score <= best.score) continue;
+                best = {i, at, score};
+            }
+            if (best.score > 0.0) hits.push_back(best);
+        }
+        std::stable_sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) { return a.score > b.score; });
+        const auto apart = static_cast<std::int64_t>(fps * (amount == 2 ? 2.5 : 5.0));
+        const auto most = static_cast<std::size_t>(std::max(1.0, static_cast<double>(bodyEnd) / fps / (amount == 2 ? 5.0 : 12.0)));
+        const std::size_t keptImpacts = impactFrames.size();
+        for (const Hit& hit : hits) {
+            if (impactFrames.size() - keptImpacts >= most) break;
+            Clip& clip = result.cut.clips[hit.clip];
+            const std::int64_t hitFrame = clip.timelineFrame + hit.at;
+            if (std::any_of(impactFrames.begin(), impactFrames.end(), [&](std::int64_t other) { return std::llabs(other - hitFrame) < apart; })) continue;
+            clip.impact = defaultImpact(hit.at, fps);
+            impactFrames.push_back(hitFrame);
+        }
+        std::sort(impactFrames.begin(), impactFrames.end());
+    }
+
     // --- sound effects: a whoosh on each moving transition, an impact on each flash and on
     //     the end card, a riser into the final montage and into the end card ---------------
     {
@@ -877,6 +938,8 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
                 lastRiser = clip.timelineFrame;
             }
         }
+        // Each impact frame lands with a hit of its own.
+        for (const std::int64_t hitFrame : impactFrames) add(SfxKind::Impact, hitFrame, -4.0);
         if (result.cut.endCard.enabled) {
             if (bodyEnd - lastRiser >= riserRoom && bodyEnd >= riserRoom) add(SfxKind::Riser, bodyEnd, -8.0);
             add(SfxKind::Impact, bodyEnd, -2.0);  // the title lands

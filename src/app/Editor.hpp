@@ -271,6 +271,7 @@ private:
     float autoTransitionLength_ = 1.0f;
     bool autoTransitionSounds_ = true;
     bool autoTransitionAtDrop_ = true;
+    int autoImpacts_ = 1;             // impact frames: 0 none, 1 a few, 2 more
     double autoDrop_ = -1.0;          // seconds into the music; below zero: found by the program
     std::int64_t autoDropFrame_ = -1; // where the last edit put the drop; -1 none or not known
     std::vector<std::filesystem::path> hudLookedIn_;  // captures already searched for a HUD

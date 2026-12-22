@@ -1338,7 +1338,7 @@ void Editor::timelinePanel() {
         const float labelX = std::max(a.x, origin.x) + 5;
         draw->AddText(ImVec2(labelX, a.y + 3), IM_COL32(255, 255, 255, 230), name.c_str());
         const std::string detail = std::format("{:.2f}s{}{}", static_cast<double>(clip.durationFrames) / rate.perSecond(),
-                                               clip.ramp.enabled ? "  slow-mo" : clip.speed != 1.0 ? "  speed" : "", clip.locked ? "  locked" : "");
+                                               clip.ramp.enabled ? "  slow-mo" : clip.impact.enabled ? "  impact" : clip.speed != 1.0 ? "  speed" : "", clip.locked ? "  locked" : "");
         // A squeezed row has room for the name only; the rest is in the tooltip and the inspector.
         if (clipHeight >= em * 2.3f) draw->AddText(ImVec2(labelX, a.y + 3 + em * 1.2f), IM_COL32(255, 255, 255, 130), detail.c_str());
         draw->PopClipRect();
@@ -1749,6 +1749,36 @@ void Editor::clipInspector(const Clip& clip) {
             ramp.slowFrames = std::max<std::int64_t>(1, static_cast<std::int64_t>(std::lround(share * static_cast<float>(clip.durationFrames))));
             ramp.slowSpeed = slow;
             session_.setClipRamp(clip.id, ramp, true);
+        }
+    }
+    bool frozen = clip.impact.enabled;
+    if (ImGui::Checkbox("Freeze on the hit", &frozen)) {
+        // At the playhead when it is in this shot, else a third of the way in.
+        const std::int64_t inClip = frame_ - clip.timelineFrame;
+        const std::int64_t at = inClip > 0 && inClip < clip.durationFrames - 2 ? inClip : clip.durationFrames / 3;
+        session_.setClipImpact(clip.id, frozen ? defaultImpact(at, fps) : ImpactFrame{});
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("An impact frame: the picture freezes on the hit, punched in, shaken and flashed,\nthen snaps back up to speed. Put the playhead on the hit before you tick this.");
+    }
+    if (clip.impact.enabled) {
+        ImpactFrame impact = clip.impact;
+        const float clipSeconds = static_cast<float>(static_cast<double>(clip.durationFrames) / fps);
+        float at = static_cast<float>(static_cast<double>(impact.atFrame) / fps);
+        float hold = static_cast<float>(static_cast<double>(impact.holdFrames) / fps);
+        float strength = static_cast<float>(impact.strength);
+        bool impactChanged = ImGui::SliderFloat("Hit at", &at, 0.0f, std::max(clipSeconds - 0.05f, 0.05f), "%.2f s into the shot");
+        impactChanged |= ImGui::SliderFloat("Freeze for", &hold, 0.03f, 0.5f, "%.2f s");
+        impactChanged |= ImGui::SliderFloat("Punch", &strength, 0.25f, 2.0f, "%.2fx");
+        if (ImGui::Button("Hit is at the playhead") && frame_ >= clip.timelineFrame && frame_ < clip.endFrame()) {
+            at = static_cast<float>(static_cast<double>(frame_ - clip.timelineFrame) / fps);
+            impactChanged = true;
+        }
+        if (impactChanged) {
+            impact.atFrame = std::clamp<std::int64_t>(std::llround(static_cast<double>(at) * fps), 0, std::max<std::int64_t>(clip.durationFrames - 1, 0));
+            impact.holdFrames = std::clamp<std::int64_t>(std::llround(static_cast<double>(hold) * fps), 1, 120);
+            impact.strength = std::clamp(static_cast<double>(strength), 0.25, 2.0);
+            session_.setClipImpact(clip.id, impact, true);
         }
     }
     if (ImGui::BeginCombo("Arrives with", transitionLabel(clip.transition.type), ImGuiComboFlags_HeightLargest)) {
@@ -3466,7 +3496,13 @@ void Editor::autoEditPanel() {
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Go back to letting the program find the big moment.");
         }
     }
-    if (session_.project().mode == ProjectMode::Trailer) transitionControls(true);
+    if (session_.project().mode == ProjectMode::Trailer) {
+        ImGui::Combo("Impact frames", &autoImpacts_, "None\0A few, on the hardest hits\0More\0");
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("On a hard hit the picture freezes for a moment, punched in, shaken and flashed,\nwith a heavy impact sound, then snaps back up to speed: the hit lands harder.\nAny shot can have one or lose it in the Inspector (\"Freeze on the hit\").");
+        }
+        transitionControls(true);
+    }
     ImGui::EndDisabled();
 
     if (running) {
@@ -3890,7 +3926,7 @@ void Editor::popups(bool& quit) {
 EditChoices Editor::shownChoices() const {
     return {autoProfile_, static_cast<double>(autoLength_), autoMask_, static_cast<double>(autoBpm_), autoBarShift_, autoStudioCard_, autoHideHud_, autoNotice_,
             autoTransitions_, autoTransitionStyle_, autoTransitionPick_, static_cast<double>(autoTransitionLength_),
-            autoTransitionSounds_, autoTransitionAtDrop_, autoDrop_};
+            autoTransitionSounds_, autoTransitionAtDrop_, autoImpacts_, autoDrop_};
 }
 
 void Editor::frame(const char* rendererName, bool& quit) {
@@ -3913,6 +3949,7 @@ void Editor::frame(const char* rendererName, bool& quit) {
         autoTransitionSounds_ = kept.transitionSounds;
         autoTransitionAtDrop_ = kept.transitionAtDrop;
         autoDrop_ = kept.drop;
+        autoImpacts_ = kept.impacts;
         choicesShown_ = shownChoices();
     }
     finishAutoEdit();

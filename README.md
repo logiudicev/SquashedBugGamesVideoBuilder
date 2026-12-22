@@ -447,6 +447,14 @@ Adjusting by hand:
   **Tap** on each beat (four or more times), or press **Half** or **Double** if the
   edit feels twice too busy or too slow. If cuts are on the beat but the title and
   section changes land on the wrong beat of the bar, change **Bars start**.
+- **Impact frames.** On the hardest hits of the chosen shots the picture freezes for an
+  eighth of a second, punched in, shaken and flashed, with a heavy impact sound, then
+  runs at double speed until it has caught up, so the shot still ends on its beat. The
+  edit places a few by itself, on the hit itself (found from the capture's own sound),
+  at least five seconds apart and never in a shot with slow motion. **Impact frames** in
+  Auto Edit sets how many: none, a few or more (`autoedit --impacts 0`, `1` or `2`). For
+  one shot: select it, put the playhead on the hit and tick **Freeze on the hit** in the
+  Inspector; **Hit at**, **Freeze for** and **Punch** adjust it.
 - **The music's big moment.** The program listens for where the music kicks in after a
   quieter stretch (its drop). A trailer or teaser builds up to it and starts its fast
   part exactly there, with a riser into it and the boldest transition on it. The timeline

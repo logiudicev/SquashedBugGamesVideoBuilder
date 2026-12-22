@@ -786,7 +786,8 @@ private:
     }
 
     std::string drawClip(const Clip& clip, std::int64_t frame, float desaturate = 0.0f, float darken = 1.0f) {
-        const TransitionLook look = transitionLook(clip, frame);
+        TransitionLook look = transitionLook(clip, frame);
+        addImpactLook(clip, frame, look);
         if (std::string error = uploadClipFrame(clip, look.hold ? clip.timelineFrame : frame); !error.empty()) return error;
         SourcePlayer& player = players_.at(clip.source);
 
@@ -1012,6 +1013,28 @@ private:
             case TransitionType::Cut: break;
         }
         return look;
+    }
+
+    /// Adds a clip's impact frame to its look: at the hit the picture punches
+    /// in, flashes and splits its colors, shakes while it is frozen, and
+    /// settles as it catches up.
+    static void addImpactLook(const Clip& clip, std::int64_t frame, TransitionLook& look) {
+        const ImpactTiming timing = impactTiming(clip);
+        const std::int64_t since = frame - clip.timelineFrame - timing.at;
+        const std::int64_t whole = timing.hold * 2;  // the freeze and the catching up
+        if (timing.hold <= 0 || since < 0 || since >= whole) return;
+        const auto strength = static_cast<float>(std::clamp(clip.impact.strength, 0.25, 2.0));
+        // 1 at the hit, 0 when the shot runs on as before.
+        const float left = 1.0f - static_cast<float>(since) / static_cast<float>(whole);
+        const float fading = left * left;
+        const auto step = static_cast<float>(since);
+        look.zoom *= 1.0f + 0.10f * strength * fading;
+        look.slideX += 0.022f * strength * fading * std::sin(step * 2.9f + 0.3f);
+        look.slideY += 0.016f * strength * fading * std::sin(step * 4.1f + 1.1f);
+        look.colorSplit = std::max(look.colorSplit, std::min(1.0f, 0.8f * strength) * fading);
+        // One white frame, then a quick afterglow.
+        const float flash = since == 0 ? std::min(1.0f, 0.8f * strength) : since < 4 ? 0.35f * strength * (1.0f - static_cast<float>(since) / 4.0f) : 0.0f;
+        look.flash = std::max(look.flash, std::min(flash, 1.0f));
     }
 
     struct Style {

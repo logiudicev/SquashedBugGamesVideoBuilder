@@ -58,6 +58,7 @@ Project sample(const fs::path& dir) {
     b.framing["9:16"] = Framing{FramingMode::Fill, 0.62, 0.5, 1.25, {}, {{0, 0.4}, {30, 0.7}}};
     b.transition = Transition{TransitionType::WhipLeft, 12};
     b.ramp = SpeedRamp{true, 20, 18, 0.35, 1.8};
+    b.impact = ImpactFrame{true, 12, 7, 1.5};
     cut.clips = {a, b};
     Overlay text;
     text.id = "t1";
@@ -518,6 +519,7 @@ TEST_CASE("the automatic transition settings survive a save, and defaults are no
     project.edit.transitionLength = 1.75;
     project.edit.transitionSounds = false;
     project.edit.transitionAtDrop = false;
+    project.edit.impacts = 2;
     // The music's big moment, placed by hand: written only then.
     CHECK(projectToJson(project, dir).find("\"drop\"") == std::string::npos);
     project.edit.drop = 102.375;
@@ -542,4 +544,39 @@ TEST_CASE("the automatic transition settings survive a save, and defaults are no
         CHECK(wild.project->edit.transitionLength <= 2.0);
     }
     CHECK_FALSE(parseProject(R"({"schema_version":1,"auto_edit":{"transitions":{"pick":["no_such_effect"]}}})", dir).ok());
+}
+
+TEST_CASE("an impact frame is saved with its clip, left out when there is none, and checked", "[project][impact]") {
+    const fs::path dir = fs::temp_directory_path();
+    Project project;
+    project.sources.push_back({"a", dir / "a.mp4", false, 1.0, ColorOverride::Auto, RangeOverride::Auto, {}, {}, {}, {}});
+    Cut cut;
+    cut.id = "main";
+    Clip plain;
+    plain.id = "c1";
+    plain.source = "a";
+    plain.durationFrames = 60;
+    Clip hit = plain;
+    hit.id = "c2";
+    hit.timelineFrame = 60;
+    hit.impact = ImpactFrame{true, 20, 8, 1.25};
+    cut.clips = {plain, hit};
+    project.cuts.push_back(cut);
+    REQUIRE(validateProject(project).empty());
+    const std::string json = projectToJson(project, dir);
+    CHECK(json.find("\"impact\"") != std::string::npos);
+    CHECK(json.find("\"impact\"") == json.rfind("\"impact\""));  // only the clip that has one
+    const ProjectLoadResult again = parseProject(json, dir);
+    INFO(again.error);
+    REQUIRE(again.ok());
+    CHECK(again.project->cuts.front().clips[0].impact == ImpactFrame{});
+    CHECK(again.project->cuts.front().clips[1].impact == hit.impact);
+
+    // A hit placed past the end of a clip is not an error: it is simply not played.
+    project.cuts.front().clips[1].impact.atFrame = 500;
+    CHECK(validateProject(project).empty());
+    project.cuts.front().clips[1].impact.holdFrames = 0;
+    CHECK_THAT(validateProject(project), ContainsSubstring("impact.hold_frames"));
+    project.cuts.front().clips[1].impact = ImpactFrame{true, 20, 8, 9.0};
+    CHECK_THAT(validateProject(project), ContainsSubstring("impact.strength"));
 }

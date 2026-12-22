@@ -194,6 +194,9 @@ int main(int argc, char** argv) {
     autoCommand->add_option("--seed", autoSeed, "Which version to make (default: the project's seed)");
     autoCommand->add_option("--length", autoLength, "Length of the clips part in seconds (default: the profile's)");
     autoCommand->add_option("--bpm", autoBpm, "Use this tempo instead of detecting it");
+    int autoImpacts = -1;
+    autoCommand->add_option("--impacts", autoImpacts, "Impact frames on the hardest hits: 0 none, 1 a few, 2 more (default: the project's, usually 1)")
+        ->check(CLI::Range(0, 2));
     double autoDrop = -1.0;
     autoCommand->add_option("--drop", autoDrop,
                             "Where the music's big moment is, in seconds into the song: the fast part starts there (default: found from the music)")
@@ -515,9 +518,10 @@ int main(int argc, char** argv) {
                 return 1;
             }
         }
-        if (autoDrop >= 0.0) {
+        if (autoDrop >= 0.0 || autoImpacts >= 0) {
             tbr::EditChoices choices = session.project().edit;
-            choices.drop = autoDrop;
+            if (autoDrop >= 0.0) choices.drop = autoDrop;
+            if (autoImpacts >= 0) choices.impacts = autoImpacts;
             session.setEditChoices(choices, false);
         }
         job.project = session.project();

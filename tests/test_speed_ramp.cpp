@@ -47,3 +47,60 @@ TEST_CASE("a ramp runs fast, slows through the moment, and returns to normal", "
     half.speed = 0.5;
     CHECK(clipSourceFrames(half, 120) == Approx(clipSourceFrames(clip, 120) * 0.5));
 }
+
+TEST_CASE("an impact frame stops the picture on the hit, then catches up by the time it lets go", "[ramp][impact]") {
+    Clip clip;
+    clip.durationFrames = 120;
+    clip.impact = defaultImpact(40, 60.0);
+    REQUIRE(clip.impact.enabled);
+    CHECK(clip.impact.holdFrames == 8);  // about an eighth of a second
+    const ImpactTiming timing = impactTiming(clip);
+    CHECK(timing.at == 40);
+    CHECK(timing.hold == 8);
+
+    // Up to the hit: as any clip.
+    CHECK(clipSourceFrames(clip, 0) == 0.0);
+    CHECK(clipSourceFrames(clip, 40) == 40.0);
+    // Frozen for eight frames.
+    for (std::int64_t f = 40; f < 48; ++f) {
+        CHECK(timing.holds(f));
+        CHECK(clipSourceFrames(clip, f) == 40.0);
+        CHECK(clipSpeedAt(clip, f) == 0.0);
+    }
+    // Then twice as fast for eight more, and back where it would have been.
+    CHECK(timing.catchesUp(48));
+    CHECK(clipSpeedAt(clip, 48) == 2.0);
+    CHECK(clipSourceFrames(clip, 52) == 48.0);
+    CHECK(clipSourceFrames(clip, 56) == 56.0);
+    CHECK_FALSE(timing.catchesUp(56));
+    CHECK(clipSpeedAt(clip, 56) == 1.0);
+    CHECK(clipSourceFrames(clip, 120) == 120.0);  // the shot uses the same footage as without it
+    // The picture never runs backwards.
+    for (std::int64_t f = 1; f <= 120; ++f) CHECK(clipSourceFrames(clip, f) >= clipSourceFrames(clip, f - 1));
+
+    // At another speed the footage scales with it.
+    clip.speed = 0.5;
+    CHECK(clipSourceFrames(clip, 44) == 20.0);
+    CHECK(clipSourceFrames(clip, 120) == 60.0);
+}
+
+TEST_CASE("an impact frame is fitted to its clip, and gone when the clip is too short for it", "[ramp][impact]") {
+    Clip clip;
+    clip.durationFrames = 50;
+    clip.impact = defaultImpact(40, 60.0);  // only ten frames left: five to freeze, five to catch up
+    CHECK(impactTiming(clip).hold == 5);
+    CHECK(clipSourceFrames(clip, 50) == 50.0);
+    clip.durationFrames = 40;  // trimmed to before the hit
+    CHECK(impactTiming(clip).hold == 0);
+    CHECK(clipSourceFrames(clip, 40) == 40.0);
+    clip.impact.enabled = false;
+    clip.durationFrames = 120;
+    CHECK(impactTiming(clip).hold == 0);
+    CHECK(clipSpeedAt(clip, 42) == 1.0);
+
+    // With slow motion in the same clip both apply: stopped is stopped.
+    clip.impact = defaultImpact(90, 60.0);
+    clip.ramp = defaultRamp(120);
+    CHECK(clipSpeedAt(clip, 92) == 0.0);
+    CHECK(clipSourceFrames(clip, 95) == clipSourceFrames(clip, 90));
+}

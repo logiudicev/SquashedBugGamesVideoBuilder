@@ -507,3 +507,38 @@ TEST_CASE("every transition changes the picture around its cut, and only there",
     // Dropping in, the new shot is still above where it comes to rest.
     CHECK(difference(still(TransitionType::DropIn, 62), still(TransitionType::Cut, 62)) > 6.0);
 }
+
+TEST_CASE("an impact frame flashes and punches in on the hit, and leaves the rest of the shot as it was", "[render][impact]") {
+    Fixture f;
+    f.project.cuts.front().overlays.clear();
+    RenderOptions options = f.options("16x9-1080p");
+    options.preset.width = 480;
+    options.preset.height = 270;
+    RenderReport report;
+    const auto still = [&](const Project& project, std::int64_t frame) {
+        media::Image out;
+        const std::string error = renderStill(project, f.brand, options, frame, out, report);
+        INFO(error);
+        REQUIRE(error.empty());
+        return out;
+    };
+    Project hit = f.project;
+    hit.cuts.front().clips.front().impact = ImpactFrame{true, 10, 6, 1.0};  // frozen 10..15, catching up 16..21
+    REQUIRE(validateProject(hit).empty());
+    const auto brightness = [](const media::Image& image) {
+        double sum = 0;
+        for (int y = 5; y < 270; y += 20) {
+            for (int x = 5; x < 480; x += 20) sum += image.at(x, y)[0] + image.at(x, y)[1] + image.at(x, y)[2];
+        }
+        return sum;
+    };
+    // Before the hit nothing has changed.
+    CHECK(difference(still(hit, 8), still(f.project, 8)) < 0.5);
+    // On the hit: a flash, far brighter than the shot itself.
+    CHECK(brightness(still(hit, 10)) > brightness(still(f.project, 10)) * 1.3);
+    // While it holds: the picture is punched in and shaken, so it differs from the plain shot.
+    CHECK(difference(still(hit, 13), still(f.project, 13)) > 2.0);
+    // Once it has caught up, the shot is exactly where it would have been.
+    CHECK(difference(still(hit, 22), still(f.project, 22)) < 0.5);
+    CHECK(difference(still(hit, 40), still(f.project, 40)) < 0.5);
+}

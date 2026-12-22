@@ -12,6 +12,8 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -51,6 +53,19 @@ struct AutoEditJobResult {
 };
 
 [[nodiscard]] AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options);
+
+/// Where in `mono` (48 kHz) the sound rises most sharply: the first sample of
+/// the 10 ms block that is the most louder than the one before it. Nothing
+/// when no block stands out (silence, or sound at one level), so a guess is
+/// never replaced by noise.
+[[nodiscard]] std::optional<std::size_t> sharpestRise(std::span<const float> mono);
+
+/// Moves each impact frame of `cut` that the automatic edit placed (clips
+/// that are not locked) onto the hit itself: the sharpest rise in the
+/// capture's sound within a fifth of a second of where it was put, since the
+/// analysis only knows hits to the quarter second. The impact sound moves
+/// with it. Captures without sound, or with no clear hit, are left alone.
+void aimImpacts(Cut& cut, const Project& project);
 
 /// Ready-made ignore masks for common HUD layouts.
 enum class MaskPreset { None, TopAndBottomBars, Corners };

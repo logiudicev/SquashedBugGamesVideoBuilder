@@ -164,6 +164,14 @@ Clip readClip(const Node& node) {
         clip.ramp.slowSpeed = ramp.number("slow_speed", 0.1, 1.0, 0.4);
         clip.ramp.leadSpeed = ramp.number("lead_speed", 1.0, 4.0, 1.5);
     }
+    if (node.has("impact")) {
+        const Node impact = node.at("impact");
+        impact.requireObject();
+        clip.impact.enabled = true;
+        clip.impact.atFrame = impact.integer("at_frame", 0, kMaxFrames, 0);
+        clip.impact.holdFrames = impact.integer("hold_frames", 1, 120, 8);
+        clip.impact.strength = impact.number("strength", 0.25, 2.0, 1.0);
+    }
     node.members("framing", [&](const std::string& key, const Node& value) {
         if (std::find(std::begin(kAspectKeys), std::end(kAspectKeys), key) == std::end(kAspectKeys)) {
             value.fail("is not an output shape; expected one of: 16:9, 9:16, 1:1, 4:5");
@@ -352,6 +360,7 @@ Project readProject(const Node& root, const fs::path& baseDir) {
         project.edit.hideHud = edit.boolean("hide_hud", true);
         project.edit.notice = edit.boolean("notice", true);
         project.edit.drop = edit.number("drop", -1.0, 36000.0, -1.0);
+        project.edit.impacts = static_cast<int>(edit.integer("impacts", 0, 2, 1));
         if (edit.has("transitions")) {
             const Node t = edit.at("transitions");
             t.requireObject();
@@ -1050,6 +1059,13 @@ std::string validateProject(const Project& project) {
                 if (!(clip.ramp.slowSpeed >= 0.1 && clip.ramp.slowSpeed <= 1.0)) return where + ".ramp.slow_speed must be between 0.1 and 1";
                 if (!(clip.ramp.leadSpeed >= 1.0 && clip.ramp.leadSpeed <= 4.0)) return where + ".ramp.lead_speed must be between 1 and 4";
             }
+            if (clip.impact.enabled) {
+                // Where it is and how long it holds are fitted to the clip when it plays;
+                // only values no clip could have are refused.
+                if (clip.impact.atFrame < 0) return where + ".impact.at_frame must not be negative";
+                if (clip.impact.holdFrames < 1 || clip.impact.holdFrames > 120) return where + ".impact.hold_frames must be between 1 and 120";
+                if (!(clip.impact.strength >= 0.25 && clip.impact.strength <= 2.0)) return where + ".impact.strength must be between 0.25 and 2";
+            }
             previousEnd = clip.endFrame();
             for (const auto& [key, framing] : clip.framing) {
                 if (std::find(std::begin(kAspectKeys), std::end(kAspectKeys), key) == std::end(kAspectKeys)) {
@@ -1199,6 +1215,7 @@ std::string projectToJson(const Project& given, const fs::path& baseDir) {
         const EditChoices usual;
         const EditChoices& e = project.edit;
         if (e.drop >= 0.0) root["auto_edit"]["drop"] = e.drop;
+        if (e.impacts != usual.impacts) root["auto_edit"]["impacts"] = e.impacts;
         if (e.transitions != usual.transitions || e.transitionStyle != usual.transitionStyle || e.transitionPick != usual.transitionPick ||
             e.transitionLength != usual.transitionLength || e.transitionSounds != usual.transitionSounds ||
             e.transitionAtDrop != usual.transitionAtDrop) {
@@ -1277,6 +1294,9 @@ std::string projectToJson(const Project& given, const fs::path& baseDir) {
                                   {"slow_frames", clip.ramp.slowFrames},
                                   {"slow_speed", clip.ramp.slowSpeed},
                                   {"lead_speed", clip.ramp.leadSpeed}}}};
+            if (clip.impact.enabled) {
+                item["impact"] = {{"at_frame", clip.impact.atFrame}, {"hold_frames", clip.impact.holdFrames}, {"strength", clip.impact.strength}};
+            }
             OrderedJson framing = OrderedJson::object();
             for (const auto& [key, value] : clip.framing) framing[key] = framingToJson(value);
             item["framing"] = std::move(framing);

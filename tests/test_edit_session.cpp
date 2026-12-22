@@ -1,4 +1,5 @@
 #include "core/EditSession.hpp"
+#include "core/SpeedRamp.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -629,4 +630,32 @@ TEST_CASE("texts, cards and sounds the user made or changed survive a new edit o
     CHECK(t.session.undoLabel() == "Automatic edit");
     t.session.undo();
     CHECK(find("callout1").text == "BRUTAL 2.5D COMBAT");
+}
+
+TEST_CASE("a shot gets an impact frame, changes it as one undo step, and loses it", "[edit][impact]") {
+    Three t;
+    const std::string id = t.session.cut().clips[1].id;
+    REQUIRE(t.session.setClipImpact(id, defaultImpact(10, 60.0)));
+    CHECK(t.session.cut().clips[1].impact.enabled);
+    CHECK(t.session.cut().clips[1].impact.atFrame == 10);
+    CHECK(t.session.undoLabel() == "Change impact frame");
+    // Dragging a slider is one step.
+    ImpactFrame moved = t.session.cut().clips[1].impact;
+    for (std::int64_t at = 11; at < 20; ++at) {
+        moved.atFrame = at;
+        REQUIRE(t.session.setClipImpact(id, moved, true));
+    }
+    t.session.undo();
+    CHECK(t.session.cut().clips[1].impact.atFrame == 10);
+    // Values no clip could have are refused; an unknown clip too.
+    ImpactFrame bad = moved;
+    bad.holdFrames = 0;
+    CHECK_FALSE(t.session.setClipImpact(id, bad));
+    bad = moved;
+    bad.strength = 5.0;
+    CHECK_FALSE(t.session.setClipImpact(id, bad));
+    CHECK_FALSE(t.session.setClipImpact("no such clip", moved));
+    REQUIRE(t.session.setClipImpact(id, ImpactFrame{}));
+    CHECK_FALSE(t.session.cut().clips[1].impact.enabled);
+    CHECK(validateProject(t.session.project()).empty());
 }

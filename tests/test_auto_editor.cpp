@@ -949,3 +949,97 @@ TEST_CASE("slow music keeps its drop on its own bar line when cut in half-beats"
     CHECK((result.musicIn + setup.options.frameRate.timeOf(result.dropFrame)).seconds() == Catch::Approx(80.0).margin(0.02));
     CHECK(std::any_of(result.cut.clips.begin(), result.cut.clips.end(), [&](const Clip& c) { return c.timelineFrame == result.dropFrame; }));
 }
+
+namespace {
+
+/// Whether the window of `clip`'s footage that timeline offset `at` falls in is a hit.
+bool onHit(const Setup& setup, const Clip& clip, std::int64_t at) {
+    const auto source = std::find_if(setup.sources.begin(), setup.sources.end(), [&](const AutoEditSource& s) { return s.id == clip.source; });
+    const FootageAnalysis& footage = *source->analysis;
+    const FootageWindow& window = footage.windows[footage.windowAt(clip.sourceIn + setup.options.frameRate.timeOf(at))];
+    return std::max(window.sound, window.flash) >= 0.75f;
+}
+
+std::vector<std::int64_t> impactFramesOf(const Cut& cut) {
+    std::vector<std::int64_t> frames;
+    for (const Clip& clip : cut.clips) {
+        if (clip.impact.enabled) frames.push_back(clip.timelineFrame + clip.impact.atFrame);
+    }
+    return frames;
+}
+
+}  // namespace
+
+TEST_CASE("the hardest hits get an impact frame: on a hit, with its sound, a few and well apart", "[autoedit][impact]") {
+    Setup setup(6, 120.0);
+    const AutoEditResult plain = autoEdit(setup.sources, setup.options);
+    REQUIRE(plain.error.empty());
+    CHECK(impactFramesOf(plain.cut).empty());  // none unless asked for
+
+    setup.options.impactAmount = 1;
+    const AutoEditResult result = autoEdit(setup.sources, setup.options);
+    REQUIRE(result.error.empty());
+    const Rate rate = setup.options.frameRate;
+    const double fps = rate.perSecond();
+    const std::vector<std::int64_t> frames = impactFramesOf(result.cut);
+    REQUIRE_FALSE(frames.empty());
+    CHECK(frames.size() <= static_cast<std::size_t>(static_cast<double>(result.cut.bodyFrames()) / fps / 12.0));  // "a few"
+    for (std::size_t i = 1; i < frames.size(); ++i) CHECK(frames[i] - frames[i - 1] >= static_cast<std::int64_t>(fps * 5.0));
+    for (const Clip& clip : result.cut.clips) {
+        if (!clip.impact.enabled) continue;
+        const ImpactTiming timing = impactTiming(clip);
+        // On a hit of the footage, with room in the shot for the whole of it.
+        CHECK(onHit(setup, clip, clip.impact.atFrame));
+        CHECK(timing.hold == clip.impact.holdFrames);
+        CHECK(timing.at + 2 * timing.hold < clip.durationFrames);
+        CHECK(timing.at >= clip.transition.frames - clip.transition.frames / 2);
+        // Never with slow motion, never in a shot too short to stop in.
+        CHECK_FALSE(clip.ramp.enabled);
+        CHECK(clip.durationFrames >= static_cast<std::int64_t>(fps * 0.7));
+        // Its own impact sound lands with it.
+        const std::int64_t at = clip.timelineFrame + clip.impact.atFrame;
+        CHECK(std::any_of(result.cut.soundEffects.begin(), result.cut.soundEffects.end(),
+                          [&](const SoundEffect& e) { return e.kind == SfxKind::Impact && e.timelineFrame == at; }));
+    }
+    // Everything else about the edit is as without them.
+    REQUIRE(result.cut.clips.size() == plain.cut.clips.size());
+    for (std::size_t i = 0; i < plain.cut.clips.size(); ++i) {
+        Clip without = result.cut.clips[i];
+        without.impact = {};
+        CHECK(without == plain.cut.clips[i]);
+    }
+    CHECK(validateProject(setup.asProject(result.cut)).empty());
+    // The same again, every time; and "more" is at least as many, closer together.
+    CHECK(autoEdit(setup.sources, setup.options).cut == result.cut);
+    setup.options.impactAmount = 2;
+    const std::vector<std::int64_t> more = impactFramesOf(autoEdit(setup.sources, setup.options).cut);
+    CHECK(more.size() >= frames.size());
+    for (std::size_t i = 1; i < more.size(); ++i) CHECK(more[i] - more[i - 1] >= static_cast<std::int64_t>(fps * 2.5));
+}
+
+TEST_CASE("a locked clip keeps its impact frame and its sound when the edit is made again", "[autoedit][impact]") {
+    Setup setup(6, 120.0);
+    setup.options.impactAmount = 1;
+    AutoEditResult first = autoEdit(setup.sources, setup.options);
+    REQUIRE(first.error.empty());
+    // The user puts one on a shot of their own choosing and locks it.
+    const auto chosen = std::find_if(first.cut.clips.begin(), first.cut.clips.end(), [](const Clip& c) { return !c.impact.enabled && c.durationFrames >= 60; });
+    REQUIRE(chosen != first.cut.clips.end());
+    chosen->impact = defaultImpact(12, 60.0);
+    chosen->locked = true;
+    const Clip mine = *chosen;
+    setup.options.keepLockedFrom = &first.cut;
+    setup.options.seed = 99;
+    const AutoEditResult again = autoEdit(setup.sources, setup.options);
+    REQUIRE(again.error.empty());
+    const auto kept = std::find_if(again.cut.clips.begin(), again.cut.clips.end(), [&](const Clip& c) { return c.id == mine.id; });
+    REQUIRE(kept != again.cut.clips.end());
+    CHECK(kept->impact == mine.impact);
+    const std::int64_t at = kept->timelineFrame + mine.impact.atFrame;
+    CHECK(std::any_of(again.cut.soundEffects.begin(), again.cut.soundEffects.end(),
+                      [&](const SoundEffect& e) { return e.kind == SfxKind::Impact && e.timelineFrame == at; }));
+    // The edit's own keep their distance from it.
+    for (const std::int64_t frame : impactFramesOf(again.cut)) {
+        if (frame != at) CHECK(std::llabs(frame - at) >= 300);
+    }
+}
