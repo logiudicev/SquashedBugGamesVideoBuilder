@@ -843,3 +843,28 @@ TEST_CASE("a badge on the end card keeps its length while the card is off, and f
     CHECK(find(badge).timelineFrame == longer);
     CHECK(find(badge).durationFrames == 60);
 }
+
+TEST_CASE("the crop's path stays on the hero when a shot is given another start", "[edit][framing]") {
+    Edited t;
+    const Rate rate = t.session.project().frameRate;
+    {
+        // The hero walks from the left to the right over the shot's 60 frames.
+        Cut cut = t.session.cut();
+        Framing framing;
+        for (int k = 0; k <= 10; ++k) framing.follow.push_back(0.3 + 0.04 * k);
+        framing.keys = {{12, 0.5}, {48, 0.6}};
+        cut.clips[1].framing["1:1"] = framing;
+        REQUIRE(t.session.applyAutoEdit(cut, Time{}, 1, {}));
+    }
+    const Framing before = t.session.cut().clips[1].framing.at("1:1");
+    REQUIRE(t.session.trimClip("auto2", Time::fromSeconds(10) + rate.timeOf(24), 36, true));
+    const Framing after = t.session.cut().clips[1].framing.at("1:1");
+    // Each moment of the footage is framed as it was.
+    for (const std::size_t k : {0u, 2u, 6u}) CHECK(std::abs(after.follow[k] - before.follow[k + 4]) < 1e-9);
+    REQUIRE(after.keys.size() == 1);
+    CHECK(after.keys[0] == FramingKey{24, 0.6});
+    // Dragged back: exactly as it was.
+    REQUIRE(t.session.trimClip("auto2", Time::fromSeconds(10), 60, true));
+    CHECK(t.session.cut().clips[1].framing.at("1:1") == before);
+    CHECK(validateProject(t.session.project()).empty());
+}

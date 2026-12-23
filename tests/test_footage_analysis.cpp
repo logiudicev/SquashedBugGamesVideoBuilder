@@ -562,3 +562,49 @@ TEST_CASE("fires burning beside a fight do not draw the crop away from the hero"
     result.analysis->centerOver(Time{}, Time::fromSeconds(10), x, y);
     CHECK(x == Catch::Approx(0.51).margin(0.08));
 }
+
+namespace {
+/// `seconds` of a capture in which the hero at the middle moves, and somebody beside them if `company`.
+FootageAnalysis scene(double seconds, bool company, double level) {
+    FootageAnalysis a;
+    a.motionLevel = level;
+    a.flashLevel = 0.02;
+    a.soundLevel = level;
+    a.windows.resize(static_cast<std::size_t>(seconds * 4));
+    for (FootageWindow& w : a.windows) {
+        w.motion = 0.8f;
+        w.sound = 0.6f;
+        w.heroX = 0.5f;
+        w.columns[7] = w.columns[8] = company ? 0.2f : 0.5f;
+        if (company) w.columns[5] = w.columns[10] = 0.3f;
+    }
+    return a;
+}
+}  // namespace
+
+TEST_CASE("captures used together are scored on one scale, and a fight takes two", "[footage][score]") {
+    // As lively as each other by themselves; one capture moves and thumps three times as much.
+    FootageAnalysis brawl = scene(5, true, 0.06), dull = scene(5, true, 0.02), alone = scene(5, false, 0.06);
+    scoreTogether({&brawl});
+    scoreTogether({&dull});
+    CHECK(brawl.windows[8].intensity == dull.windows[8].intensity);
+    scoreTogether({&brawl, &dull, &alone});
+    CHECK(brawl.windows[8].intensity > dull.windows[8].intensity * 1.5f);
+    // The hero alone, moving as much, is no fight.
+    CHECK(brawl.windows[8].intensity > alone.windows[8].intensity * 1.3f);
+    // Running on, together or not, counts for less.
+    FootageAnalysis run = brawl;
+    for (FootageWindow& w : run.windows) w.travel = 1.0f, w.sound = 0.1f;
+    scoreTogether({&brawl, &run});
+    CHECK(brawl.windows[8].intensity > run.windows[8].intensity * 2.0f);
+    // Scores without measured levels are left alone, and the levels survive the cache.
+    FootageAnalysis given;
+    given.windows.resize(4);
+    given.windows[1].intensity = 0.7f;
+    scoreTogether({&given, &brawl});
+    CHECK(given.windows[1].intensity == 0.7f);
+    const AnalyzeResult again = analysisFromJson(analysisToJson(brawl));
+    REQUIRE(again.ok());
+    CHECK(again.analysis->motionLevel == brawl.motionLevel);
+    CHECK(again.analysis->soundLevel == brawl.soundLevel);
+}
