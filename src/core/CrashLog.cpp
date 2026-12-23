@@ -4,6 +4,7 @@
 #include "core/PathText.hpp"
 
 #include <cerrno>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -12,6 +13,7 @@
 #include <iterator>
 #include <string>
 #include <system_error>
+#include <vector>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -20,6 +22,7 @@
 #else
 #include <execinfo.h>
 #include <fcntl.h>
+#include <sys/file.h>
 #include <signal.h>
 #include <unistd.h>
 #endif
@@ -30,23 +33,11 @@ namespace fs = std::filesystem;
 
 namespace {
 
-fs::path g_marker;
-std::string g_markerText;  // what this run wrote into the marker
-
-/// Whether a process with this id is running now.
-bool processRuns(long pid) {
-    if (pid <= 0) return false;
-#ifdef _WIN32
-    const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(pid));
-    if (!process) return false;
-    DWORD code = 0;
-    const bool running = GetExitCodeProcess(process, &code) && code == STILL_ACTIVE;
-    CloseHandle(process);
-    return running;
-#else
-    return kill(static_cast<pid_t>(pid), 0) == 0 || errno == EPERM;
+#ifndef _WIN32
+/// Whether a process with this id is running now. Only asked where the file
+/// system cannot say whether a mark is held.
+bool processRuns(long pid) { return pid > 0 && kill(static_cast<pid_t>(pid), 0) == 0; }
 #endif
-}
 
 long ownProcess() {
 #ifdef _WIN32
@@ -55,6 +46,8 @@ long ownProcess() {
     return static_cast<long>(getpid());
 #endif
 }
+
+RunMark g_mark;  // this run's own
 
 void onTerminate() {
     // An exception nobody caught: say which, then let abort() record the stack.
@@ -179,40 +172,119 @@ void installCrashLog(const fs::path& logFile) {
 #endif
 }
 
-std::optional<fs::path> markRunStarted(const fs::path& folder, const fs::path& logFile) {
-    if (folder.empty()) return std::nullopt;
-    g_marker = folder / "running.txt";
-    std::optional<fs::path> previous;
+RunMark::~RunMark() { abandon(); }
+
+bool RunMark::hold(const fs::path& file, const std::string& text) {
+    abandon();
+#ifdef _WIN32
+    // Others may read it, but opening it for writing fails for as long as this handle is open.
+    const HANDLE handle = CreateFileW(file.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, CREATE_ALWAYS,
+                                      FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) return false;
+    DWORD written = 0;
+    WriteFile(handle, text.data(), static_cast<DWORD>(text.size()), &written, nullptr);
+    FlushFileBuffers(handle);
+    held_ = reinterpret_cast<std::intptr_t>(handle);
+#else
+    // Not passed on to the programs this one starts (an export): they would keep the mark held after a crash.
+    const int fd = ::open(file.c_str(), O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0) return false;
+    (void)::flock(fd, LOCK_EX | LOCK_NB);
+    if (::write(fd, text.data(), text.size()) < 0) {
+        // The mark is there and held all the same; only the pointer to the log is missing.
+    }
+    held_ = fd;
+#endif
+    file_ = file;
+    return true;
+}
+
+void RunMark::abandon() {
+    if (held_ != -1) {
+#ifdef _WIN32
+        CloseHandle(reinterpret_cast<HANDLE>(held_));
+#else
+        ::close(static_cast<int>(held_));
+#endif
+    }
+    held_ = -1;
+    file_.clear();
+}
+
+void RunMark::end() {
+    if (file_.empty()) return;
+    // Removed while still held, so that no other start sees it let go of and takes it for a crash.
     std::error_code ec;
-    if (fs::exists(g_marker, ec)) {
-        std::ifstream in(g_marker, std::ios::binary);
+    fs::remove(file_, ec);
+    abandon();
+}
+
+bool RunMark::heldByARun(const fs::path& file) {
+#ifdef _WIN32
+    const HANDLE handle = CreateFileW(file.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_SHARING_VIOLATION;
+    CloseHandle(handle);
+    return false;
+#else
+    const int fd = ::open(file.c_str(), O_RDWR | O_CLOEXEC);
+    if (fd < 0) return false;
+    bool held = false;
+    if (::flock(fd, LOCK_EX | LOCK_NB) == 0) {
+        (void)::flock(fd, LOCK_UN);
+    } else if (errno == EWOULDBLOCK) {
+        held = true;
+    } else {
+        // A file system without locks: the process id written in the mark has to do.
+        std::ifstream in(file, std::ios::binary);
         std::string logText, pidText;
         std::getline(in, logText);
         std::getline(in, pidText);
-        long pid = 0;
         try {
-            if (!pidText.empty()) pid = std::stol(pidText);
+            held = !pidText.empty() && std::stol(pidText) != ownProcess() && processRuns(std::stol(pidText));
         } catch (...) {
-            pid = 0;
+            held = false;
         }
-        // A second window while the first is still open is not a crash of the first.
-        const bool stillOpen = pid != ownProcess() && processRuns(pid);
-        if (!stillOpen) previous = logText.empty() ? folder : pathFromUtf8(logText);
     }
-    g_markerText = pathToUtf8(logFile) + "\n" + std::to_string(ownProcess()) + "\n";
-    std::ofstream out(g_marker, std::ios::binary | std::ios::trunc);
-    out << g_markerText;
+    ::close(fd);
+    return held;
+#endif
+}
+
+std::optional<fs::path> markRunStarted(const fs::path& folder, const fs::path& logFile) {
+    if (folder.empty()) return std::nullopt;
+    // A start after a start, in one process, means the earlier run never ended.
+    g_mark.abandon();
+    // Every window has a mark of its own, held for as long as it lives. A mark
+    // nobody holds is of a run that did not end cleanly, whichever window it
+    // was and whatever the others did since.
+    std::error_code ec;
+    std::vector<fs::path> left;
+    if (fs::exists(folder / "running.txt", ec)) left.push_back(folder / "running.txt");  // 0.8.0 and before: one mark for all
+    for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = pathToUtf8(it->path().filename());
+        if (name.rfind("running-", 0) == 0 && it->path().extension() == ".txt" && !RunMark::heldByARun(it->path())) left.push_back(it->path());
+    }
+    std::optional<fs::path> previous;
+    fs::file_time_type newest{};
+    for (const fs::path& mark : left) {
+        std::string logText;
+        {
+            std::ifstream in(mark, std::ios::binary);
+            std::getline(in, logText);
+        }
+        const fs::file_time_type time = fs::last_write_time(mark, ec);
+        if (!previous || (!ec && time >= newest)) {
+            previous = logText.empty() ? folder : pathFromUtf8(logText);
+            newest = ec ? fs::file_time_type{} : time;
+        }
+        fs::remove(mark, ec);
+    }
+    static int starts = 0;
+    const std::string name = "running-" + std::to_string(ownProcess()) + "-" + std::to_string(++starts) + ".txt";
+    (void)g_mark.hold(folder / pathFromUtf8(name), pathToUtf8(logFile) + "\n" + std::to_string(ownProcess()) + "\n");
     return previous;
 }
 
-void markRunEnded() {
-    if (g_marker.empty()) return;
-    std::error_code ec;
-    // Only this run's own mark: another window opened since has written its own.
-    std::ifstream in(g_marker, std::ios::binary);
-    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    in.close();
-    if (text == g_markerText) fs::remove(g_marker, ec);
-}
+void markRunEnded() { g_mark.end(); }
 
 }  // namespace tbr

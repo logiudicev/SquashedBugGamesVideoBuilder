@@ -170,3 +170,12 @@ TEST_CASE("exports run in the background, report progress and can be canceled", 
     CHECK(queue.jobs().empty());
     fs::remove_all(dir);
 }
+
+TEST_CASE("what an export says it left out is kept, whatever the warning holds", "[export]") {
+    CHECK(exportWarning("warning: Sound voice.wav not used: cannot open it") == "Sound voice.wav not used: cannot open it");
+    // A percent sign in a text or a file name is no progress line.
+    CHECK(exportWarning("warning: Text \"100% UNCUT\": the font lacks 1 of its characters") == "Text \"100% UNCUT\": the font lacks 1 of its characters");
+    CHECK(exportWarning("Wrote out/trailer.mp4").empty());
+    CHECK(exportWarning("progress 0.42").empty());
+    CHECK(exportWarning("libEGL warning: DRI3 error").empty());
+}

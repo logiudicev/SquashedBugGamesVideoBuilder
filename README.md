@@ -513,7 +513,9 @@ tbr_studio autoedit trailer.tbrproj --profile trailer
 beside the others, and `render --cut <id>` renders it. What you ask for (the kind,
 `--length`, `--bpm`, `--bar-shift`, `--hud`, `--no-studio-card`, `--no-notice`) is saved
 with the project, so the editor shows it and makes the edit again the same way; a cut
-that exists is made again as it is when those options are left out.
+that exists is made again as it is when those options are left out. The kind and
+length are each cut's own; the tempo, bar shift, HUD areas and cards are the project's,
+for every cut.
 
 ```bash
 tbr_studio render trailer.tbrproj trailer_vertical.mp4 --preset 9x16-1080p

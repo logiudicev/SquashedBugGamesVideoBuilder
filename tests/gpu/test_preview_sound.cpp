@@ -276,6 +276,18 @@ TEST_CASE("a shot's own sound opens up around its blow and stays low elsewhere",
     clips[1].hitFrame = 55;  // its blow is elsewhere: the beep is only what lies under
     const std::vector<float> second = stem(f, f.project, false, true, false);
     CHECK(levelAt(second, 1.52) - levelAt(plain, 1.52) == Catch::Approx(-18.0).margin(0.5));
+    // A blow trimmed off just before the shot's start is not brought out: the shot stays low from its first moment.
+    // (The second shot starts on its beep; a blow two frames before that would still be ringing.)
+    clips[1].hitFrame = hitFrameAt(-2);
+    const std::vector<float> before = stem(f, f.project, false, true, false);
+    CHECK(levelAt(before, 1.52) - levelAt(plain, 1.52) == Catch::Approx(-18.0).margin(0.5));
+    // Nor one on the first frame past its end.
+    clips[0].hitFrame = clips[0].durationFrames;
+    const std::vector<float> after = stem(f, f.project, false, true, false);
+    const double lastMoment = static_cast<double>(clips[0].durationFrames) / 60.0 - 0.012;
+    CHECK(levelAt(after, 0.05) - levelAt(plain, 0.05) == Catch::Approx(-18.0).margin(0.5));
+    CHECK(levelAt(after, lastMoment) <= levelAt(plain, lastMoment) + 0.01);
+    clips[0].hitFrame = 2;
     // Switched off, or with no song to fight, everything plays as recorded.
     f.project.gameHitsOnly = false;
     CHECK(stem(f, f.project, false, true, false) == plain);

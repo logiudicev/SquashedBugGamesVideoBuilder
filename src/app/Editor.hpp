@@ -129,7 +129,7 @@ private:
     /// `slot` says where in the profile the file lives.
     using BrandFileSlot = std::function<std::filesystem::path*(BrandConfig&)>;
     bool fileRow(const char* label, const BrandFileSlot& slot, PickKind kind);
-    void startAutoEdit(bool newSeed);
+    void startAutoEdit(bool newSeed, bool letGo = false);
     void finishAutoEdit();
     void checksWindow();
     void shortcutsWindow();
@@ -287,6 +287,7 @@ private:
     EditChoices choicesShown_;  // what the controls above held when last compared with the project
     [[nodiscard]] EditChoices shownChoices() const;
     void clearSelection();  // nothing on the timeline is selected
+    void undoOrRedo(bool redo);  // and nothing stays selected if the step shows another cut
     /// Why a changed setting did not remake the edit, and what will.
     [[nodiscard]] std::string heldMessage() const;
     void forgetProjectState();  // another project is coming: nothing of this one may linger

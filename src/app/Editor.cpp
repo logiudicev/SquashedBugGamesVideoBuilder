@@ -497,6 +497,20 @@ void Editor::openProject(const fs::path& file, bool checkAutosave) {
     findMissingFiles({file.parent_path()}, true);
 }
 
+void Editor::undoOrRedo(bool redo) {
+    const std::string cutBefore = session_.cut().id;
+    if (redo) session_.redo();
+    else session_.undo();
+    // The step may belong to another cut, which is then shown: what was
+    // selected is not in it (ids repeat from cut to cut, so Delete would
+    // remove something the user never pointed at).
+    if (session_.cut().id != cutBefore) {
+        pause();
+        clearSelection();
+        frame_ = 0;
+    }
+}
+
 void Editor::clearSelection() {
     selectedClip_.clear();
     selectedOverlay_.clear();
@@ -511,7 +525,7 @@ std::string Editor::heldMessage() const {
     if (std::any_of(clips.begin(), clips.end(), [](const Clip& clip) { return clip.locked; })) {
         return std::format("Shots you changed by hand are kept, so the edit was not made again. Press {} to apply the setting around them.", button);
     }
-    return std::format("You removed or moved shots by hand, so the edit was not made again. {} makes the whole edit anew.", button);
+    return std::format("Shots were changed, removed or moved by hand, so the edit was not made again. {} makes the whole edit anew.", button);
 }
 
 void Editor::forgetProjectState() {
@@ -1042,10 +1056,15 @@ void Editor::cutPicker() {
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);
     // The edit being made is this cut's: another cannot be shown until it is done.
     const bool making = autoEdit_.running;
+    // (Begun and ended in the same window: an open list is a window of its
+    // own, so the end comes after the list when it is open. An edit that
+    // starts while the list is open greys its entries too.)
     ImGui::BeginDisabled(making);
     const bool listOpen = ImGui::BeginCombo("##cut", session_.cut().name.c_str(), ImGuiComboFlags_HeightLargest);
-    ImGui::EndDisabled();
-    if (making && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("This cut's edit is being made. Other cuts can be shown when it is done.");
+    if (!listOpen) {
+        ImGui::EndDisabled();
+        if (making && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("This cut's edit is being made. Other cuts can be shown when it is done.");
+    }
     if (listOpen) {
         for (std::size_t i = 0; i < project.cuts.size(); ++i) {
             const Cut& c = project.cuts[i];
@@ -1072,8 +1091,8 @@ void Editor::cutPicker() {
         }
         ImGui::EndDisabled();
         ImGui::EndCombo();
-    }
-    if (ImGui::IsItemHovered()) {
+        ImGui::EndDisabled();  // of `making`, begun before the list
+    } else if (!making && ImGui::IsItemHovered()) {
         ImGui::SetTooltip("The cut shown. A project can hold several (a trailer, a teaser, a loop)\nmade from the same footage, each with its own music start and length.");
     }
     if (openRename) ImGui::OpenPopup("rename-cut");
@@ -1131,8 +1150,8 @@ void Editor::timelinePanel() {
                     status("No more sounds can be added to this edit", true);
                     break;
                 }
-                selectedSound_ = id;
                 clearSelection();
+                selectedSound_ = id;
                 start += length;  // several files follow one another
             }
         });
@@ -1742,7 +1761,7 @@ void Editor::clipInspector(const Clip& clip) {
         bool kept = clip.locked;
         if (ImGui::Checkbox("Keep this shot when the edit is made again", &kept)) session_.setClipLocked(clip.id, kept);
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Ticked by itself when you change a shot. While any shot is kept, settings do not\nremake the edit by themselves: press Generate again. Untick to hand the shot back.");
+            ImGui::SetTooltip("Ticked by itself when you change a shot. While any shot is kept, settings do not\nremake the edit by themselves: press Generate again. Untick to hand the shot back:\nit is replaced the next time the edit is made.");
         }
     }
     if (info && info->video) {
@@ -1765,7 +1784,13 @@ void Editor::clipInspector(const Clip& clip) {
         session_.trimClip(clip.id, Time::fromSecondsRounded(start), frames, true);
     }
     float speed = static_cast<float>(clip.speed);
-    if (ImGui::SliderFloat("Speed", &speed, 0.25f, 2.0f, "%.2fx", ImGuiSliderFlags_AlwaysClamp)) session_.setClipSpeed(clip.id, speed, true);
+    // No faster than the footage left in the capture allows: past its end the last picture would be held.
+    const double usedNow = clipSourceFrames(clip, clip.durationFrames) / rate.perSecond();
+    const double leftInCapture = static_cast<double>(sourceSeconds) - clip.sourceIn.seconds();
+    const float fastest = usedNow > 0.0 ? std::clamp(static_cast<float>(clip.speed * leftInCapture / usedNow), 0.25f, 2.0f) : 2.0f;
+    if (ImGui::SliderFloat("Speed", &speed, 0.25f, std::max(fastest, std::min(speed, 2.0f)), "%.2fx", ImGuiSliderFlags_AlwaysClamp)) {
+        session_.setClipSpeed(clip.id, std::min(speed, std::max(fastest, static_cast<float>(clip.speed))), true);
+    }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("At any speed but 1x the shot's own sound is muted: it cannot follow the picture.");
 
     bool ramped = clip.ramp.enabled;
@@ -1843,8 +1868,10 @@ void Editor::clipInspector(const Clip& clip) {
     framing.mode = static_cast<FramingMode>(mode);
     float cx = static_cast<float>(framing.centerX), cy = static_cast<float>(framing.centerY), zoom = static_cast<float>(framing.zoom);
     // Where the playhead is in this shot: places set by hand go there.
-    const std::int64_t here = frame_ - clip.timelineFrame;
-    const bool inside = here >= 0 && here < clip.durationFrames;
+    // (During a freeze on a hit the picture on screen is the hit's: the place is set for that frame.)
+    const std::int64_t playhead = frame_ - clip.timelineFrame;
+    const bool inside = playhead >= 0 && playhead < clip.durationFrames;
+    const std::int64_t here = inside ? pictureFrame(clip, playhead) : playhead;
     if (!framing.follow.empty() || !framing.keys.empty()) {
         ImGui::TextUnformatted(!framing.follow.empty() ? (framing.keys.empty() ? "Following the hero across the picture."
                                                                                : "Following the hero, through the places you set.")
@@ -1864,7 +1891,12 @@ void Editor::clipInspector(const Clip& clip) {
             ImGui::PushID(static_cast<int>(k) + 2000);
             ImGui::BulletText("At %.2f s: %.2f", static_cast<double>(framing.keys[k].frame) / fps, framing.keys[k].x);
             ImGui::SameLine();
-            if (ImGui::SmallButton("Go")) seek(clip.timelineFrame + framing.keys[k].frame);
+            if (ImGui::SmallButton("Go")) {
+                // The first moment of the shot that shows this place's picture (a freeze on a hit holds an earlier one).
+                std::int64_t at = framing.keys[k].frame;
+                while (at + 1 < clip.durationFrames && pictureFrame(clip, at) < framing.keys[k].frame) ++at;
+                seek(clip.timelineFrame + at);
+            }
             ImGui::SameLine();
             if (ImGui::SmallButton("Remove")) {
                 framing.keys.erase(framing.keys.begin() + static_cast<std::ptrdiff_t>(k));
@@ -2905,17 +2937,18 @@ void Editor::effectInspector(const SoundEffect& original) {
         // How it moves between the speakers.
         // A whoosh travels; an impact and a riser are wide by themselves, or stay in the middle.
         const bool travels = effect.kind == SfxKind::Whoosh;
-        if (!travels && effect.motion != SfxMotion::Center && effect.motion != SfxMotion::Auto) effect.motion = SfxMotion::Auto, changed = true;
+        // (An impact or riser that still stores a travelling choice from an older version is wide: shown so, and left as it is.)
+        const SfxMotion current = travels || effect.motion == SfxMotion::Center ? effect.motion : SfxMotion::Auto;
         std::vector<std::pair<SfxMotion, const char*>> motions = {{SfxMotion::Auto, travels ? "Automatic" : "Wide"}};
         if (travels) motions.insert(motions.end(), {{SfxMotion::LeftToRight, "Left to right"}, {SfxMotion::RightToLeft, "Right to left"}, {SfxMotion::Outward, "Opens outward"}});
         motions.emplace_back(SfxMotion::Center, "Stays in the middle");
         const char* shown = motions.front().second;
         for (const auto& [motion, label] : motions) {
-            if (motion == effect.motion) shown = label;
+            if (motion == current) shown = label;
         }
         if (ImGui::BeginCombo("In stereo", shown)) {
             for (const auto& [motion, label] : motions) {
-                if (ImGui::Selectable(label, motion == effect.motion)) effect.motion = motion, changed = true;
+                if (ImGui::Selectable(label, motion == current) && motion != current) effect.motion = motion, changed = true;
             }
             ImGui::EndCombo();
         }
@@ -3213,11 +3246,11 @@ void Editor::makePanel() {
                 const auto kept = std::count_if(cut.clips.begin(), cut.clips.end(), [](const Clip& clip) { return clip.locked; });
                 ImGui::PushStyleColor(ImGuiCol_Text, kWarnColor);
                 ImGui::TextWrapped("%s", kept > 0 ? std::format("{} shot{} changed by hand: settings wait for \"Make it again\".", kept, kept == 1 ? "" : "s").c_str()
-                                                  : "Shots were removed or moved by hand: settings wait for \"Make it again\".");
+                                                  : "Shots were changed, removed or moved by hand: settings wait for \"Make it again\".");
                 ImGui::PopStyleColor();
                 if (ImGui::Button("Make it again", ImVec2(-FLT_MIN, 0))) startAutoEdit(false);
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("Makes the edit again with the settings above. Shots you changed stay as they are.");
-                if (ImGui::Button("Let go of my changes", ImVec2(-FLT_MIN, 0)) && session_.releaseClips()) autoEditWanted_ = true;
+                if (ImGui::Button("Let go of my changes", ImVec2(-FLT_MIN, 0))) startAutoEdit(false, true);
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("Hands every shot back to the automatic edit and makes it again. Edit > Undo brings your shots back.");
             }
             if (ImGui::Button("Another version", ImVec2(-FLT_MIN, 0))) startAutoEdit(true);
@@ -3292,7 +3325,7 @@ void Editor::lastRunCrashed(const std::filesystem::path& log) {
     crashLog_ = log;
 }
 
-void Editor::startAutoEdit(bool newSeed) {
+void Editor::startAutoEdit(bool newSeed, bool letGo) {
     if (autoEdit_.running) return;
     if (autoEdit_.worker.joinable()) autoEdit_.worker.join();
     pause();
@@ -3315,6 +3348,14 @@ void Editor::startAutoEdit(bool newSeed) {
     editor::AutoEditJobOptions options;
     options.project = session_.project();
     options.cutIndex = session_.cutIndex();
+    if (letGo && options.cutIndex < options.project.cuts.size()) {
+        // The edit is made as if no shot had been changed by hand. The shots
+        // themselves are let go of only when the new edit replaces them: one
+        // step to undo, and nothing is lost if the edit is stopped or fails.
+        Cut& free = options.project.cuts[options.cutIndex];
+        for (Clip& clip : free.clips) clip.locked = false;
+        free.handEdited = false;
+    }
     options.profile = static_cast<editor::PacingProfile>(autoProfile_);
     options.bodySeconds = autoLength_;
     options.forcedBpm = autoBpm_;
@@ -3801,8 +3842,8 @@ void Editor::menuBar(const char* rendererName, bool& quit) {
     if (ImGui::BeginMenu("Edit")) {
         const std::string undo = session_.canUndo() ? "Undo " + session_.undoLabel() : "Undo";
         const std::string redo = session_.canRedo() ? "Redo " + session_.redoLabel() : "Redo";
-        if (ImGui::MenuItem(undo.c_str(), "Ctrl+Z", false, session_.canUndo())) session_.undo();
-        if (ImGui::MenuItem(redo.c_str(), "Ctrl+Shift+Z", false, session_.canRedo())) session_.redo();
+        if (ImGui::MenuItem(undo.c_str(), "Ctrl+Z", false, session_.canUndo())) undoOrRedo(false);
+        if (ImGui::MenuItem(redo.c_str(), "Ctrl+Shift+Z", false, session_.canRedo())) undoOrRedo(true);
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Footage")) {
@@ -3858,9 +3899,9 @@ void Editor::shortcuts() {
     if (ImGui::IsKeyPressed(ImGuiKey_F1, false)) showShortcuts_ = !showShortcuts_;
     if (io.WantTextInput || fileBrowser_.isOpen()) return;  // typing in a text box, or choosing a file: leave the rest alone
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z) || ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Y)) {
-        session_.redo();
+        undoOrRedo(true);
     } else if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Z)) {
-        session_.undo();
+        undoOrRedo(false);
     }
     if (markerFocused_) return;  // the marking window has Space, the arrows, I and O
     if (ImGui::IsKeyPressed(ImGuiKey_Space, false)) {
@@ -4052,10 +4093,13 @@ void Editor::popups(bool& quit) {
         ImGui::SameLine();
         if (ImGui::Button("Open the saved file")) {
             const fs::path file = recoverFile_;
-            std::error_code backupError;
-            fs::remove(recoverAutosave_, backupError);  // declined: not to be offered at every start
+            const fs::path declined = recoverAutosave_;
             recoverFile_.clear();
             openProject(file, false);
+            // Declined: not to be offered at every start. But only once the
+            // saved file has opened: if it is damaged, the backup is the only copy.
+            std::error_code backupError;
+            if (!session_.file().empty() && fs::equivalent(session_.file(), file, backupError) && !backupError) fs::remove(declined, backupError);
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();

@@ -11,9 +11,11 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 
 using namespace tbr;
 namespace fs = std::filesystem;
@@ -595,4 +597,167 @@ TEST_CASE("the shots changed by hand can be handed back in one step", "[edit][ke
     CHECK(t.session.cut().clips[1].locked);
     REQUIRE(t.session.releaseClips());
     CHECK_FALSE(t.session.releaseClips());  // nothing left to hand back
+}
+
+TEST_CASE("a boom the user adjusted is still its freeze's: it moves with it, and stays if the freeze goes", "[edit][ripple][impact]") {
+    Edited t;
+    const Rate rate = t.session.project().frameRate;
+    // The freeze's boom turned down by hand: it is the user's own from then on.
+    SoundEffect boom = *std::find_if(t.session.cut().soundEffects.begin(), t.session.cut().soundEffects.end(), [](const SoundEffect& e) { return e.id == "fx1"; });
+    boom.gainDb = -9.0;
+    REQUIRE(t.session.updateSoundEffect(boom));
+    t.session.endGesture();
+    // The shot starts 10 frames later in the footage: the freeze is 10 frames sooner, and the boom is on it.
+    REQUIRE(t.session.trimClip("auto3", Time::fromSeconds(20) + rate.timeOf(10), 50));
+    CHECK(t.session.cut().clips[2].impact.atFrame == 10);
+    CHECK(t.effect("fx1") == 130);
+    t.session.endGesture();
+    // Cut short of the freeze: the freeze goes, the user's own sound is left to them.
+    REQUIRE(t.session.trimClip("auto3", Time::fromSeconds(20) + rate.timeOf(10), 5));
+    CHECK_FALSE(t.session.cut().clips[2].impact.enabled);
+    CHECK(t.effect("fx1") >= 0);
+}
+
+TEST_CASE("the blow and the freeze follow a new start at any speed and through slow motion", "[edit][ripple][impact]") {
+    const auto third = [](Edited& t) -> const Clip& { return t.session.cut().clips[2]; };
+    {
+        // Half speed: 10 frames of footage are 20 frames of the shot.
+        Edited t;
+        const Rate rate = t.session.project().frameRate;
+        {
+            Cut cut = t.session.cut();
+            cut.clips[2].speed = 0.5;
+            cut.clips[2].hitFrame = 20;
+            REQUIRE(t.session.applyAutoEdit(cut, Time{}, 1, {}));
+        }
+        REQUIRE(t.session.trimClip("auto3", Time::fromSeconds(20) + rate.timeOf(5), 60));
+        CHECK(third(t).impact.atFrame == 10);  // the picture: 5 frames of footage are 10 of the shot
+        CHECK(t.effect("fx1") == 130);
+        CHECK(third(t).hitFrame == 15);        // the shot's own sound plays at normal speed: 5 frames sooner
+    }
+    {
+        // A speed the mute counts as normal (1.02) is normal here too.
+        Edited t;
+        const Rate rate = t.session.project().frameRate;
+        {
+            Cut cut = t.session.cut();
+            cut.clips[2].speed = 1.02;
+            cut.clips[2].hitFrame = 40;
+            REQUIRE(t.session.applyAutoEdit(cut, Time{}, 1, {}));
+        }
+        REQUIRE(t.session.trimClip("auto3", Time::fromSeconds(20) + rate.timeOf(10), 50));
+        CHECK(third(t).hitFrame == 30);
+        CHECK(third(t).impact.atFrame == 10);
+    }
+    {
+        // Slow motion: the blow stays on its moment of the footage, wherever that falls in the ramp.
+        Edited t;
+        const Rate rate = t.session.project().frameRate;
+        {
+            Cut cut = t.session.cut();
+            cut.clips[2].impact = {};
+            cut.clips[2].ramp = defaultRamp(60);
+            cut.clips[2].hitFrame = 40;
+            cut.soundEffects.erase(cut.soundEffects.begin());
+            REQUIRE(t.session.applyAutoEdit(cut, Time{}, 1, {}));
+        }
+        // A freeze placed by hand in the slow part, with its boom.
+        REQUIRE(t.session.setClipImpact("auto3", ImpactFrame{true, 30, 6, 1.0}));
+        t.session.endGesture();
+        const Clip was = third(t);
+        const double moment = clipSourceAt(was, 30);  // frames of footage from the old start
+        REQUIRE(t.session.trimClip("auto3", Time::fromSeconds(20) + rate.timeOf(6), 60));
+        REQUIRE(third(t).impact.enabled);
+        const std::int64_t at = third(t).impact.atFrame;
+        CHECK(std::abs(clipSourceAt(third(t), at) - (moment - 6.0)) <= 0.76);  // within half a step of the fastest part
+        CHECK(at != 30);
+        // Its boom is on it.
+        const auto& effects = t.session.cut().soundEffects;
+        CHECK(std::any_of(effects.begin(), effects.end(), [&](const SoundEffect& e) { return e.kind == SfxKind::Impact && e.timelineFrame == third(t).timelineFrame + at; }));
+        // Where the blow is heard moves by the six frames, whatever the picture does.
+        CHECK(third(t).hitFrame == 34);
+    }
+}
+
+TEST_CASE("a freeze placed by hand marks the blow: trimmed away, the shot's sound still stays low", "[edit][ripple][impact]") {
+    Edited t;
+    REQUIRE(t.session.cut().clips[2].hitFrame == -1);  // the automatic edit found no blow; the freeze at frame 20 is all there is
+    REQUIRE(t.session.trimClip("auto3", Time::fromSeconds(20), 12, true));
+    CHECK_FALSE(t.session.cut().clips[2].impact.enabled);
+    CHECK(hitPlace(t.session.cut().clips[2].hitFrame) == 20);  // past the end: the renderer keeps the shot low
+    // Dragged back in the same go: as it was, freeze and all, and the blow not known again.
+    REQUIRE(t.session.trimClip("auto3", Time::fromSeconds(20), 60, true));
+    CHECK(t.session.cut().clips[2].impact.enabled);
+    CHECK(t.session.cut().clips[2].hitFrame == -1);
+}
+
+TEST_CASE("a watermark and a badge on the end card stay where they are when the edit is made again or trimmed", "[edit][keep][ripple]") {
+    Edited t;
+    const std::int64_t body = t.session.cut().bodyFrames(), total = t.session.cut().totalFrames();
+    REQUIRE(total > body + 60);
+    const auto find = [&](const std::string& id) {
+        return *std::find_if(t.session.cut().overlays.begin(), t.session.cut().overlays.end(), [&](const Overlay& o) { return o.id == id; });
+    };
+    const std::string mark = t.session.addPictureOverlay("/pictures/watermark.png", 0, total);          // over everything
+    const std::string late = t.session.addPictureOverlay("/pictures/small-print.png", 50, total - 50);  // from after the studio card to the very end
+    const std::string badge = t.session.addPictureOverlay("/pictures/badge.png", body + 20, 40);        // on the end card
+    const std::string inside = t.session.addPictureOverlay("/pictures/sticker.png", 100, 60);           // inside the shots
+    REQUIRE_FALSE(badge.empty());
+    // The edit made again, 30 frames shorter: each is where it was, measured from the end of the shots.
+    Cut again = t.session.cut();
+    again.overlays.clear();
+    again.clips.back().durationFrames -= 30;
+    REQUIRE(t.session.applyAutoEdit(again, Time{}, 2, {}));
+    const std::int64_t shorter = t.session.cut().bodyFrames();
+    REQUIRE(shorter == body - 30);
+    CHECK(find(mark).timelineFrame == 0);
+    CHECK(find(mark).endFrame() == t.session.cut().totalFrames());
+    CHECK(find(late).timelineFrame == 50);
+    CHECK(find(late).endFrame() == t.session.cut().totalFrames());
+    CHECK(find(badge).timelineFrame == shorter + 20);
+    CHECK(find(badge).durationFrames == 40);
+    CHECK(find(inside).timelineFrame == 100);
+    CHECK(find(inside).durationFrames == 60);
+    // A shot made 40 frames longer by hand: the same.
+    REQUIRE(t.session.trimClip("auto4", Time::fromSeconds(30), t.session.cut().clips[3].durationFrames + 40));
+    CHECK(find(mark).endFrame() == t.session.cut().totalFrames());
+    CHECK(find(late).timelineFrame == 50);
+    CHECK(find(late).endFrame() == t.session.cut().totalFrames());
+    CHECK(find(badge).timelineFrame == shorter + 40 + 20);
+    CHECK(find(badge).durationFrames == 40);
+    CHECK(validateProject(t.session.project()).empty());
+    // A text that only runs a little past the last shot keeps its length and its overrun, whatever is trimmed:
+    // another shot made shorter (it is not clipped to the shots), then the last shot made longer (it is not stretched).
+    const std::int64_t bodyNow = t.session.cut().bodyFrames();
+    const std::string tail = t.session.addTextOverlay("OUT NOW", bodyNow - 30, 50);
+    REQUIRE_FALSE(tail.empty());
+    REQUIRE(t.session.trimClip("auto2", Time::fromSeconds(10), t.session.cut().clips[1].durationFrames - 10));
+    CHECK(find(tail).durationFrames == 50);
+    CHECK(find(tail).endFrame() == t.session.cut().bodyFrames() + 20);
+    REQUIRE(t.session.trimClip("auto4", Time::fromSeconds(30), t.session.cut().clips[3].durationFrames + 20));
+    CHECK(find(tail).durationFrames == 50);
+    // And when shots change places, what reached the very end is not stretched over the whole video.
+    const std::int64_t lateLength = find(late).durationFrames;
+    REQUIRE(t.session.moveClip("auto1", 3));
+    CHECK(find(late).durationFrames <= lateLength);
+    CHECK(validateProject(t.session.project()).empty());
+}
+
+TEST_CASE("a dev log from before 0.8.1 with a shot in slow motion keeps that shot muted", "[edit][sfx][devlog]") {
+    EditSession log;
+    const std::string id = log.addSource("/captures/talk.mp4");
+    REQUIRE(log.setMode(ProjectMode::DevLog));
+    const std::string shot = log.appendClip(id, Time{}, 120);
+    REQUIRE(log.setClipAudio(shot, -12.0, true));
+    REQUIRE(log.setClipRamp(shot, defaultRamp(120)));
+    // As 0.8.0 wrote it: no note of why the clip is muted.
+    std::string text = projectToJson(log.project(), "/tmp");
+    const std::string key = "\"muted_for_speed\": false";
+    REQUIRE(text.find(key) != std::string::npos);
+    text.replace(text.find(key), key.size(), "\"was_muted_for_speed\": 0");
+    const ProjectLoadResult old = parseProject(text, "/tmp");
+    REQUIRE(old.ok());
+    REQUIRE(old.project->mode == ProjectMode::DevLog);
+    CHECK(old.project->cuts[0].clips[0].gameAudioMuted);
+    CHECK_FALSE(old.project->cuts[0].clips[0].mutedForSpeed);  // the voice is a sound of its own: the picture stays muted
 }

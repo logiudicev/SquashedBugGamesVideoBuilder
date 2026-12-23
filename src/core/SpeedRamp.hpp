@@ -35,6 +35,16 @@ struct ImpactTiming {
 /// picture (a crop that tracks the hero) is read at this frame.
 [[nodiscard]] std::int64_t pictureFrame(const Clip& clip, std::int64_t offset);
 
+/// How much footage a clip has used by `frame`, in project frames, played
+/// without its impact frame. Like clipSourceFrames, but for any frame: before
+/// the clip's start and past its end the speed there carries on.
+[[nodiscard]] double clipSourceAt(const Clip& clip, std::int64_t frame);
+
+/// The reverse: the frame of the clip (negative before its start, or past
+/// its end) at which it has used `sourceFrames` of the footage. Where a
+/// moment of the footage lies in the clip, whatever its speed or slow motion.
+[[nodiscard]] std::int64_t clipFrameAtSource(const Clip& clip, double sourceFrames);
+
 /// An impact frame of the usual length (about an eighth of a second) at
 /// `atFrame` of a clip, for a project at `framesPerSecond`.
 [[nodiscard]] ImpactFrame defaultImpact(std::int64_t atFrame, double framesPerSecond);

@@ -1,5 +1,6 @@
 #include "core/BrandConfig.hpp"
 #include "core/CrashLog.hpp"
+#include "core/PathText.hpp"
 #include "core/SafeFile.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -72,4 +73,50 @@ TEST_CASE("a run that does not end cleanly is reported by the next one", "[safef
     markRunEnded();  // the second run closes normally
     CHECK_FALSE(markRunStarted(folder.path, folder.path / "studio-3.log"));
     markRunEnded();
+}
+
+TEST_CASE("with two windows open, neither is taken for a crash, and a real crash of one is still reported", "[safefile]") {
+    Folder folder;
+    // Another window, open before this one: it holds a mark of its own.
+    RunMark other;
+    const fs::path otherLog = folder.path / "studio-other.log";
+    REQUIRE(other.hold(folder.path / "running-424242-1.txt", pathToUtf8(otherLog) + "\n424242\n"));
+    CHECK(RunMark::heldByARun(folder.path / "running-424242-1.txt"));
+    CHECK_FALSE(markRunStarted(folder.path, folder.path / "studio-mine.log"));  // the other is open, not crashed
+    // This window closes first: the other's mark is untouched, and a new start still says nothing.
+    markRunEnded();
+    CHECK(fs::exists(folder.path / "running-424242-1.txt"));
+    CHECK_FALSE(markRunStarted(folder.path, folder.path / "studio-mine-2.log"));
+    // The other window crashes while this one is open, and this one then closes normally.
+    other.abandon();
+    CHECK_FALSE(RunMark::heldByARun(folder.path / "running-424242-1.txt"));
+    markRunEnded();
+    // The next start reports the crash, once.
+    const auto previous = markRunStarted(folder.path, folder.path / "studio-mine-3.log");
+    REQUIRE(previous);
+    CHECK(*previous == otherLog);
+    markRunEnded();
+    CHECK_FALSE(markRunStarted(folder.path, folder.path / "studio-mine-4.log"));
+    markRunEnded();
+    // The other way round: the other window opens after this one, closes cleanly, then this one crashes.
+    CHECK_FALSE(markRunStarted(folder.path, folder.path / "studio-a.log"));
+    RunMark second;
+    REQUIRE(second.hold(folder.path / "running-424243-1.txt", "b.log\n424243\n"));
+    second.end();
+    const auto crashed = markRunStarted(folder.path, folder.path / "studio-c.log");  // a start without an end: the run before it crashed
+    REQUIRE(crashed);
+    CHECK(*crashed == folder.path / "studio-a.log");
+    markRunEnded();
+    // A mark from 0.8.0 (one file for every window) still counts.
+    {
+        std::ofstream old(folder.path / "running.txt", std::ios::binary);
+        old << pathToUtf8(folder.path / "studio-old.log");
+    }
+    const auto old = markRunStarted(folder.path, folder.path / "studio-d.log");
+    REQUIRE(old);
+    CHECK(*old == folder.path / "studio-old.log");
+    markRunEnded();
+    int marks = 0;
+    for (const auto& entry : fs::directory_iterator(folder.path)) marks += pathToUtf8(entry.path().filename()).rfind("running", 0) == 0;
+    CHECK(marks == 0);
 }

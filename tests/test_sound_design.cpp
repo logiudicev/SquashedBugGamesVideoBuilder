@@ -4,6 +4,8 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <span>
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 
@@ -46,6 +48,33 @@ TEST_CASE("loudness is measured to the broadcast standard", "[sound]") {
     CHECK(peak == Approx(-23.0).margin(0.1));
     CHECK_FALSE(measureLoudness(std::vector<float>(96000, 0.0f), lufs, peak));
     CHECK_FALSE(measureLoudness({}, lufs, peak));
+}
+
+TEST_CASE("a long sound measured piece by piece reads the same as measured whole", "[sound]") {
+    // Quiet, loud, silence, loud: what a song's level is taken from (the mix depends on it to the tenth of a decibel).
+    std::vector<float> song = sine(-30.0, 6.0);
+    const std::vector<float> loud = sine(-12.0, 9.0), gap(static_cast<std::size_t>(48000) * 2 * 3, 0.0f);
+    song.insert(song.end(), loud.begin(), loud.end());
+    song.insert(song.end(), gap.begin(), gap.end());
+    song.insert(song.end(), loud.begin(), loud.end());
+    double whole = 0, peak = 0;
+    REQUIRE(measureLoudness(song, whole, peak));
+    // In pieces of odd sizes, as a file is read.
+    LoudnessMeter meter;
+    for (std::size_t at = 0, n = 0; at < song.size(); ++n) {
+        const std::size_t frames = std::min<std::size_t>((song.size() - at) / 2, 4801 + 977 * (n % 7));
+        meter.add(std::span<const float>(song.data() + at, frames * 2));
+        at += frames * 2;
+    }
+    double pieces = 0;
+    REQUIRE(meter.loudness(pieces));
+    CHECK(pieces == Approx(whole).margin(0.0001));
+    // Silence, and nothing at all, have no loudness.
+    LoudnessMeter silent;
+    silent.add(gap);
+    CHECK_FALSE(silent.loudness(pieces));
+    LoudnessMeter empty;
+    CHECK_FALSE(empty.loudness(pieces));
 }
 
 TEST_CASE("mastering lands on the target loudness under the peak ceiling", "[sound]") {
