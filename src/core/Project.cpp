@@ -64,6 +64,8 @@ constexpr Name<TransitionStyle> kTransitionStyles[] = {{TransitionStyle::Mixed, 
                                                        {TransitionStyle::Smooth, "smooth"},   {TransitionStyle::Glitchy, "glitchy"},
                                                        {TransitionStyle::Custom, "custom"}};
 constexpr Name<SfxKind> kSfxKinds[] = {{SfxKind::Whoosh, "whoosh"}, {SfxKind::Impact, "impact"}, {SfxKind::Riser, "riser"}};
+constexpr Name<SfxMotion> kSfxMotions[] = {{SfxMotion::Auto, "auto"}, {SfxMotion::LeftToRight, "left_to_right"}, {SfxMotion::RightToLeft, "right_to_left"},
+                                            {SfxMotion::Outward, "outward"}, {SfxMotion::Center, "center"}};
 constexpr Name<TextAnimation> kTextAnimations[] = {
     {TextAnimation::Auto, "auto"}, {TextAnimation::Fade, "fade"}, {TextAnimation::Slam, "slam"}, {TextAnimation::Rise, "rise"},
     {TextAnimation::Glitch, "glitch"}, {TextAnimation::Wipe, "wipe"},
@@ -165,6 +167,7 @@ Clip readClip(const Node& node) {
         clip.ramp.slowSpeed = ramp.number("slow_speed", 0.1, 1.0, 0.4);
         clip.ramp.leadSpeed = ramp.number("lead_speed", 1.0, 4.0, 1.5);
     }
+    clip.hitFrame = node.integer("hit_frame", -1, kMaxFrames, -1);
     if (node.has("impact")) {
         const Node impact = node.at("impact");
         impact.requireObject();
@@ -261,6 +264,7 @@ Cut readCut(const Node& node, const fs::path& baseDir, const CutTiming& timing) 
         effect.timelineFrame = item.integer("timeline_frame", 0, kMaxFrames);
         effect.gainDb = item.number("gain_db", -60.0, 12.0, 0.0);
         effect.locked = item.boolean("locked", false);
+        effect.motion = readEnum(item, "motion", kSfxMotions, SfxMotion::Auto);
         cut.soundEffects.push_back(std::move(effect));
     });
     node.each("audio_clips", [&](const Node& item) {
@@ -323,6 +327,7 @@ Project readProject(const Node& root, const fs::path& baseDir) {
         const Node mix = root.at("mix");
         mix.requireObject();
         project.gameSoundGainDb = mix.number("game_sound_gain_db", -96.0, 24.0, 0.0);
+        project.gameHitsOnly = mix.boolean("game_hits_only", true);
         project.effectsGainDb = mix.number("effects_gain_db", -96.0, 24.0, 0.0);
         project.soundsGainDb = mix.number("sounds_gain_db", -96.0, 24.0, 0.0);
         project.muted.music = mix.boolean("mute_music", false);
@@ -701,13 +706,14 @@ std::uint32_t defaultTransitionPick() {
 
 std::optional<TransitionSound> transitionSound(TransitionType type) {
     switch (type) {
-        case TransitionType::WhipLeft:
-        case TransitionType::WhipRight:
+        // The sound travels the way the picture does.
+        case TransitionType::WhipLeft: return TransitionSound{SfxKind::Whoosh, -4.0, SfxMotion::RightToLeft};
+        case TransitionType::WhipRight: return TransitionSound{SfxKind::Whoosh, -4.0, SfxMotion::LeftToRight};
+        case TransitionType::ZoomPunch:
+        case TransitionType::ZoomThrough: return TransitionSound{SfxKind::Whoosh, -4.0, SfxMotion::Outward};
         case TransitionType::WhipUp:
         case TransitionType::WhipDown:
-        case TransitionType::ZoomPunch:
-        case TransitionType::SlashWipe:
-        case TransitionType::ZoomThrough: return TransitionSound{SfxKind::Whoosh, -4.0};
+        case TransitionType::SlashWipe: return TransitionSound{SfxKind::Whoosh, -4.0};
         case TransitionType::Shutter: return TransitionSound{SfxKind::Whoosh, -6.0};
         case TransitionType::RgbSplit:
         case TransitionType::Blinds: return TransitionSound{SfxKind::Whoosh, -8.0};
@@ -1193,6 +1199,7 @@ std::string projectToJson(const Project& given, const fs::path& baseDir) {
     root["seed"] = project.seed;
     root["mix"] = {{"game_sound_gain_db", project.gameSoundGainDb}, {"effects_gain_db", project.effectsGainDb},
                    {"sounds_gain_db", project.soundsGainDb}};
+    if (!project.gameHitsOnly) root["mix"]["game_hits_only"] = false;
     // Mutes are written only when set, so ordinary files stay short.
     if (project.muted.music) root["mix"]["mute_music"] = true;
     if (project.muted.gameSound) root["mix"]["mute_game_sound"] = true;
@@ -1310,6 +1317,7 @@ std::string projectToJson(const Project& given, const fs::path& baseDir) {
                                   {"slow_frames", clip.ramp.slowFrames},
                                   {"slow_speed", clip.ramp.slowSpeed},
                                   {"lead_speed", clip.ramp.leadSpeed}}}};
+            if (clip.hitFrame >= 0) item["hit_frame"] = clip.hitFrame;
             if (clip.impact.enabled) {
                 item["impact"] = {{"at_frame", clip.impact.atFrame}, {"hold_frames", clip.impact.holdFrames}, {"strength", clip.impact.strength}};
             }
@@ -1340,11 +1348,13 @@ std::string projectToJson(const Project& given, const fs::path& baseDir) {
         }
         cutJson["sound_effects"] = OrderedJson::array();
         for (const SoundEffect& effect : cut.soundEffects) {
-            cutJson["sound_effects"].push_back({{"id", effect.id},
-                                                {"kind", toText(kSfxKinds, effect.kind)},
-                                                {"timeline_frame", effect.timelineFrame},
-                                                {"gain_db", effect.gainDb},
-                                                {"locked", effect.locked}});
+            OrderedJson item = {{"id", effect.id},
+                                {"kind", toText(kSfxKinds, effect.kind)},
+                                {"timeline_frame", effect.timelineFrame},
+                                {"gain_db", effect.gainDb},
+                                {"locked", effect.locked}};
+            if (effect.motion != SfxMotion::Auto) item["motion"] = toText(kSfxMotions, effect.motion);
+            cutJson["sound_effects"].push_back(std::move(item));
         }
         cutJson["audio_clips"] = OrderedJson::array();
         for (const AudioClip& clip : cut.audioClips) {

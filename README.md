@@ -693,6 +693,27 @@ and it appears in the editor, in `--list-presets` and in `make`:
 Widths and heights must be even numbers from 16 to 8192. Text margins and
 framing follow the nearest standard shape (16:9, 9:16, 1:1 or 4:5).
 
+### How the sound is mixed
+
+- **Every song at one level.** A finished master and a rough mix can differ by ten
+  decibels. The program measures your song and brings it to one level first, so hits
+  and game sound sit the same against any song. **Music level** is on top of that.
+- **Effects in stereo.** A whip pan's whoosh travels the way the picture does; a zoom's
+  opens from the middle outward; a riser starts as a point and opens until it is all
+  around, then stops a breath before the hit; an impact lands in the middle and rings
+  out wide. Impacts come in four kinds (a boom, a slam, a ring of metal, a crunch) and
+  all can be heard on a phone. Bass stays in the middle, and nothing is lost on one
+  speaker. Select an effect to choose its movement yourself (**In stereo**).
+- **The music steps aside for hits only**, by 3 dB, and is back in a fifth of a second,
+  so the music after a hit (the drop above all) is at full level.
+- **Your game's blows, not its music.** Most captures have the game's own music in them,
+  which would fight the trailer's song. Each shot's own sound opens up around its blow
+  and stays low the rest of the time. If you record with the game's music off, untick
+  **Game sound: bring out the hits only** in the Inspector (nothing selected).
+- **A voice-over** lowers the music by 12 dB while it speaks; **How far** changes that.
+- On export the whole mix is brought to -14 LUFS with peaks under -1 dBTP, which is what
+  YouTube, TikTok and Steam play at. The preview plays at about the same level.
+
 ### Your own sound effects
 
 The whooshes, impacts and risers are made by the program, so nothing has to be

@@ -49,7 +49,7 @@ if(NOT DEFINED VCPKG_INSTALLED_DIR)
 endif()
 
 project(TBRTrailerStudio
-  VERSION 0.7.0
+  VERSION 0.8.0
   DESCRIPTION "Automated promo and trailer studio for Titans: Blood Rage"
   LANGUAGES C CXX)
 

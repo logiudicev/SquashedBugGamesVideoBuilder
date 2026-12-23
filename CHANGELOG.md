@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.8.0
+
+New:
+- Sound effects in stereo. A whip pan's whoosh travels the way the picture does, a zoom's opens from the middle outward, a riser opens up as it climbs, and an impact lands in the middle and rings out wide. Bass stays centered and nothing is lost on a phone's one speaker. Select an effect to choose its movement (**In stereo**).
+- Four kinds of impact (a boom, a slam, a ring of metal, a crunch) instead of one thud, with a body and a crack that small speakers can play. Whooshes have body under the hiss, and risers are heard from early on and stop a breath before the hit.
+- Your game's blows are heard. Each shot's own sound opens up around its blow and stays low the rest of the time, so the hits come through without the game's own music fighting the song. **Game sound: bring out the hits only** in the Inspector turns this off.
+- A voice-over's **How far** slider sets how much the music drops under it; a new sound starts at 12 dB.
+
+Fixed:
+- The drop is no longer turned down. The music dropped 6 dB under every effect and took over a second to come back, so the biggest moment was quieter than the build-up. Now it steps aside by 3 dB for hits only and is back in a fifth of a second.
+- The drop lands on the beat the music kicks in on. It could be up to a bar late when the break before it was not a whole number of bars. One set by hand snaps to the nearest beat.
+- Every song plays at one level, so a loud master no longer buries the hits and a quiet mix no longer makes them boom.
+- Trimming, removing or moving a shot takes its sounds, texts and chapters with it. Before, every later whoosh, impact and callout was left behind, and a dev log's voice went out of sync with the picture.
+- Changing a transition or a freeze by hand changes its sound too, and a freeze added by hand has one.
+- One Ctrl+Z takes back one thing. Dragging two different shots, or retyping two texts, used to be undone together.
+- Shots you change by hand are kept. Changing a setting no longer remakes the edit over them; the program says so and waits for **Generate again**.
+- A project could be saved that would not open again (a typed value outside a slider's range). Such values are now refused, and files already saved that way open.
+- Importing subtitles that are not UTF-8 crashed the program at the next automatic backup. They are now read (Windows-1252), and no text can stop a save.
+- With too little footage, the edit lost whole sections and slipped against the music. It is now planned shorter from the start, and says how long it could be.
+- A song shorter than the video stopped dead under the end card. It now loops on a bar line.
+- With several cuts, a new song left the other cuts silent, and a song could not be removed. Each cut also keeps its own opening and song join through a save.
+- **Find missing files** now re-points voice-overs, pictures, own sounds and the character portrait too, not only footage and music.
+- A dev log could cut away to footage marked "never use" or to a menu.
+- Must-use marks no longer cancel the hook or make the three openings the same.
+- Callouts are no longer dropped from teasers that show the song credit.
+- Loops and short shots at slower tempos get their impact frame, and a freeze no longer lands right after another boom.
+- A loop with its end card off no longer fades its music, so it can repeat without a hole.
+- A sound file that changes from stereo to mono part way crashed the program; one damaged frame no longer rejects a whole file; an MKV or WebM whose sound starts late is read at its full length.
+- Your own risers are lined up by their climax, not the end of their tail, and several recordings of one kind take turns.
+- Moving a slider while the preview plays no longer builds every effect again (the sound could stutter).
+- A shot at any speed but 1x mutes its own sound, which cannot follow the picture; switching slow motion off gives the sound back.
+
 ## 0.7.0
 
 New:

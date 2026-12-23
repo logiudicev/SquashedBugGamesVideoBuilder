@@ -84,8 +84,18 @@ void AudioReader::drainResampler() {
 }
 
 void AudioReader::appendConverted(const AVFrame* frame) {
-    // (Re)create the resampler when the stream's format becomes known or changes.
+    // (Re)create the resampler when the stream's format becomes known or
+    // changes part way: two files joined end to end can go from stereo to
+    // mono, or to another sample rate. Converting the new frames as the old
+    // kind would read channels that are not there.
+    if (resampler_ && (frame->format != resamplerFormat_ || frame->sample_rate != resamplerRate_ || frame->ch_layout.nb_channels != resamplerChannels_)) {
+        drainResampler();
+        resampler_.reset();
+    }
     if (!resampler_) {
+        resamplerFormat_ = frame->format;
+        resamplerRate_ = frame->sample_rate;
+        resamplerChannels_ = frame->ch_layout.nb_channels;
         AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
         AVChannelLayout input{};
         if (frame->ch_layout.order == AV_CHANNEL_ORDER_UNSPEC) {
@@ -193,6 +203,7 @@ bool AudioReader::decodeMore() {
             finished_ = true;
             return false;
         }
+        if (code == AVERROR_INVALIDDATA && ++badFrames_ < 200) continue;  // one damaged frame is skipped, not the whole file
         if (code != AVERROR(EAGAIN)) {
             error_ = pathToUtf8(info_.file) + ": audio decoding failed: " + errorText(code);
             return false;

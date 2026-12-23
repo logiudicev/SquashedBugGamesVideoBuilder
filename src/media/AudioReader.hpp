@@ -48,6 +48,8 @@ private:
     FormatInputPtr format_;
     CodecContextPtr codec_;
     SwrPtr resampler_;
+    int resamplerFormat_ = -1, resamplerRate_ = 0, resamplerChannels_ = 0;  ///< What resampler_ was made for.
+    int badFrames_ = 0;  ///< Damaged frames skipped so far.
     PacketPtr packet_;
     FramePtr frame_;
     AVStream* stream_ = nullptr;

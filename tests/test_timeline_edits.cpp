@@ -6,6 +6,7 @@
 #include "core/EditSession.hpp"
 #include "core/PathText.hpp"
 #include "core/Relink.hpp"
+#include "core/SpeedRamp.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -353,4 +354,44 @@ TEST_CASE("a shot changed by hand is the user's, and a new edit keeps it", "[edi
     // Taking a shot out counts too: nothing may quietly put it back.
     REQUIRE(t.session.removeClip("auto1"));
     CHECK(t.session.cut().handEdited);
+}
+
+TEST_CASE("how an effect moves, where a shot's blow is and the hits-only choice survive a save", "[edit][save][sfx]") {
+    Edited t;
+    SoundEffect whoosh = t.session.cut().soundEffects[1];
+    whoosh.motion = SfxMotion::RightToLeft;
+    REQUIRE(t.session.updateSoundEffect(whoosh));
+    REQUIRE(t.session.setGameHitsOnly(false));
+    Project project = t.session.project();
+    project.cuts[0].clips[1].hitFrame = 17;
+    const std::string json = projectToJson(project, "/tmp");
+    CHECK(json.find("\"motion\": \"right_to_left\"") != std::string::npos);
+    const ProjectLoadResult again = parseProject(json, "/tmp");
+    INFO(again.error);
+    REQUIRE(again.ok());
+    CHECK(again.project->cuts[0] == project.cuts[0]);
+    CHECK_FALSE(again.project->gameHitsOnly);
+    // Left alone, none of it is written: older files and newer ones read the same.
+    Edited plain;
+    const std::string bare = projectToJson(plain.session.project(), "/tmp");
+    CHECK(bare.find("\"motion\"") == std::string::npos);
+    CHECK(bare.find("hit_frame") == std::string::npos);
+    CHECK(bare.find("game_hits_only") == std::string::npos);
+    // A whip to the left sounds to the left; a zoom opens outward.
+    CHECK(transitionSound(TransitionType::WhipLeft)->motion == SfxMotion::RightToLeft);
+    CHECK(transitionSound(TransitionType::WhipRight)->motion == SfxMotion::LeftToRight);
+    CHECK(transitionSound(TransitionType::ZoomThrough)->motion == SfxMotion::Outward);
+    REQUIRE(t.session.setClipTransition("auto2", TransitionType::WhipRight));
+    CHECK(std::any_of(t.session.cut().soundEffects.begin(), t.session.cut().soundEffects.end(),
+                      [](const SoundEffect& e) { return e.timelineFrame == 60 && e.motion == SfxMotion::LeftToRight; }));
+}
+
+TEST_CASE("a shot at another speed is muted, and slow motion gives the sound back when it goes", "[edit][sfx]") {
+    Edited t;
+    REQUIRE(t.session.setClipSpeed("auto1", 0.5));
+    CHECK(t.session.cut().clips[0].gameAudioMuted);
+    REQUIRE(t.session.setClipRamp("auto2", defaultRamp(60)));
+    CHECK(t.session.cut().clips[1].gameAudioMuted);
+    REQUIRE(t.session.setClipRamp("auto2", SpeedRamp{}));
+    CHECK_FALSE(t.session.cut().clips[1].gameAudioMuted);
 }

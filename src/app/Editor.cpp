@@ -1730,7 +1730,8 @@ void Editor::clipInspector(const Clip& clip) {
         session_.trimClip(clip.id, Time::fromSecondsRounded(start), frames, true);
     }
     float speed = static_cast<float>(clip.speed);
-    if (ImGui::SliderFloat("Speed", &speed, 0.25f, 2.0f, "%.2fx")) session_.setClipSpeed(clip.id, speed, true);
+    if (ImGui::SliderFloat("Speed", &speed, 0.25f, 2.0f, "%.2fx", ImGuiSliderFlags_AlwaysClamp)) session_.setClipSpeed(clip.id, speed, true);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("At any speed but 1x the shot's own sound is muted: it cannot follow the picture.");
 
     bool ramped = clip.ramp.enabled;
     if (ImGui::Checkbox("Slow motion on the key moment", &ramped)) {
@@ -2200,6 +2201,11 @@ void Editor::projectInspector() {
         changed |= ImGui::SliderFloat("Effects", &effects, -40.0f, 12.0f, "%+.1f dB");
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Raises or lowers all whooshes, impacts and risers at once.\nThe finished mix is still brought to -14 LUFS on export.");
         if (changed) session_.setMix(game, effects, true);
+        bool hitsOnly = project.gameHitsOnly;
+        if (ImGui::Checkbox("Game sound: bring out the hits only", &hitsOnly)) session_.setGameHitsOnly(hitsOnly);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Each shot's own sound opens up around its blow and stays low the rest of the time.\nMost captures have the game's music in them, which would fight the trailer's song.\nUntick this if your captures were recorded with the game's music off.");
+        }
         float sounds = static_cast<float>(project.soundsGainDb);
         if (ImGui::SliderFloat("Your sounds", &sounds, -40.0f, 12.0f, "%+.1f dB")) session_.setSoundsGain(sounds, true);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Raises or lowers every sound you put on the timeline with Add sound...\nEach one also has its own level.");
@@ -2862,6 +2868,22 @@ void Editor::effectInspector(const SoundEffect& original) {
         }
         ImGui::EndCombo();
     }
+    {
+        // How it moves between the speakers.
+        const std::pair<SfxMotion, const char*> motions[] = {{SfxMotion::Auto, "Automatic"}, {SfxMotion::LeftToRight, "Left to right"}, {SfxMotion::RightToLeft, "Right to left"},
+                                                             {SfxMotion::Outward, "Opens outward"}, {SfxMotion::Center, "Stays in the middle"}};
+        const char* shown = "Automatic";
+        for (const auto& [motion, label] : motions) {
+            if (motion == effect.motion) shown = label;
+        }
+        if (ImGui::BeginCombo("In stereo", shown)) {
+            for (const auto& [motion, label] : motions) {
+                if (ImGui::Selectable(label, motion == effect.motion)) effect.motion = motion, changed = true;
+            }
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("How the built-in sound moves between the speakers. A whoosh made with a whip pan\nalready travels the way the picture does. Your own recordings play as recorded.");
+    }
     ImGui::TextDisabled("%s", effect.kind == SfxKind::Whoosh ? "A whoosh is centered on its moment."
                               : effect.kind == SfxKind::Impact ? "An impact starts on its moment." : "A riser builds up to its moment.");
     float at = static_cast<float>(static_cast<double>(effect.timelineFrame) / fps);
@@ -2911,6 +2933,14 @@ void Editor::soundInspector(const AudioClip& original) {
     }
     changed |= ImGui::Checkbox("Lower the music while it plays", &sound.duckMusic);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("For a voice-over, so the words are heard. Turn off for a sound that should sit on top of the music.");
+    if (sound.duckMusic) {
+        auto depth = static_cast<float>(sound.duckDb);
+        if (ImGui::SliderFloat("How far", &depth, 0.0f, 24.0f, "%.0f dB", ImGuiSliderFlags_AlwaysClamp)) {
+            sound.duckDb = depth;
+            changed = true;
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("How far the music drops under this sound. About 12 dB keeps a voice clear over loud music.");
+    }
     if (changed) session_.updateAudioClip(sound, true);
     if (ImGui::Button("Remove this sound")) {
         session_.removeAudioClip(sound.id);

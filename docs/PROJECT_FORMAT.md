@@ -76,7 +76,7 @@ tbr_studio render trailer.tbrproj frame.png --preset 16x9-2160p --still 45
 | `devlog` | The dev log (see below). Written for dev log projects, or when set | |
 | `frame_rate` | `[numerator, denominator]`: `[60, 1]`, `[30, 1]`, `[60000, 1001]`, ... | `[60, 1]` |
 | `seed` | Seed for the automatic editor | `1` |
-| `mix` | `game_sound_gain_db`, `effects_gain_db` and `sounds_gain_db` (-96 to 24): overall levels for the captures' own sound, for the trailer effects and for your own sounds on the timeline, on top of each item's own level. `mute_music`, `mute_game_sound`, `mute_effects`, `mute_sounds` (true or false) silence a part, in exports too | `0` each, nothing muted |
+| `mix` | `game_sound_gain_db`, `effects_gain_db` and `sounds_gain_db` (-96 to 24): overall levels for the captures' own sound, for the trailer effects and for your own sounds on the timeline, on top of each item's own level. `game_hits_only` (on unless `false`): of the captures' own sound, bring out each shot's blow and keep the rest low, since most captures carry the game's music; it applies only when the project has a song. `mute_music`, `mute_game_sound`, `mute_effects`, `mute_sounds` (true or false) silence a part, in exports too | `0` each, nothing muted |
 | `music` | `file`, `gain_db`, `in_ticks` (where in the track the edit starts), and `credit`: `{"show", "title", "artist", "album"}`, shown in the bottom-left corner for five seconds near the start. Also `then`, `crossfade_seconds` and `plan`: see [Several songs](#several-songs) | none |
 | `auto_edit` | How the automatic edit is made for this project: `kind` (0 teaser, 1 trailer, 2 loop), `seconds` (length; 0 = usual for the kind), `ignore_hud` (parts of the screen not judged as action: 0 none, 1 bars at top and bottom, 2 corners), `bpm` (0 = found from the music), `bar_shift` (0 to 3 beats), `studio_card` (open with the studio card), `hide_hud` (find the game's fixed interface and trim or blur it), `notice` (open with the brand's content notice, when the brand has one), `impacts` (impact frames on the hardest hits: 0 none, 1 a few, 2 more), `hook` (teasers and loops open on the strongest moment of the footage; on unless `false`), `hook_text` (words shown large at the top over the first two seconds of a hooked edit; left out when empty), `opening` (which moment the hook opens on: 0 the strongest, 1 the second, 2 the third; left out when 0), `drop` (where the music's big moment is, in seconds into the music, when placed by hand: the fast part of a trailer or teaser starts there; left out when the program finds it), `transitions` (see below). Written only when something differs from the defaults | kind 1, the rest 0, the switches on |
 | `auto_edit.transitions` | The transitions the automatic edit places: `amount` (0 none, 1 a few where a new section starts, 2 some, 3 lots), `style` (`mixed`, `punchy`, `smooth`, `glitchy` or `custom`), `pick` (for `custom`: the transition type names to use, for example `["shutter", "impact"]`), `length` (0.5 to 2, times each one's usual length), `sounds` (a whoosh or an impact with each), `at_drop` (the montage, the edit's biggest moment, arrives with the style's boldest transition even when `amount` is 0). Written only when something differs from the defaults | amount 1, `mixed`, length 1, the switches on |
@@ -112,11 +112,16 @@ so a trailer and a loop of the same footage can start the music in different pla
 | `seed` | The version of the automatic edit (as `seed`) | `seed` |
 | `kind` | The kind of edit: 0 teaser, 1 trailer, 2 loop (as `auto_edit.kind`) | `auto_edit.kind` |
 | `seconds` | Its length; 0 = usual for the kind (as `auto_edit.seconds`) | `auto_edit.seconds` |
-| `opening` | Which moment a teaser or loop opens on: 0 the strongest, 1 the second, 2 the third (as `auto_edit.opening`). Left out when 0 | `auto_edit.opening` |
+| `opening` | Which moment a teaser or loop opens on: 0 the strongest, 1 the second, 2 the third (as `auto_edit.opening`). Always written | `auto_edit.opening` |
+
 
 The file's own `music.in_ticks`, `music.plan`, `seed` and `auto_edit` are the first
 cut's, so older programs open the file as its first cut. With a single cut `timing` is
 not written, and is ignored if present.
+
+A cut also has `hand_edited` (written when true): shots in it were changed, moved or
+taken out by hand since the edit was made, so the editor does not make the edit again
+by itself when a setting changes.
 
 ### Clip
 
@@ -136,6 +141,7 @@ Clips must be in timeline order and must not overlap. Gaps are black.
 | `transition` | `{"type": ..., "frames": ...}`: how the clip arrives. Types: `cut`, `whip_left`, `whip_right`, `whip_up`, `whip_down`, `zoom_punch`, `flash`, `glitch`, `dip_to_black`, `slash_wipe`, `shake`, `rgb_split`, `hit_stop`, `zoom_through`, `color_flash` (in the brand's accent color), `dip_to_white`, `strobe`, `shutter`, `blinds`, `drop_in`, `impact`. `frames` is the whole length across the cut and must be 0 for `cut` | cut |
 | `ramp` | `{"enabled", "slow_at_frame", "slow_frames", "slow_speed", "lead_speed"}`: runs at `lead_speed` (default 1.5) up to a slow section of `slow_frames` centered on `slow_at_frame` (frames from the clip's start) at `slow_speed` (default 0.4), then at normal speed. Speeds blend over six frames | off |
 | `impact` | An impact frame, `{"at_frame", "hold_frames", "strength"}`: at `at_frame` (frames from the clip's start) the picture freezes for `hold_frames` (1 to 120), punched in, shaken and flashed by `strength` (0.25 to 2, default 1), then plays at double speed for as long again, so the clip ends where it would have. Cut short when the clip ends sooner; ignored when `at_frame` is past the clip's end. Left out when the clip has none | none |
+| `hit_frame` | Where the blow of the shot is heard, in frames from its start, as the automatic edit found it from the capture's sound. With `mix.game_hits_only` the clip's own sound opens up around it (8 dB up for a fifth of a second) and stays 18 dB down elsewhere. Left out when not known: the clip then plays at its level throughout | none |
 | `framing` | Per output shape: keys `"16:9"`, `"9:16"`, `"1:1"`, `"4:5"` | fill, centered |
 
 Framing:
@@ -184,10 +190,15 @@ its kind if there are any, and otherwise a sound synthesized by the program.
 | `timeline_frame` | The moment the effect is aimed at. Required | |
 | `gain_db` | Level | `0` |
 | `locked` | Kept when the automatic editor re-rolls | `false` |
+| `motion` | How a built-in sound moves between the speakers: `auto`, `left_to_right`, `right_to_left`, `outward` (opens from the middle to both sides) or `center`. The automatic edit sets it from the transition, so a whip pan's whoosh travels the way the picture does. Left out when `auto` | `auto` |
 
-On export the whole sound track (music, clip sound, effects) is normalized to
--14 LUFS with a true-peak ceiling of -1 dBTP. Music dips by up to 6 dB under effects
-and fades over the last second and a half.
+Every song is first brought to one level (about -16 LUFS, by at most 12 dB either
+way), so the balance between music, game sound and effects does not depend on how
+loud the song's file is; `music.gain_db` is on top of that. On export the whole
+sound track is normalized to -14 LUFS with a true-peak ceiling of -1 dBTP. Music
+steps aside by up to 3 dB for the first moment of an impact (not for whooshes or
+risers) and is back within a fifth of a second. It fades over the last second and
+a half, except in a loop with no end card, which runs straight into its own start.
 
 ### Several songs
 
@@ -234,7 +245,7 @@ between them.
 | `gain_db` | Level, -60 to 24 | `0` |
 | `source_in_ticks` | Where in the file it starts | `0` |
 | `duck_music` | Lower the music while it plays | `true` |
-| `duck_db` | How far the music drops while it is heard, 0 to 40. In a dev log the music is instead set this far below the voice while it speaks, 12 dB closer in its pauses, and level with it on the cards | `6` |
+| `duck_db` | How far the music drops while it is heard, 0 to 40 (the editor gives a new sound 12). In a dev log the music is instead set this far below the voice while it speaks, 12 dB closer in its pauses, and level with it on the cards | `6` |
 
 ### Spotlight
 

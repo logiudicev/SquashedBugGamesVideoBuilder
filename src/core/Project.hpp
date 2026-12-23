@@ -199,6 +199,10 @@ struct Clip {
     Transition transition;           ///< How this clip arrives from the one before.
     SpeedRamp ramp;                  ///< Optional slow motion inside the clip.
     ImpactFrame impact;              ///< Optional freeze on a hit inside the clip.
+    /// Where the blow of this shot is heard, in frames from its start; -1
+    /// when not known. With Project::gameHitsOnly the capture's own sound
+    /// opens up around it and stays low elsewhere.
+    std::int64_t hitFrame = -1;
     /// Framing per output shape, keyed "16:9", "9:16", "1:1", "4:5". A shape
     /// without an entry uses the default: Fill, centered.
     std::map<std::string, Framing> framing;
@@ -265,6 +269,16 @@ enum class SfxKind {
     Riser,   ///< Ends on its frame: builds into a drop or the end card.
 };
 
+/// How an effect moves between the speakers. Automatic picks by the effect
+/// itself, so the same edit always sounds the same.
+enum class SfxMotion {
+    Auto,
+    LeftToRight,  ///< Travels across, as the picture does in a whip pan to the right.
+    RightToLeft,
+    Outward,      ///< Opens from the middle to both sides: a zoom, a riser.
+    Center,       ///< Stays in the middle.
+};
+
 /// The sound that goes with a transition, and how loud (dB), when one does:
 /// a whoosh for movement, an impact for flashes and hits.
 /// Level of the impact that lands with an impact frame.
@@ -273,6 +287,7 @@ inline constexpr double kImpactFrameGainDb = -4.0;
 struct TransitionSound {
     SfxKind kind;
     double gainDb;
+    SfxMotion motion = SfxMotion::Auto;  ///< Follows the picture's own movement.
 };
 [[nodiscard]] std::optional<TransitionSound> transitionSound(TransitionType type);
 
@@ -282,6 +297,7 @@ struct SoundEffect {
     std::int64_t timelineFrame = 0;  ///< The moment the effect is aimed at (see SfxKind).
     double gainDb = 0.0;
     bool locked = false;
+    SfxMotion motion = SfxMotion::Auto;  ///< How it moves between the speakers.
     bool operator==(const SoundEffect&) const = default;
 };
 
@@ -599,6 +615,9 @@ struct Project {
     double effectsGainDb = 0.0;
     double soundsGainDb = 0.0;       ///< The user's own sounds on the timeline.
     MixMutes muted;
+    /// Of the captures' own sound, bring out the blows and keep the rest low:
+    /// most captures carry the game's music, which would fight the trailer's.
+    bool gameHitsOnly = true;
     Time musicIn{};                  ///< Where in the track the edit starts.
     MusicCredit musicCredit;
     EditChoices edit;

@@ -19,9 +19,14 @@ struct SfxSound {
     [[nodiscard]] std::int64_t frames() const { return static_cast<std::int64_t>(samples.size() / 2); }
 };
 
-/// `variation` changes the character slightly, so repeated effects do not
-/// sound copied. The same arguments always give the same samples.
-[[nodiscard]] SfxSound synthesize(SfxKind kind, std::uint64_t variation = 0);
+/// `variation` changes the character, so repeated effects do not sound
+/// copied: an impact is one of four kinds (a boom, a slam, a ring of metal, a
+/// crunch). `motion` is how it moves between the speakers; Auto lets the
+/// variation choose. The same arguments always give the same samples.
+///
+/// Everything below about 150 Hz is the same in both speakers, and nothing
+/// is lost when the two are added together, as a phone's one speaker does.
+[[nodiscard]] SfxSound synthesize(SfxKind kind, std::uint64_t variation = 0, SfxMotion motion = SfxMotion::Auto);
 
 /// Prepares a recorded sound (interleaved stereo at 48 kHz) for use as an
 /// effect of the given kind: silence is cut from both ends, the level is set

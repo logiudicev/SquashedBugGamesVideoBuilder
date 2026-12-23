@@ -151,6 +151,8 @@ public:
     bool addSound(SfxKind kind, const std::filesystem::path& file);
     bool removeSound(std::size_t index);
     bool setMix(double gameSoundGainDb, double effectsGainDb, bool coalesce = false);
+    /// Whether only the blows of the captures' own sound are brought out.
+    bool setGameHitsOnly(bool hitsOnly);
     /// Overall level of the user's own sounds on the timeline.
     bool setSoundsGain(double gainDb, bool coalesce = false);
     /// Which parts of the sound track are silenced.

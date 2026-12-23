@@ -759,6 +759,22 @@ AutoEditResult autoEditOnce(const std::vector<AutoEditSource>& sources, const Au
         clip.ramp = ramp;
         // The clip's own sound cannot follow a change of speed; the music carries it.
         if (ramp.enabled) clip.gameAudioMuted = true;
+        // Where the blow is heard: the shot was placed with its peak at `lead`.
+        // Only when the capture's sound jumps there; a quiet peak has no blow to bring out.
+        {
+            const FootageAnalysis& footage = *sources[bestSource].analysis;
+            const std::size_t at = footage.windowAt(bestIn + lead);
+            // The loudest of the window aimed at and the ones beside it.
+            std::size_t loudest = at;
+            for (const std::size_t w : {at > 0 ? at - 1 : at, at + 1}) {
+                if (w < footage.windows.size() && bestIn <= footage.windowLength * static_cast<std::int64_t>(w) && footage.windows[w].sound > footage.windows[loudest].sound) loudest = w;
+            }
+            if (!ramp.enabled && footage.windows[loudest].sound >= 0.5f) {
+                const Time middle = footage.windowLength * static_cast<std::int64_t>(loudest) + Time{footage.windowLength.ticks() / 2};
+                const std::int64_t frame = rate.indexAt(rate.snapNearest(middle - bestIn));
+                if (frame >= 0 && frame < clip.durationFrames) clip.hitFrame = frame;
+            }
+        }
         aimCrops(clip, *sources[bestSource].analysis, rate);
     }
 
@@ -991,7 +1007,7 @@ AutoEditResult autoEditOnce(const std::vector<AutoEditSource>& sources, const Au
             }
         }
         int effectNumber = 0;
-        const auto add = [&](SfxKind kind, std::int64_t atFrame, double gainDb) {
+        const auto add = [&](SfxKind kind, std::int64_t atFrame, double gainDb, SfxMotion motion = SfxMotion::Auto) {
             // Leave alone any moment that already has a locked effect of this kind.
             for (const SoundEffect& existing : result.cut.soundEffects) {
                 if (existing.kind == kind && existing.timelineFrame == atFrame) return;
@@ -1003,6 +1019,7 @@ AutoEditResult autoEditOnce(const std::vector<AutoEditSource>& sources, const Au
                                  [&](const SoundEffect& e) { return e.id == effect.id; }));
             effect.kind = kind;
             effect.timelineFrame = atFrame;
+            effect.motion = motion;
             effect.gainDb = gainDb;
             result.cut.soundEffects.push_back(std::move(effect));
         };
@@ -1010,7 +1027,7 @@ AutoEditResult autoEditOnce(const std::vector<AutoEditSource>& sources, const Au
         for (std::size_t i = 0; i < result.cut.clips.size(); ++i) {
             const Clip& clip = result.cut.clips[i];
             if (options.transitionSounds) {
-                if (const auto sound = transitionSound(clip.transition.type)) add(sound->kind, clip.timelineFrame, sound->gainDb);
+                if (const auto sound = transitionSound(clip.transition.type)) add(sound->kind, clip.timelineFrame, sound->gainDb, sound->motion);
             }
             // A riser builds into the montage.
             if (montage > 0 && i == montage) {

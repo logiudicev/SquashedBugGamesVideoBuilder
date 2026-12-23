@@ -155,7 +155,11 @@ ProbeResult probe(const std::filesystem::path& file) {
     Time end{};
     if (info.video) end = std::max(end, videoStart + info.video->duration - info.origin);
     if (info.audio) end = std::max(end, audioStart + info.audio->duration - info.origin);
-    if (end <= Time{} && format->duration != AV_NOPTS_VALUE) end = toTime(format->duration, AV_TIME_BASE_Q);
+    // A stream that does not say how long it is (Matroska, WebM) has the
+    // container's length. Without this, sound that starts a moment after the
+    // picture would make that moment the length of the whole file.
+    const bool unknown = (info.video && info.video->duration <= Time{}) || (info.audio && info.audio->duration <= Time{});
+    if ((end <= Time{} || unknown) && format->duration != AV_NOPTS_VALUE) end = std::max(end, toTime(format->duration, AV_TIME_BASE_Q));
     info.duration = end;
     // Streams without their own duration (Matroska) inherit the container's.
     if (info.video && info.video->duration <= Time{}) info.video->duration = end;

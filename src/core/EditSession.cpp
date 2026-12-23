@@ -266,7 +266,7 @@ void EditSession::soundForTransition(std::size_t index) {
     const std::optional<TransitionSound> sound = transitionSound(clip.transition.type);
     if (!sound || !project_.edit.transitionSounds) return;
     if (std::any_of(cut.soundEffects.begin(), cut.soundEffects.end(), [&](const SoundEffect& e) { return e.kind == sound->kind && e.timelineFrame == frame; })) return;
-    cut.soundEffects.push_back({freshId("sfx"), sound->kind, frame, sound->gainDb, false});
+    cut.soundEffects.push_back({freshId("sfx"), sound->kind, frame, sound->gainDb, false, sound->motion});
 }
 
 void EditSession::carryAlong(const Cut& before, bool reordered) {
@@ -616,6 +616,8 @@ bool EditSession::setClipSpeed(const std::string& clipId, double speed, bool coa
     if (!findClip(clipId)) return false;
     begin("Change clip speed", coalesce, clipId);
     findClip(clipId)->speed = speed;
+    // Its own sound cannot follow another speed: a hit would be heard away from where it is seen.
+    if (std::fabs(speed - 1.0) > 0.03) findClip(clipId)->gameAudioMuted = true;
     keepAsOwn(*findClip(clipId));
     return commit();
 }
@@ -624,8 +626,10 @@ bool EditSession::setClipRamp(const std::string& clipId, const SpeedRamp& ramp, 
     if (!findClip(clipId)) return false;
     begin("Change speed ramp", coalesce, clipId);
     Clip* clip = findClip(clipId);
+    const bool wasRamped = clip->ramp.enabled;
     clip->ramp = ramp;
     if (ramp.enabled) clip->gameAudioMuted = true;
+    else if (wasRamped && std::fabs(clip->speed - 1.0) <= 0.03) clip->gameAudioMuted = false;  // it was muted for the ramp
     keepAsOwn(*clip);
     return commit();
 }
@@ -648,7 +652,7 @@ bool EditSession::setClipImpact(const std::string& clipId, const ImpactFrame& im
         if (now >= 0) boom->timelineFrame = now;
         else effects.erase(boom);
     } else if (now >= 0 && was != now) {
-        effects.push_back({freshId("sfx"), SfxKind::Impact, now, kImpactFrameGainDb, false});
+        effects.push_back({freshId("sfx"), SfxKind::Impact, now, kImpactFrameGainDb, false, SfxMotion::Auto});
     }
     findClip(clipId)->impact = impact;
     keepAsOwn(*findClip(clipId));
@@ -719,6 +723,7 @@ std::string EditSession::addAudioClip(const fs::path& file, std::int64_t timelin
     clip.file = file;
     clip.timelineFrame = timelineFrame;
     clip.durationFrames = durationFrames;
+    clip.duckDb = 12.0;  // a voice is kept well over the music
     const std::string id = clip.id;
     editCut().audioClips.push_back(std::move(clip));
     return commit() ? id : std::string{};
@@ -912,6 +917,13 @@ bool EditSession::setMix(double gameSoundGainDb, double effectsGainDb, bool coal
     begin("Change levels", coalesce);
     project_.gameSoundGainDb = gameSoundGainDb;
     project_.effectsGainDb = effectsGainDb;
+    return commit();
+}
+
+bool EditSession::setGameHitsOnly(bool hitsOnly) {
+    if (project_.gameHitsOnly == hitsOnly) return true;
+    begin("Change the game sound", false);
+    project_.gameHitsOnly = hitsOnly;
     return commit();
 }
 
