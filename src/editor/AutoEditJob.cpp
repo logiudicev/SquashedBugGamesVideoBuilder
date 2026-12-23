@@ -207,6 +207,15 @@ AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
         sources.push_back({source.id, analyses.back().get(), source.marks});
         result.skipped[source.id] = analyses.back()->unusableRanges();
     }
+    {
+        // The captures compete for the same shots, so they are scored on one
+        // scale. (A dev log's recording is no game: it does not set it.)
+        std::vector<analysis::FootageAnalysis*> together;
+        for (std::size_t i = 0; i < analyses.size(); ++i) {
+            if (project.mode != ProjectMode::DevLog || sources[i].id != project.devlog.recording) together.push_back(analyses[i].get());
+        }
+        analysis::scoreTogether(together);
+    }
 
     AutoEditOptions edit;
     edit.profile = options.profile;

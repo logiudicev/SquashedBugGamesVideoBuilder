@@ -42,11 +42,16 @@ struct FootageWindow {
 };
 
 struct FootageAnalysis {
-    static constexpr int kVersion = 6;  ///< Raise when the analysis changes, so caches are redone.
+    static constexpr int kVersion = 7;  ///< Raise when the analysis changes, so caches are redone.
     Time windowLength = Time{kTicksPerSecond / 4};
     std::vector<FootageWindow> windows;
     std::vector<MaskRect> masks;  ///< The masks the analysis was made with.
+    /// What 1.0 of motion, flash and sound is in this capture, as measured,
+    /// so that captures can be compared; 0 when not measured.
+    double motionLevel = 0, flashLevel = 0, soundLevel = 0;
 
+    /// The share of a window's movement that is beside the hero, within reach of a blow.
+    [[nodiscard]] double besideHero(std::size_t index) const;
     [[nodiscard]] Time duration() const { return windowLength * static_cast<std::int64_t>(windows.size()); }
     [[nodiscard]] std::size_t windowAt(Time t) const;
     /// Mean intensity over [start, start + length), counting unusable windows as zero.
@@ -79,6 +84,12 @@ struct FootageAnalysis {
     /// 1 (bottom): where the characters stand. 0.5 if nothing moves.
     [[nodiscard]] double actionHeight() const;
 };
+
+/// Scores the excitement (`intensity`) of captures that are used together on
+/// one scale, so that the liveliest moment of a dull capture does not count
+/// for as much as a brawl in another. Each capture is scored by itself when
+/// it is analyzed. Captures without measured levels are left as they are.
+void scoreTogether(const std::vector<FootageAnalysis*>& captures);
 
 /// A good place to cut to: a peak of excitement.
 struct Moment {

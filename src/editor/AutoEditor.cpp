@@ -643,6 +643,29 @@ AutoEditResult autoEditOnce(const std::vector<AutoEditSource>& sources, const Au
     std::vector<Clip> filled(slots.size());
     std::vector<int> slotSource(slots.size(), -1);
     int unfilled = 0;
+    // Footage left free before `at` and from `at` on, up to what is taken or the capture's end.
+    const auto gapBefore = [&](std::size_t s, Time at) {
+        Time edge{};
+        for (const UsedRange& range : used) {
+            if (range.source == s && range.end <= at) edge = std::max(edge, range.end);
+        }
+        return at - edge;
+    };
+    const auto gapAfter = [&](std::size_t s, Time at) {
+        Time edge = sources[s].analysis->duration();
+        for (const UsedRange& range : used) {
+            if (range.source == s && range.start >= at) edge = std::min(edge, range.start);
+        }
+        return edge - at;
+    };
+    // Shorter than most of the shots: of no use to them.
+    Time scrap = Time::fromSecondsRounded(0.5);
+    if (!slots.empty()) {
+        std::vector<std::int64_t> lengths;
+        for (const Slot& slot : slots) lengths.push_back(slot.end - slot.start);
+        std::nth_element(lengths.begin(), lengths.begin() + static_cast<std::ptrdiff_t>(lengths.size() / 2), lengths.end());
+        scrap = std::max(scrap, rate.timeOf(lengths[lengths.size() / 2]));
+    }
     std::vector<double> action(slots.size(), -1.0);  // of each chosen shot, as a share of the footage's best
     for (const std::size_t index : order) {
         const Slot& slot = slots[index];
@@ -693,6 +716,16 @@ AutoEditResult autoEditOnce(const std::vector<AutoEditSource>& sources, const Au
             // Prefer not to show the same capture twice in a row, when the action is about equal.
             if (index > 0 && slotSource[index - 1] == static_cast<int>(s)) score -= 0.05;
             if (index + 1 < slots.size() && slotSource[index + 1] == static_cast<int>(s)) score -= 0.05;
+            // Leave no scraps: a gap beside footage already taken that is too
+            // short for another shot is action nobody will see.
+            for (const Time gap : {gapBefore(s, in), gapAfter(s, in + length)}) {
+                if (gap > Time{} && gap < scrap) score -= 0.20 * (1.0 - 0.5 * gap.seconds() / scrap.seconds());
+            }
+            // But where this shot would simply carry on from its neighbor in
+            // the edit, the cut between them would not be seen.
+            const Time soon = Time::fromSecondsRounded(0.75);
+            if (index > 0 && slotSource[index - 1] == static_cast<int>(s) && in > filled[index - 1].sourceIn && gapBefore(s, in) < soon) score -= 0.40;
+            if (index + 1 < slots.size() && slotSource[index + 1] == static_cast<int>(s) && in < filled[index + 1].sourceIn && gapAfter(s, in + length) < soon) score -= 0.40;
             score += random.range(0.0, 0.06);  // the seed's say in the matter
             if (hookShot) {
                 // What counts for the hook is the hit itself, whatever the seed.
@@ -716,6 +749,19 @@ AutoEditResult autoEditOnce(const std::vector<AutoEditSource>& sources, const Au
                     if (wants(p) && must[p].source == s) onMust = std::max(onMust, coverage(must[p], in, in + length));
                 }
                 consider(s, in, onMust);
+            }
+            // Snug against the footage already taken, not just on the window grid.
+            const std::vector<UsedRange> taken = used;
+            for (const UsedRange& range : taken) {
+                if (range.source != s) continue;
+                for (const Time in : {range.end, range.start - length}) {
+                    if (in < Time{} || in + length > footage.duration()) continue;
+                    double onMust = 0.0;
+                    for (std::size_t p = 0; p < must.size(); ++p) {
+                        if (wants(p) && must[p].source == s) onMust = std::max(onMust, coverage(must[p], in, in + length));
+                    }
+                    consider(s, in, onMust);
+                }
             }
             // Must-use parts also get shots placed right on them, not just on the window grid:
             // starting with the part, and with the part's middle at the shot's peak.

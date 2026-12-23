@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.3
+
+Improved:
+- Far fewer shots of running and standing about. A fight takes two: somebody moving beside the hero now counts most, and all captures are scored on one scale, so the liveliest moment of a dull capture no longer ties with a brawl in another. On the test captures, fighting went from 55 % to about 70 % of a 60 s trailer (nearly all the fighting there is) and from 67 % to 91 % of a teaser.
+- Shots are packed closely into the footage, so that fights are not cut into scraps too short to use.
+
+Fixed:
+- In 1:1, 4:5 and 9:16, giving a shot another start left the crop on its old path, away from the hero. The path, and the places set by hand, now move with the footage.
+
 ## 0.8.2
 
 Fixed:

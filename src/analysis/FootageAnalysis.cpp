@@ -373,20 +373,6 @@ public:
             const bool blank = w.brightness < 0.03 || w.contrast < 0.01;
             out.usable = w.pictures > 0 && !still && !blank;
         }
-        // Excitement. A hit is heard and seen (a thump, a spark, bodies flying),
-        // so sound and flashes weigh as much as movement. Travel that goes on,
-        // judged over a second and a quarter, is running or walking on, and is
-        // marked down; a camera that only jolts with a blow is not, and a window
-        // with a clear hit in it keeps most of its score even while traveling.
-        for (std::size_t i = 0; i < windowCount; ++i) {
-            float sum = 0.0f;
-            int n = 0;
-            for (std::size_t j = i >= 2 ? i - 2 : 0; j <= std::min(windowCount - 1, i + 2); ++j) sum += analysis.windows[j].travel, ++n;
-            FootageWindow& out = analysis.windows[i];
-            const float steady = std::clamp((sum / static_cast<float>(n) - 0.15f) / 0.45f, 0.0f, 1.0f);
-            const float hit = std::max(out.flash, out.sound);
-            out.intensity = (0.40f * out.motion + 0.25f * out.flash + 0.35f * out.sound) * (1.0f - 0.8f * steady * (1.0f - 0.7f * hit));
-        }
         // A window that borders a menu or a black stretch usually contains a few
         // frames of it. Give every unusable stretch a quarter second of margin
         // on both sides, so that not one such frame can reach an edit.
@@ -399,6 +385,10 @@ public:
             }
         }
         followHero(analysis, profiles, profileWindow, profileShift);
+        analysis.motionLevel = motionTop;
+        analysis.flashLevel = flashTop;
+        analysis.soundLevel = soundTop;
+        scoreTogether({&analysis});
         return analysis;
     }
 
@@ -880,6 +870,60 @@ std::optional<double> FootageAnalysis::heroAt(Time t) const {
     return windows[first].heroX * (1.0 - blend) + windows[second].heroX * blend;
 }
 
+double FootageAnalysis::besideHero(std::size_t index) const {
+    const FootageWindow& w = windows[index];
+    const float hero = w.heroX < 0.0f ? 0.5f : w.heroX;
+    double share = 0;
+    for (std::size_t s = 0; s < w.columns.size(); ++s) {
+        const float away = std::fabs((static_cast<float>(s) + 0.5f) / static_cast<float>(w.columns.size()) - hero);
+        if (away > 0.05f && away < 0.28f) share += w.columns[s];
+    }
+    return share;
+}
+
+void scoreTogether(const std::vector<FootageAnalysis*>& captures) {
+    // What counts as a lot, over all the captures: the middle one's own level.
+    const auto middle = [&](double FootageAnalysis::*level) {
+        std::vector<double> levels;
+        for (const FootageAnalysis* capture : captures) {
+            if (capture->*level > 0.0) levels.push_back(capture->*level);
+        }
+        if (levels.empty()) return 0.0;
+        std::sort(levels.begin(), levels.end());
+        return levels.size() % 2 ? levels[levels.size() / 2] : 0.5 * (levels[levels.size() / 2 - 1] + levels[levels.size() / 2]);
+    };
+    const double motionLevel = middle(&FootageAnalysis::motionLevel), flashLevel = middle(&FootageAnalysis::flashLevel),
+                 soundLevel = middle(&FootageAnalysis::soundLevel);
+    for (FootageAnalysis* capture : captures) {
+        if (capture->motionLevel <= 0.0 || motionLevel <= 0.0) continue;  // not measured: scored by hand
+        std::vector<FootageWindow>& windows = capture->windows;
+        const std::size_t count = windows.size();
+        const double motionScale = capture->motionLevel / motionLevel, flashScale = capture->flashLevel / flashLevel,
+                     soundScale = capture->soundLevel / soundLevel;
+        std::vector<double> beside(count);
+        for (std::size_t i = 0; i < count; ++i) beside[i] = std::min(windows[i].motion * motionScale, 1.3) * capture->besideHero(i);
+        for (std::size_t i = 0; i < count; ++i) {
+            // Travel that goes on, judged over a second and a quarter, is
+            // running or walking on, and is marked down; a camera that only
+            // jolts with a blow is not, and a window with a clear hit in it
+            // keeps most of its score even while traveling.
+            double travel = 0, near = 0;
+            int n = 0, m = 0;
+            for (std::size_t j = i >= 2 ? i - 2 : 0; j <= std::min(count - 1, i + 2); ++j) travel += windows[j].travel, ++n;
+            for (std::size_t j = i >= 3 ? i - 3 : 0; j <= std::min(count - 1, i + 3); ++j) near += beside[j], ++m;
+            FootageWindow& w = windows[i];
+            const double motion = std::min(w.motion * motionScale, 1.3), flash = std::min(w.flash * flashScale, 1.3), sound = std::min(w.sound * soundScale, 1.3);
+            const double steady = std::clamp((travel / n - 0.15) / 0.45, 0.0, 1.0);
+            const double hit = std::min(std::max(flash, sound), 1.0);
+            // A hit is heard and seen, so sound and flashes count beside
+            // movement. And a fight takes two: what moves beside the hero for
+            // more than a moment counts most, a hero alone little.
+            const double score = 0.20 * motion + 0.15 * flash + 0.35 * sound + 0.80 * near / m;
+            w.intensity = static_cast<float>(std::clamp(score * (1.0 - 0.8 * steady * (1.0 - 0.7 * hit)), 0.0, 1.0));
+        }
+    }
+}
+
 std::vector<Moment> findMoments(const FootageAnalysis& analysis, Time minimumGap) {
     // Smooth over three windows so a moment is a burst of action, not one frame.
     const std::size_t count = analysis.windows.size();
@@ -948,6 +992,7 @@ std::string analysisToJson(const FootageAnalysis& analysis) {
     nlohmann::ordered_json root;
     root["version"] = FootageAnalysis::kVersion;
     root["window_ticks"] = analysis.windowLength.ticks();
+    root["levels"] = {analysis.motionLevel, analysis.flashLevel, analysis.soundLevel};
     root["masks"] = nlohmann::ordered_json::array();
     for (const MaskRect& m : analysis.masks) root["masks"].push_back({m.x, m.y, m.width, m.height});
     // One compact row per window: motion, flash, sound, intensity, x, y, brightness, usable, travel.
@@ -971,6 +1016,9 @@ AnalyzeResult analysisFromJson(std::string_view text) {
         FootageAnalysis analysis;
         analysis.windowLength = Time{root.at("window_ticks").get<std::int64_t>()};
         if (analysis.windowLength <= Time{}) throw std::runtime_error("bad window length");
+        analysis.motionLevel = root.at("levels").at(0).get<double>();
+        analysis.flashLevel = root.at("levels").at(1).get<double>();
+        analysis.soundLevel = root.at("levels").at(2).get<double>();
         for (const auto& m : root.at("masks")) {
             analysis.masks.push_back({m.at(0).get<double>(), m.at(1).get<double>(), m.at(2).get<double>(), m.at(3).get<double>()});
         }

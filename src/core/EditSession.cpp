@@ -625,6 +625,31 @@ bool EditSession::trimClip(const std::string& clipId, Time sourceIn, std::int64_
         const double shift = static_cast<double>((sourceIn - was->sourceIn).ticks()) / static_cast<double>(rate.period().ticks());
         const auto heard = [&](std::int64_t place) { return place - std::llround(shift); };
         const auto seen = [&](std::int64_t place) { return shift == 0.0 ? place : clipFrameAtSource(*clip, clipSourceAt(*was, place) - shift); };
+        // The crop's path follows the hero through the footage too: each point
+        // is where the crop was at that moment before (held at its ends).
+        for (auto& [shape, framing] : clip->framing) {
+            const auto old = was->framing.find(shape);
+            if (old == was->framing.end()) continue;
+            framing = old->second;
+            if (shift == 0.0) continue;
+            for (std::size_t k = 0; k < framing.follow.size(); ++k) {
+                const std::int64_t then = clipFrameAtSource(*was, clipSourceAt(*clip, static_cast<std::int64_t>(k) * Framing::kFollowStep) + shift);
+                Framing path = old->second;
+                path.keys.clear();
+                framing.follow[k] = std::round(path.centerXAt(std::max<std::int64_t>(then, 0)) * 1000.0) / 1000.0;  // as a project file keeps it
+            }
+            for (FramingKey& key : framing.keys) key.frame = seen(key.frame);
+            framing.keys.erase(std::unique(framing.keys.begin(), framing.keys.end(), [](const FramingKey& a, const FramingKey& b) { return a.frame == b.frame; }), framing.keys.end());
+            // Places set by hand outside the shot go, but the last one stays, at the edge.
+            const auto inside = [&](const FramingKey& key) { return key.frame >= 0 && key.frame < durationFrames; };
+            if (std::any_of(framing.keys.begin(), framing.keys.end(), inside)) {
+                std::erase_if(framing.keys, [&](const FramingKey& key) { return !inside(key); });
+            } else if (!framing.keys.empty()) {
+                FramingKey nearest = framing.keys.back().frame < 0 ? framing.keys.back() : framing.keys.front();
+                nearest.frame = std::clamp<std::int64_t>(nearest.frame, 0, std::max<std::int64_t>(durationFrames - 1, 0));
+                framing.keys = {nearest};
+            }
+        }
         // (Before the new start, or past the end, it is kept all the same: the
         // shot's sound then stays low, and the blow is there again if the shot is made to reach it.)
         const std::optional<std::int64_t> blow = hitPlace(was->hitFrame);
