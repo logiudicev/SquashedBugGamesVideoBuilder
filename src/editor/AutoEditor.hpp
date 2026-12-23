@@ -43,6 +43,8 @@ struct AutoEditOptions {
     /// Length of the clips part in seconds; 0 uses the profile's own length.
     /// The result is rounded to end on a bar line of the music.
     double bodySeconds = 0.0;
+    /// How long the end card plays after the clips: the passage of music chosen reaches past it.
+    double endCardSeconds = 3.5;
     /// Beat grid of the music, in the music's own time. Empty beats means no
     /// music: a steady 120 BPM grid is used so the rhythm is still even.
     analysis::BeatGrid beats;

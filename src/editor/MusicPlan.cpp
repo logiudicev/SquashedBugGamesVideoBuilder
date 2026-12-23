@@ -42,6 +42,26 @@ JoinedMusic joinMusic(const std::vector<SongBeats>& songs, Time crossfade, Time 
         for (const Time line : lines) {
             if (line > sourceIn && line + crossfade <= song.length) end = line;
         }
+        // A song that fades away is left before it does: at the last bar line
+        // still followed by music, so the join leaves no hole.
+        if (const auto& energy = song.beats.energy; energy.size() == song.beats.beats.size() && !energy.empty()) {
+            const auto levelAfter = [&](Time line) {
+                double sum = 0;
+                int count = 0;
+                for (std::size_t i = 0; i < energy.size() && count < 4; ++i) {
+                    if (song.beats.beats[i] >= line) sum += energy[i], ++count;
+                }
+                return count ? sum / count : 0.0;
+            };
+            Time before = end;
+            for (auto line = lines.rbegin(); line != lines.rend(); ++line) {
+                if (*line >= end || *line <= sourceIn) continue;
+                if (levelAfter(*line) >= 0.2) break;
+                before = *line;
+            }
+            // Only an ending is cut off, never most of the song.
+            if ((before - sourceIn).seconds() >= 0.5 * (end - sourceIn).seconds()) end = before;
+        }
         if (end <= sourceIn) end = std::max(sourceIn + Time::fromSeconds(1), song.length - crossfade);
         // When the music is already long enough, the piece can play to its end.
         const bool last = at + (end - sourceIn) >= atLeast;
@@ -52,6 +72,7 @@ JoinedMusic joinMusic(const std::vector<SongBeats>& songs, Time crossfade, Time 
             if (beats[i] < sourceIn || beats[i] >= end) continue;
             joined.beats.beats.push_back(at + (beats[i] - sourceIn));
             joined.beats.energy.push_back(i < song.beats.energy.size() ? song.beats.energy[i] : 0.5f);
+            joined.beats.levels.push_back(i < song.beats.levels.size() ? song.beats.levels[i] : 0.5f);
             joined.beats.parts.push_back(i < song.beats.parts.size() ? song.beats.parts[i] : analysis::MusicPart::Steady);
         }
         at += end - sourceIn;

@@ -919,15 +919,16 @@ TEST_CASE("music with no drop is edited as before, and loops ignore drops", "[au
     CHECK((teaser.musicIn + setup.options.frameRate.timeOf(teaser.dropFrame)).seconds() == Catch::Approx(80.0).margin(0.02));
 }
 
-TEST_CASE("a drop placed by hand is used instead of the ones found, on the nearest bar line", "[autoedit][drop]") {
+TEST_CASE("a drop placed by hand is used instead of the ones found, on the nearest beat", "[autoedit][drop]") {
     Setup setup(6, 120.0);
     setup.options.beats = musicWithDrop(80, 40);
-    // The user says the big moment is at 61.2 s: bar 31 starts at 62 s, bar 30 at 60 s... the nearest is 62 s.
+    // The user says the big moment is at 61.2 s. A break is not always whole bars long, so the nearest beat
+    // (61.0 s) is taken, not the nearest bar line (62.0 s).
     setup.options.dropSeconds = 61.2;
     const AutoEditResult result = autoEdit(setup.sources, setup.options);
     REQUIRE(result.error.empty());
     REQUIRE(result.dropFrame > 0);
-    CHECK((result.musicIn + setup.options.frameRate.timeOf(result.dropFrame)).seconds() == Catch::Approx(62.0).margin(0.02));
+    CHECK((result.musicIn + setup.options.frameRate.timeOf(result.dropFrame)).seconds() == Catch::Approx(61.0).margin(0.02));
     CHECK(std::any_of(result.cut.clips.begin(), result.cut.clips.end(), [&](const Clip& c) { return c.timelineFrame == result.dropFrame; }));
     // It also works on music where nothing was found, such as a steady track.
     setup.options.beats = analysis::regularGrid(120.0, Time{}, Time::fromSecondsRounded(160.0));
@@ -1170,4 +1171,135 @@ TEST_CASE("the hook's words sit over the first two seconds, and its hit gets the
     REQUIRE(again.error.empty());
     CHECK(again.cut.clips.front().source == mine.source);
     CHECK(again.cut.clips.front().sourceIn == mine.sourceIn);
+}
+
+TEST_CASE("the drop is the beat the music kicks in on, even when the break before it is not whole bars", "[autoedit][drop][beat]") {
+    // 120 BPM; quiet until beat 159, one beat before the bar line at 160.
+    BeatGrid grid = analysis::regularGrid(120.0, Time{}, Time::fromSecondsRounded(160.0));
+    grid.levels.assign(grid.beats.size(), 0.0f);
+    for (std::size_t i = 0; i < grid.energy.size(); ++i) grid.energy[i] = grid.levels[i] = i < 159 ? 0.3f : 1.0f;
+    analysis::findParts(grid);
+    REQUIRE(grid.drops() == std::vector<std::size_t>{159});
+    Setup setup(6, 120.0);
+    setup.options.beats = grid;
+    const AutoEditResult result = autoEdit(setup.sources, setup.options);
+    REQUIRE(result.error.empty());
+    REQUIRE(result.dropFrame > 0);
+    CHECK((result.musicIn + setup.options.frameRate.timeOf(result.dropFrame)).seconds() == Catch::Approx(79.5).margin(0.02));
+    CHECK(std::any_of(result.cut.clips.begin(), result.cut.clips.end(), [&](const Clip& c) { return c.timelineFrame == result.dropFrame; }));
+    CHECK(validateProject(setup.asProject(result.cut)).empty());
+}
+
+TEST_CASE("with too little footage the edit is planned shorter, whole, and says so", "[autoedit][short]") {
+    Setup setup(2, 30.0);  // 60 s of footage, a fifth of it menus, for a 60 s trailer
+    setup.options.beats = musicWithDrop(80, 40);
+    const AutoEditResult result = autoEdit(setup.sources, setup.options);
+    REQUIRE(result.error.empty());
+    const Rate rate = setup.options.frameRate;
+    const double seconds = rate.timeOf(result.cut.bodyFrames()).seconds();
+    CHECK(seconds < 55.0);
+    CHECK(seconds > 10.0);
+    REQUIRE_FALSE(result.notes.empty());
+    CHECK_THAT(result.notes.front(), Catch::Matchers::ContainsSubstring("enough usable footage for about"));
+    // Whole: every shot is real footage inside its capture, none shown twice, and the drop is inside the edit.
+    CHECK(result.dropFrame < result.cut.bodyFrames());
+    for (const Clip& clip : result.cut.clips) {
+        CHECK(clip.sourceIn + rate.timeOf(clip.durationFrames) <= Time::fromSeconds(30) + rate.timeOf(1));
+    }
+    for (std::size_t a = 0; a < result.cut.clips.size(); ++a) {
+        for (std::size_t b = a + 1; b < result.cut.clips.size(); ++b) {
+            const Clip &x = result.cut.clips[a], &y = result.cut.clips[b];
+            if (x.source != y.source || x.ramp.enabled || y.ramp.enabled) continue;
+            const bool overlap = x.sourceIn < y.sourceIn + rate.timeOf(y.durationFrames) && y.sourceIn < x.sourceIn + rate.timeOf(x.durationFrames);
+            CHECK_FALSE(overlap);
+        }
+    }
+    CHECK(validateProject(setup.asProject(result.cut)).empty());
+}
+
+TEST_CASE("a drop set early gives a burst, not a minute of montage; one that cannot be used is reported", "[autoedit][drop]") {
+    Setup setup(8, 120.0);
+    setup.options.beats = analysis::regularGrid(120.0, Time{}, Time::fromSecondsRounded(200.0));
+    setup.options.dropSeconds = 8.0;
+    const AutoEditResult early = autoEdit(setup.sources, setup.options);
+    REQUIRE(early.error.empty());
+    REQUIRE(early.dropFrame > 0);
+    // Quick shots for four bars (8 s) from the drop, then the usual pace again until the closing montage.
+    std::int64_t quickFrames = 0;
+    bool calmAgain = false;
+    for (const Clip& c : early.cut.clips) {
+        if (c.durationFrames <= 31) quickFrames += c.durationFrames;
+        if (c.timelineFrame >= early.dropFrame + 480 && c.durationFrames >= 59) calmAgain = true;
+        if (c.timelineFrame >= early.dropFrame && c.timelineFrame < early.dropFrame + 480) CHECK(c.durationFrames <= 31);
+    }
+    CHECK(calmAgain);
+    CHECK(quickFrames * 2 < early.cut.bodyFrames());
+    setup.options.dropSeconds = 0.0;  // the very first beat: nothing to build up from
+    const AutoEditResult none = autoEdit(setup.sources, setup.options);
+    REQUIRE(none.error.empty());
+    CHECK(none.dropFrame == -1);
+    CHECK(std::any_of(none.notes.begin(), none.notes.end(), [](const std::string& n) { return n.find("big moment you set") != std::string::npos; }));
+}
+
+TEST_CASE("a must-use part leaves the hook its shot and its words", "[autoedit][hook][marks]") {
+    Setup setup(6, 120.0);
+    setup.options.profile = PacingProfile::Loop;
+    setup.options.hook = true;
+    setup.options.hookText = "NO MERCY";
+    setup.sources[2].marks.push_back({MarkKind::Must, Time::fromSeconds(40), Time::fromSeconds(41)});
+    std::vector<Time> openings;
+    for (int rank = 0; rank < 3; ++rank) {
+        setup.options.hookRank = rank;
+        const AutoEditResult result = autoEdit(setup.sources, setup.options);
+        REQUIRE(result.error.empty());
+        CHECK(std::any_of(result.cut.overlays.begin(), result.cut.overlays.end(), [](const Overlay& o) { return o.id == "hook"; }));
+        openings.push_back(result.cut.clips.front().sourceIn);
+        // The marked part is still shown.
+        CHECK(std::any_of(result.cut.clips.begin(), result.cut.clips.end(), [](const Clip& c) {
+            return c.source == "s3" && c.sourceIn <= Time::fromSecondsRounded(40.5) && Time::fromSecondsRounded(40.5) < c.sourceIn + Time::fromSeconds(3);
+        }));
+    }
+    CHECK((openings[0] != openings[1] || openings[1] != openings[2]));
+}
+
+TEST_CASE("every callout that fits is shown, after the song credit, none over another", "[autoedit][callouts]") {
+    Setup setup(6, 120.0);
+    setup.options.profile = PacingProfile::Teaser;
+    setup.options.calloutsNotBeforeSeconds = 6.0;
+    setup.options.callouts = {"ONE", "TWO"};
+    const AutoEditResult result = autoEdit(setup.sources, setup.options);
+    REQUIRE(result.error.empty());
+    std::vector<Overlay> shown;
+    for (const Overlay& o : result.cut.overlays) {
+        if (o.style == "callout") shown.push_back(o);
+    }
+    REQUIRE(shown.size() == 2);
+    CHECK(shown[0].timelineFrame >= 360);
+    CHECK(shown[1].timelineFrame >= shown[0].endFrame());
+}
+
+TEST_CASE("short shots at a slow tempo can still freeze on a hit, and no hit follows a boom at once", "[autoedit][impact]") {
+    Setup setup(6, 120.0);
+    setup.options.profile = PacingProfile::Loop;
+    setup.options.beats = music(120.0, 90.0);  // shots of 40 frames
+    setup.options.impactAmount = 2;
+    setup.options.hook = true;
+    std::size_t found = 0;
+    for (std::uint64_t seed = 1; seed <= 12; ++seed) {
+        setup.options.seed = seed;
+        const AutoEditResult result = autoEdit(setup.sources, setup.options);
+        REQUIRE(result.error.empty());
+        found += impactFramesOf(result.cut).size();
+        for (const Clip& clip : result.cut.clips) {
+            if (!clip.impact.enabled) continue;
+            CHECK(impactTiming(clip).hold == clip.impact.holdFrames);
+            const std::int64_t at = clip.timelineFrame + clip.impact.atFrame;
+            for (const Clip& other : result.cut.clips) {
+                const auto sound = transitionSound(other.transition.type);
+                if (sound && sound->kind == SfxKind::Impact) CHECK(std::llabs(other.timelineFrame - at) >= 72);
+            }
+            CHECK(result.cut.bodyFrames() - at >= 72);
+        }
+    }
+    CHECK(found > 0);
 }

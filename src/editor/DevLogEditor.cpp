@@ -73,8 +73,22 @@ std::vector<Highlight> findHighlights(const std::vector<AutoEditSource>& sources
     for (const AutoEditSource& source : sources) {
         const FootageAnalysis* footage = source.analysis;
         if (!footage || footage->windows.empty() || footage->duration() < length) continue;
-        for (Time in{}; in + length <= footage->duration(); in = in + length) {
+        // Never what is marked never, nor a menu or a still screen unless it is marked "allow".
+        const auto may = [&](Time in) {
+            const auto marked = [&](MarkKind kind, bool whole) {
+                return std::any_of(source.marks.begin(), source.marks.end(), [&](const SourceMark& mark) {
+                    return mark.kind == kind && (whole ? mark.in <= in && in + length <= mark.out : mark.in < in + length && in < mark.out);
+                });
+            };
+            return !marked(MarkKind::Never, false) && (footage->usableOver(in, length) || marked(MarkKind::Allow, true));
+        };
+        for (Time in{}; in + length <= footage->duration();) {
+            if (!may(in)) {
+                in = in + footage->windowLength;
+                continue;
+            }
             found.push_back({&source, in, footage->intensityOver(in, length)});
+            in = in + length;
         }
     }
     std::stable_sort(found.begin(), found.end(), [](const Highlight& a, const Highlight& b) { return a.score > b.score; });

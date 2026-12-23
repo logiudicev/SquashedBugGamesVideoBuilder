@@ -227,7 +227,17 @@ AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
     Time musicLength{};
     // Several songs, or a spotlight (which can outlast one song), are joined
     // on bar lines into one long piece; the last song loops.
-    const bool joinSongs = !project.music.empty() && (!project.moreMusic.empty() || spotlight || devlog);
+    if (options.cutIndex < project.cuts.size()) {
+        const EndCard& card = project.cuts[options.cutIndex].endCard;
+        edit.endCardSeconds = card.enabled ? project.frameRate.timeOf(card.durationFrames).seconds() : 0.0;
+    }
+    // A song that ends before the video does loops too, instead of stopping under the title.
+    bool tooShort = false;
+    if (!project.music.empty() && !spotlight && !devlog) {
+        const double body = edit.bodySeconds > 0.0 ? edit.bodySeconds : profileSeconds(edit.profile);
+        if (const media::ProbeResult probed = media::probe(project.music); probed.ok()) tooShort = probed.info->duration.seconds() < body + edit.endCardSeconds + 4.0;
+    }
+    const bool joinSongs = !project.music.empty() && (!project.moreMusic.empty() || spotlight || devlog || tooShort);
     JoinedMusic joined;
     // A dev log without its music bed has no music to listen to.
     if (!project.music.empty() && !(devlog && !project.devlog.musicBed)) {
