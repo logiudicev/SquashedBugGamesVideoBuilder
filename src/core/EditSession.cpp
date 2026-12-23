@@ -1,6 +1,7 @@
 #include "core/EditSession.hpp"
 
 #include "core/PathText.hpp"
+#include "core/SpeedRamp.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -290,7 +291,7 @@ void EditSession::carryAlong(const Cut& before, bool reordered) {
         places[clip.id] = {body, clip.durationFrames, &clip};
         body += clip.durationFrames;
     }
-    const std::int64_t oldBody = before.bodyFrames();
+    const std::int64_t oldBody = before.bodyFrames(), oldTotal = before.totalFrames();
     // A transition fits the shots on both sides of its cut, as when it was
     // chosen, and the first shot has none. Measured from the cut as it was, so
     // a shot dragged shorter and longer again gets its transition back.
@@ -336,17 +337,26 @@ void EditSession::carryAlong(const Cut& before, bool reordered) {
     }
     cut.overlays = before.overlays;
     for (Overlay& overlay : cut.overlays) {
-        const bool whole = overlay.timelineFrame == 0 && overlay.endFrame() >= oldBody;  // captions, a watermark
-        const bool inside = overlay.endFrame() <= oldBody;
+        const std::int64_t oldEnd = overlay.endFrame();
+        const bool whole = overlay.timelineFrame == 0 && oldEnd == oldBody;  // over all the shots, and no further
+        // To the very end of the video (a watermark over the end card too), or
+        // on the end card (a badge). A text that only runs a little past the
+        // last shot is neither: it keeps its length. Without an end card
+        // there is no "very end" to reach across: only what covers the video
+        // from its first frame follows its end.
+        // (Not when shots changed places: what started in a shot that moved to the front would then cover the whole video.)
+        const bool toVeryEnd = oldTotal > oldBody ? oldEnd >= oldTotal : overlay.timelineFrame == 0;
+        const bool past = !reordered && oldEnd > oldBody && (toVeryEnd || overlay.timelineFrame >= oldBody);
         // A progress bar or captions that ended with the last shot still do.
-        const bool toTheEnd = overlay.endFrame() == oldBody && (overlay.kind == OverlayKind::ProgressBar || overlay.kind == OverlayKind::Captions);
+        const bool toTheEnd = oldEnd == oldBody && (overlay.kind == OverlayKind::ProgressBar || overlay.kind == OverlayKind::Captions);
         // What opens the video still opens it.
         if (overlay.timelineFrame > 0) overlay.timelineFrame = moved(overlay.timelineFrame, gone);
         if (body <= 0) continue;
-        // What covered all the shots still does, and reaches as far past them as it did.
-        if (whole) overlay.durationFrames = std::max<std::int64_t>(overlay.durationFrames + body - oldBody, 1);
+        // What reached past the shots reaches as far past them as it did, wherever it starts.
+        if (past) overlay.durationFrames = std::max<std::int64_t>(oldEnd + body - oldBody - overlay.timelineFrame, 1);
+        else if (whole) overlay.durationFrames = body;
         else if (toTheEnd && body > overlay.timelineFrame) overlay.durationFrames = body - overlay.timelineFrame;
-        else if (inside && overlay.endFrame() > body) {
+        else if (oldEnd <= oldBody && overlay.endFrame() > body) {  // what lay inside the shots stays inside them
             overlay.timelineFrame = std::min(overlay.timelineFrame, body - 1);
             overlay.durationFrames = std::max<std::int64_t>(body - overlay.timelineFrame, 1);
         }
@@ -606,22 +616,37 @@ bool EditSession::trimClip(const std::string& clipId, Time sourceIn, std::int64_
     clip = findClip(clipId);
     if (const auto was = std::find_if(before.clips.begin(), before.clips.end(), [&](const Clip& c) { return c.id == clipId; }); was != before.clips.end()) {
         // The blow is a moment of the footage: starting later in it brings the
-        // blow sooner in the shot, and the freeze and its boom with it.
+        // blow sooner in the shot, and the freeze and its boom with it. They
+        // run on two clocks. Where the blow is HEARD is counted in the shot's
+        // own sound, which always plays at normal speed from the start. Where
+        // the picture freezes is counted in the picture, at the shot's speed
+        // and through its slow motion.
         const Rate rate = project_.frameRate;
-        const std::int64_t later = clip->speed == 1.0 && !clip->ramp.enabled
-                                       ? rate.indexAt(rate.snapNearest(sourceIn - was->sourceIn + rate.timeOf(1000000))) - 1000000 : 0;
+        const double shift = static_cast<double>((sourceIn - was->sourceIn).ticks()) / static_cast<double>(rate.period().ticks());
+        const auto heard = [&](std::int64_t place) { return place - std::llround(shift); };
+        const auto seen = [&](std::int64_t place) { return shift == 0.0 ? place : clipFrameAtSource(*clip, clipSourceAt(*was, place) - shift); };
         // (Before the new start, or past the end, it is kept all the same: the
         // shot's sound then stays low, and the blow is there again if the shot is made to reach it.)
-        if (const std::optional<std::int64_t> place = hitPlace(was->hitFrame)) clip->hitFrame = hitFrameAt(*place - later);
+        const std::optional<std::int64_t> blow = hitPlace(was->hitFrame);
+        clip->hitFrame = blow ? hitFrameAt(heard(*blow)) : was->hitFrame;
         clip->impact = was->impact;
         if (was->impact.enabled) {
-            clip->impact.atFrame = was->impact.atFrame - later;
+            const std::int64_t at = seen(was->impact.atFrame);
+            clip->impact.atFrame = at;
             // A freeze that is no longer in the shot is gone, not waiting to come back without its sound.
-            if (clip->impact.atFrame < 0 || clip->impact.atFrame >= durationFrames) clip->impact = {};
+            if (at < 0 || at >= durationFrames) {
+                clip->impact = {};
+                // If the freeze was all that marked the blow, its place (in the
+                // shot's sound) is kept: the sound stays low, as it was.
+                if (!blow) clip->hitFrame = hitFrameAt(std::llround(clipSourceAt(*was, was->impact.atFrame) - shift));
+            }
+            // Its boom: the automatic one, or the one the user adjusted (which is still the freeze's).
             const std::int64_t boomWas = was->timelineFrame + was->impact.atFrame;
-            const auto boom = std::find_if(before.soundEffects.begin(), before.soundEffects.end(),
-                                           [&](const SoundEffect& e) { return !e.locked && e.kind == SfxKind::Impact && e.timelineFrame == boomWas; });
-            if (boom != before.soundEffects.end()) {
+            const auto onTheFreeze = [&](const SoundEffect& e) { return e.kind == SfxKind::Impact && e.timelineFrame == boomWas; };
+            auto boom = std::find_if(before.soundEffects.begin(), before.soundEffects.end(), [&](const SoundEffect& e) { return !e.locked && onTheFreeze(e); });
+            if (boom == before.soundEffects.end()) boom = std::find_if(before.soundEffects.begin(), before.soundEffects.end(), onTheFreeze);
+            // With the freeze gone, the automatic boom goes too; one the user made their own is left where trimming puts it.
+            if (boom != before.soundEffects.end() && (clip->impact.enabled || !boom->locked)) {
                 // Put where it belongs now, in the place it had in the list (a drag back gives the cut exactly as it was).
                 std::vector<SoundEffect>& effects = editCut().soundEffects;
                 std::erase_if(effects, [&](const SoundEffect& e) { return e.id == boom->id; });
@@ -893,13 +918,37 @@ bool EditSession::removeOverlay(const std::string& overlayId) {
     return commit();
 }
 
-void EditSession::keepOwn(Cut& cut, const std::vector<Overlay>& overlays, const std::vector<SoundEffect>& effects) {
+void EditSession::keepOwn(Cut& cut, const std::vector<Overlay>& overlays, const std::vector<SoundEffect>& effects, std::int64_t oldBody,
+                          std::int64_t oldTotal) {
     const std::int64_t body = cut.bodyFrames();
     if (body <= 0) return;
+    const std::int64_t total = cut.totalFrames();
     for (Overlay overlay : overlays) {
-        // Fitted inside the new edit: as long as it was if there is room, ending with the edit if it ran past it.
-        overlay.durationFrames = std::clamp<std::int64_t>(overlay.durationFrames, 1, body);
-        overlay.timelineFrame = std::clamp<std::int64_t>(overlay.timelineFrame, 0, body - overlay.durationFrames);
+        const std::int64_t oldEnd = overlay.endFrame();
+        const std::int64_t card = total - body;  // how long the end card is now; 0 when it is off
+        // (Without an end card there is no "very end" to reach across: only what covered the video from its first frame follows its end.)
+        const bool toVeryEnd = oldEnd > oldBody && (oldTotal > oldBody ? oldEnd >= oldTotal : overlay.timelineFrame == 0);
+        if (oldBody > 0 && overlay.timelineFrame >= oldBody) {
+            // On the end card (a badge): as far into it as it was, and as long,
+            // fitted into a shorter card. With the card off it keeps its place
+            // past the end, unseen, and is there again when the card is back.
+            const std::int64_t into = overlay.timelineFrame - oldBody;
+            if (card > 0) overlay.durationFrames = std::clamp<std::int64_t>(overlay.durationFrames, 1, card);
+            overlay.timelineFrame = body + (card > 0 ? std::min(into, card - overlay.durationFrames) : into);
+            overlay.durationFrames = std::max<std::int64_t>(overlay.durationFrames, 1);
+        } else if (oldBody > 0 && toVeryEnd) {
+            // Over the shots and on to the very end of the video: still to the
+            // very end. A watermark keeps its start; what began in the later
+            // half of the shots (a call to action over the last seconds)
+            // begins as long before their end as it did.
+            if (overlay.timelineFrame * 2 >= oldBody) overlay.timelineFrame += body - oldBody;
+            overlay.timelineFrame = std::clamp<std::int64_t>(overlay.timelineFrame, 0, body - 1);
+            overlay.durationFrames = std::max<std::int64_t>(std::max(total, body + oldEnd - oldBody) - overlay.timelineFrame, 1);
+        } else {
+            // Fitted inside the new edit: as long as it was if there is room, ending with the edit if it ran past it.
+            overlay.durationFrames = std::clamp<std::int64_t>(overlay.durationFrames, 1, body);
+            overlay.timelineFrame = std::clamp<std::int64_t>(overlay.timelineFrame, 0, body - overlay.durationFrames);
+        }
         // The user's version of an overlay replaces the new edit's own of the same name.
         const auto same = std::find_if(cut.overlays.begin(), cut.overlays.end(), [&](const Overlay& o) {
             return o.id == overlay.id || (overlay.kind != OverlayKind::Text && overlay.kind != OverlayKind::Picture && o.kind == overlay.kind &&
@@ -912,8 +961,9 @@ void EditSession::keepOwn(Cut& cut, const std::vector<Overlay>& overlays, const 
             cut.overlays.push_back(std::move(overlay));
         }
     }
-    const std::int64_t total = cut.totalFrames();
     for (SoundEffect effect : effects) {
+        // One on the end card stays as far into it as it was.
+        if (oldBody > 0 && effect.timelineFrame >= oldBody) effect.timelineFrame += body - oldBody;
         effect.timelineFrame = std::clamp<std::int64_t>(effect.timelineFrame, 0, std::max<std::int64_t>(total - 1, 0));
         const auto same = std::find_if(cut.soundEffects.begin(), cut.soundEffects.end(), [&](const SoundEffect& e) { return e.id == effect.id; });
         if (same != cut.soundEffects.end()) {
@@ -938,6 +988,7 @@ bool EditSession::applyAutoEdit(const Cut& cut, Time musicIn, std::uint64_t seed
         if (effect.locked) ownEffects.push_back(effect);
     }
     const EndCard endCard = editCut().endCard;
+    const std::int64_t oldBody = editCut().bodyFrames(), oldTotal = editCut().totalFrames();
     // The user's own sounds on the timeline are theirs: a new edit keeps them.
     std::vector<AudioClip> audioClips = editCut().audioClips;
     if (project_.mode == ProjectMode::DevLog) {
@@ -960,9 +1011,9 @@ bool EditSession::applyAutoEdit(const Cut& cut, Time musicIn, std::uint64_t seed
     editCut().id = id;
     editCut().name = name;
     editCut().endCard = endCard;
-    keepOwn(editCut(), ownOverlays, ownEffects);
     // A spotlight's or dev log's end card is as long as its settings say (long enough to scan a code).
     if (project_.mode != ProjectMode::Trailer) editCut().endCard.durationFrames = cut.endCard.durationFrames;
+    keepOwn(editCut(), ownOverlays, ownEffects, oldBody, oldTotal);
     project_.musicIn = musicIn;
     project_.musicPlan = musicPlan;
     project_.seed = seed;

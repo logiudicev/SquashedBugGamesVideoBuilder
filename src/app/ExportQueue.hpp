@@ -87,6 +87,11 @@ private:
                                                    const std::string& prefix,
                                                    const std::vector<std::filesystem::path>& promised = {});
 
+/// What a line printed by an export says it left out or changed ("warning:
+/// ..." without the word), or nothing if the line is no warning. Whatever
+/// characters the warning holds: a text or a file name may contain a percent sign.
+[[nodiscard]] std::string exportWarning(const std::string& line);
+
 /// "<prefix>_<project>_thumbnail_v01.png": the first version number not already used in `folder`.
 [[nodiscard]] std::filesystem::path thumbnailFileName(const std::filesystem::path& folder, const Project& project,
                                                       const std::string& prefix);

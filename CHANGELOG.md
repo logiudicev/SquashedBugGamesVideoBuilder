@@ -7,17 +7,17 @@ Fixed:
 - Showing another cut while an edit was being made rebuilt the wrong cut and left the new one empty. The cut list waits until the edit is done, and an edit always goes to the cut it was made for.
 - **Make all three openings** carried on into the next project opened, adding two cuts to it.
 - **Quit without saving** (and **Don't save**) left the backup behind, so every later start offered the discarded changes again.
-- A teaser or loop made on the command line opened in the editor as a 60 s trailer and was remade as one. The kind, length, tempo, bar shift, HUD areas and opening cards asked for are now saved with the project, and `autoedit` without those options remakes a cut as it is.
-- Opening the program a second time said the first one had crashed.
-- Opening a project stalled for seconds while the whole song was measured. A long song is now sampled, and its level is remembered between runs.
-- A shot trimmed to before its blow played its own sound at full level; a shot given a new start kept its blow, freeze and boom at the old frame. They now follow the footage, and a freeze trimmed away is gone instead of coming back silent.
+- A teaser or loop made on the command line opened in the editor as a 60 s trailer and was remade as one. The kind and length of each cut, and the project's tempo, bar shift, HUD areas and opening cards, are now saved as asked for, and `autoedit` without those options makes a cut again as it is (also after another cut was added).
+- Opening the program a second time said the first one had crashed. Each open window now holds a mark of its own, so a second window is never taken for a crash, and a real crash of one is still reported whatever the others did since.
+- Opening a project stalled for seconds while the whole song was measured. The measure is now about five times faster (the same level, to the hundredth of a decibel, and no memory to speak of), and a song's level is remembered between runs.
+- A shot trimmed to before its blow played its own sound at full level; a shot given a new start kept its blow, freeze and boom at the old frame. They now follow the footage at any speed and through slow motion, a boom you adjusted moves with its freeze, and a freeze trimmed away is gone instead of coming back silent. A blow left just outside a shot is not brought out.
 - Making a dev log's held card longer put narration under it.
 - A mute you chose is kept when slow motion is switched off (in a dev log this doubled the voice). A shot muted because of its speed or slow motion is heard again when it is back at normal speed, also when that is done later.
-- A watermark over the whole video, end card included, was cut off at the last shot by any trim; a dev log's progress bar stopped early when a shot was made longer.
-- **Starts at** could push a shot past the end of its capture, which froze the picture.
+- A watermark that reaches to the very end of the video was cut off at the last shot by any trim and every time the edit was made again, and a badge on the end card jumped back onto the last shots. Both now stay where they are. A dev log's progress bar stopped early when a shot was made longer.
+- **Starts at** and **Speed** could push a shot past the end of its capture, which froze the picture.
 - Pressing just to the right of a cut on the timeline and dragging trimmed the next shot by the previous shot's length. It now trims the shot before the cut.
 - In a narrow window the timeline's buttons and the cut list went out of sight; the row now wraps.
-- A selected sound effect stayed selected across cuts and projects, so Delete could remove another one.
+- A selected sound effect stayed selected across cuts and projects (also when Undo brought up another cut), so Delete could remove another one.
 - **In stereo** offered choices that did nothing for impacts and risers.
 - Two exports started one after the other (a master, then a draft) could get the same file name, and the later one replaced the earlier. Each now gets its own version number.
 - An export whose voice-over, own sound or picture file was missing finished as **done** without it. It is now refused with the file's name, like missing footage; anything else an export leaves out is shown with the finished job.
@@ -25,7 +25,8 @@ Fixed:
 - A long song credit ran off the frame in 9:16, 1:1 and 4:5; long QR labels ran into each other on the end card. Both are set smaller to fit.
 - The studio card in 9:16 sat on plain black instead of over its blurred copy.
 - Small print, a watermark or a logo that starts on the first frame was nearly invisible on it.
-- In 9:16, 1:1 and 4:5 the crop that follows the hero kept sliding while an impact frame held the picture still.
+- In 9:16, 1:1 and 4:5 the crop that follows the hero kept sliding while an impact frame held the picture still. A crop place set on the frozen picture now belongs to that picture.
+- A dev log saved by an earlier version, with a shot in slow motion, doubled the voice when the slow motion was switched off.
 
 Improved:
 - A shot kept by hand has an amber top edge on the timeline, and its **Keep this shot** box is at the top of the Inspector.

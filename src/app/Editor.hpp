@@ -129,7 +129,7 @@ private:
     /// `slot` says where in the profile the file lives.
     using BrandFileSlot = std::function<std::filesystem::path*(BrandConfig&)>;
     bool fileRow(const char* label, const BrandFileSlot& slot, PickKind kind);
-    void startAutoEdit(bool newSeed);
+    void startAutoEdit(bool newSeed, bool letGo = false);
     void finishAutoEdit();
     void checksWindow();
     void shortcutsWindow();
@@ -223,6 +223,7 @@ private:
     // Selection: a clip id, an overlay id, or "" for the project itself.
     std::string selectedClip_, selectedOverlay_;
     std::string selectedEffect_;  // a whoosh, impact or riser on the timeline
+    float speedTop_ = 2.0f;       // the Inspector's Speed slider goes no higher; fixed for the length of a drag
     std::string selectedSound_;   // one of the user's own sounds on the timeline
     bool selectedEndCard_ = false;
 
@@ -287,6 +288,7 @@ private:
     EditChoices choicesShown_;  // what the controls above held when last compared with the project
     [[nodiscard]] EditChoices shownChoices() const;
     void clearSelection();  // nothing on the timeline is selected
+    void undoOrRedo(bool redo);  // and nothing stays selected if the step shows another cut
     /// Why a changed setting did not remake the edit, and what will.
     [[nodiscard]] std::string heldMessage() const;
     void forgetProjectState();  // another project is coming: nothing of this one may linger

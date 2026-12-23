@@ -196,7 +196,10 @@ private:
 
     /// Records the current state for undo, unless coalescing with the last step.
     /// Puts the user's own overlays and sound effects into a newly made cut, fitted to its length.
-    static void keepOwn(Cut& cut, const std::vector<Overlay>& overlays, const std::vector<SoundEffect>& effects);
+    /// `oldBody`, `oldTotal`: how long the shots and the whole video were before the new edit, so that what was on the
+    /// end card, or reached to the very end, still does.
+    static void keepOwn(Cut& cut, const std::vector<Overlay>& overlays, const std::vector<SoundEffect>& effects, std::int64_t oldBody,
+                        std::int64_t oldTotal);
     void begin(const std::string& label, bool coalesce, const std::string& item = {});
     /// Moves what is attached to the shots (sounds, texts, chapters, a dev
     /// log's voice) with them after the clips of the cut were changed.

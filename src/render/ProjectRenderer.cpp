@@ -26,6 +26,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <set>
 #include <tuple>
 
@@ -52,7 +53,7 @@ double songTrimDb(const std::filesystem::path& file) {
     static bool loaded = false;
     // Remembered between runs, so a song is listened to once, not at every start.
     std::error_code ec;
-    static const std::filesystem::path remembered = std::filesystem::temp_directory_path(ec) / "tbr_trailer_studio_song_levels.txt";
+    static const std::filesystem::path remembered = std::filesystem::temp_directory_path(ec) / "tbr_trailer_studio_song_levels_v2.txt";
     const auto size = std::filesystem::file_size(file, ec);
     const auto time = ec ? std::filesystem::file_time_type{} : std::filesystem::last_write_time(file, ec);
     // (A file time is 128 bits wide on macOS.)
@@ -83,32 +84,21 @@ double songTrimDb(const std::filesystem::path& file) {
     if (const media::ProbeResult probed = media::probe(file); probed.ok()) {
         std::string error;
         if (auto reader = media::AudioReader::open(*probed.info, error)) {
-            // A short song whole; of a long one, twelve stretches of four
-            // seconds spread evenly: within about a third of a decibel of
-            // the whole song's level, in a sixth of the time and memory.
-            constexpr std::int64_t kWhole = 48000 * 60, kStretch = 48000 * 4;
-            const std::int64_t total = kAudioRate.indexAt(probed.info->duration);
-            std::vector<float> all, chunk(static_cast<std::size_t>(48000) * 2);
-            const auto take = [&](std::int64_t frames) {
-                while (frames > 0) {
-                    const auto want = static_cast<std::size_t>(std::min<std::int64_t>(frames, 48000));
-                    const std::size_t got = reader->read(chunk.data(), want);
-                    all.insert(all.end(), chunk.begin(), chunk.begin() + static_cast<std::ptrdiff_t>(got * 2));
-                    frames -= static_cast<std::int64_t>(got);
-                    if (got < want) return false;
-                }
-                return true;
-            };
-            if (total <= kWhole) {
-                (void)take(kWhole);
-            } else {
-                for (std::int64_t k = 0; k < 12; ++k) {
-                    if (!reader->seek(total * (2 * k + 1) / 24 - kStretch / 2) || !take(kStretch)) break;
-                }
+            // The whole song (its first ten minutes), read through from the
+            // start: where a song's length is only a guess (raw AAC, some
+            // MP3s) nothing else is sure to hear all of it. Fed to the meter
+            // a second at a time, so a long song takes no memory.
+            audio::LoudnessMeter meter;
+            std::vector<float> chunk(static_cast<std::size_t>(48000) * 2);
+            for (std::int64_t heard = 0; heard < static_cast<std::int64_t>(48000) * 600;) {
+                const std::size_t got = reader->read(chunk.data(), 48000);
+                meter.add(std::span<const float>(chunk.data(), got * 2));
+                heard += static_cast<std::int64_t>(got);
+                if (got < 48000) break;
             }
-            double lufs = 0, peak = 0;
+            double lufs = 0;
             constexpr double kSongLufs = -16.0;
-            if (audio::measureLoudness(all, lufs, peak)) trim = std::clamp(kSongLufs - lufs, -12.0, 12.0), measured = true;
+            if (meter.loudness(lufs)) trim = std::clamp(kSongLufs - lufs, -12.0, 12.0), measured = true;
         }
     }
     const std::lock_guard lock(mutex);
@@ -575,7 +565,9 @@ public:
                 // (Without a song there is nothing for the game's music to fight: the sound plays as recorded.)
                 // A shot whose blow was trimmed away, before its start or past its end, stays low throughout.
                 const bool hitsOnly = project_.gameHitsOnly && music_ && hitAt.has_value();
-                const std::int64_t hit = hitsOnly ? audioIndexOfFrame(clip->timelineFrame + *hitAt) : 0;
+                // (Not even for the ring of a blow just before its start: what is not seen is not brought out.)
+                const bool opens = hitsOnly && *hitAt >= 0 && *hitAt < clip->durationFrames;
+                const std::int64_t hit = opens ? audioIndexOfFrame(clip->timelineFrame + *hitAt) : 0;
                 constexpr float kBed = 0.126f, kOpen = 2.5f;  // -18 dB, +8 dB
                 for (std::size_t i = 0; i < got; ++i) {
                     const std::int64_t at = begin + static_cast<std::int64_t>(i);
@@ -584,7 +576,7 @@ public:
                     if (hitsOnly) {
                         // Up over 5 ms from 20 ms before the blow, held 180 ms, back over 120 ms.
                         const auto since = static_cast<float>(at - hit);
-                        const float open = std::clamp(std::min((since + 960.0f) / 240.0f, (8640.0f + 5760.0f - since) / 5760.0f), 0.0f, 1.0f);
+                        const float open = opens ? std::clamp(std::min((since + 960.0f) / 240.0f, (8640.0f + 5760.0f - since) / 5760.0f), 0.0f, 1.0f) : 0.0f;
                         g *= kBed + (kOpen - kBed) * open;
                     }
                     out[i * 2] += scratch_[i * 2] * g;

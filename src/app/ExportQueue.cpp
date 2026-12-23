@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <format>
+#include <string_view>
 #include <system_error>
 
 namespace tbr {
@@ -78,6 +79,11 @@ bool isChatter(const std::string& line) {
 }
 
 }  // namespace
+
+std::string exportWarning(const std::string& line) {
+    constexpr std::string_view kMark = "warning: ";
+    return line.rfind(kMark, 0) == 0 ? line.substr(kMark.size()) : std::string{};
+}
 
 fs::path exportFileName(const fs::path& folder, const Project& project, const std::string& cutId,
                         const OutputPreset& preset, const std::string& prefix, const std::vector<fs::path>& promised) {
@@ -304,12 +310,12 @@ void ExportQueue::update() {
         if (line.rfind("progress ", 0) == 0) {
             job.progress = std::clamp(std::atof(line.c_str() + 9), 0.0, 1.0);
         } else if (line.rfind("Wrote ", 0) != 0 && line.find_first_not_of(" \t") != std::string::npos &&
-                   line.find('%') == std::string::npos && line.rfind("  ", 0) != 0 && !isChatter(line)) {
+                   (!exportWarning(line).empty() || line.find('%') == std::string::npos) && line.rfind("  ", 0) != 0 && !isChatter(line)) {
             job.message = line;  // a warning, or the reason for a failure
             // What a finished export left out is said with it, not only in its log.
-            if (line.rfind("warning: ", 0) == 0) {
-                if (job.warning.empty()) job.warning = line.substr(9);
-                else if (job.warning.find(line.substr(9)) == std::string::npos && job.warning.size() < 600) job.warning += "\n" + line.substr(9);
+            if (const std::string warning = exportWarning(line); !warning.empty()) {
+                if (job.warning.empty()) job.warning = warning;
+                else if (job.warning.find(warning) == std::string::npos && job.warning.size() < 600) job.warning += "\n" + warning;
             }
         }
     }

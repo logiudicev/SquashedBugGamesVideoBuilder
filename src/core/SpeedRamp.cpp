@@ -1,6 +1,7 @@
 #include "core/SpeedRamp.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace tbr {
 namespace {
@@ -71,6 +72,43 @@ double clipSourceFrames(const Clip& clip, std::int64_t offset) {
     double total = 0.0;
     for (std::int64_t i = 0; i < offset; ++i) total += clipSpeedAt(clip, i);
     return total;
+}
+
+namespace {
+
+/// The clip without its impact frame: the freeze holds the picture, but does not change where a moment of the footage belongs.
+Clip unfrozen(const Clip& clip) {
+    Clip plain = clip;
+    plain.impact = {};
+    return plain;
+}
+
+bool ramped(const Clip& clip) { return clip.ramp.enabled && clip.ramp.slowFrames > 0; }
+
+}  // namespace
+
+double clipSourceAt(const Clip& clip, std::int64_t frame) {
+    if (!ramped(clip)) return static_cast<double>(frame) * clip.speed;
+    const Clip plain = unfrozen(clip);
+    const std::int64_t length = std::max<std::int64_t>(plain.durationFrames, 0);
+    if (frame < 0) return static_cast<double>(frame) * clipSpeedAt(plain, 0);
+    if (frame > length) return clipSourceFrames(plain, length) + static_cast<double>(frame - length) * clipSpeedAt(plain, std::max<std::int64_t>(length - 1, 0));
+    return clipSourceFrames(plain, frame);
+}
+
+std::int64_t clipFrameAtSource(const Clip& clip, double sourceFrames) {
+    if (!ramped(clip)) return std::llround(sourceFrames / std::max(clip.speed, 0.01));
+    const Clip plain = unfrozen(clip);
+    const std::int64_t length = std::max<std::int64_t>(plain.durationFrames, 0);
+    if (sourceFrames < 0.0) return std::llround(sourceFrames / std::max(clipSpeedAt(plain, 0), 0.01));
+    // The frame whose place in the footage is nearest.
+    double used = 0.0;
+    for (std::int64_t frame = 0; frame < length; ++frame) {
+        const double step = clipSpeedAt(plain, frame);
+        if (sourceFrames < used + step / 2.0) return frame;
+        used += step;
+    }
+    return length + std::llround((sourceFrames - used) / std::max(clipSpeedAt(plain, std::max<std::int64_t>(length - 1, 0)), 0.01));
 }
 
 std::int64_t pictureFrame(const Clip& clip, std::int64_t offset) {

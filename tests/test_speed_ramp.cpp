@@ -120,3 +120,31 @@ TEST_CASE("what follows the picture stands still with it during a freeze on a hi
     // It is the picture's own frame at every moment.
     for (std::int64_t f = 0; f < 120; ++f) CHECK(static_cast<double>(pictureFrame(clip, f)) == clipSourceFrames(clip, f));
 }
+
+TEST_CASE("a moment of the footage is found in a clip at any speed and through slow motion", "[ramp]") {
+    Clip clip;
+    clip.durationFrames = 120;
+    // Normal speed: the frame is the moment, also before the start and past the end.
+    for (const std::int64_t f : {-30, 0, 17, 120, 400}) {
+        CHECK(clipSourceAt(clip, f) == static_cast<double>(f));
+        CHECK(clipFrameAtSource(clip, static_cast<double>(f)) == f);
+    }
+    // Half speed: every frame of footage is two of the clip.
+    clip.speed = 0.5;
+    CHECK(clipSourceAt(clip, 40) == 20.0);
+    CHECK(clipFrameAtSource(clip, 20.0) == 40);
+    CHECK(clipFrameAtSource(clip, -5.0) == -10);
+    // An impact frame holds the picture but does not move the moments.
+    clip.speed = 1.0;
+    clip.impact = defaultImpact(40, 60.0);
+    CHECK(clipSourceAt(clip, 44) == 44.0);
+    CHECK(clipFrameAtSource(clip, 44.0) == 44);
+    // Slow motion: there and back gives the same frame, for every frame of the clip and beyond both ends.
+    clip.impact = {};
+    clip.ramp = defaultRamp(120);
+    for (std::int64_t f = -20; f <= 150; ++f) {
+        INFO("frame " << f);
+        CHECK(clipFrameAtSource(clip, clipSourceAt(clip, f)) == f);
+    }
+    for (std::int64_t f = 0; f <= 120; ++f) CHECK(clipSourceAt(clip, f) == Approx(clipSourceFrames(clip, f)));
+}

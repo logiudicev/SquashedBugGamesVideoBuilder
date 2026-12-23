@@ -140,7 +140,7 @@ Framing readFraming(const Node& node) {
     return framing;
 }
 
-Clip readClip(const Node& node) {
+Clip readClip(const Node& node, bool speedMutes) {
     node.requireObject();
     Clip clip;
     clip.id = readId(node);
@@ -169,7 +169,8 @@ Clip readClip(const Node& node) {
     }
     clip.hitFrame = node.integer("hit_frame", -kMaxFrames, kMaxFrames, -1);
     // (Before 0.8.1 slow motion muted a clip without a note of it: taken as the reason for such a mute.)
-    clip.mutedForSpeed = clip.gameAudioMuted && node.boolean("muted_for_speed", clip.ramp.enabled);
+    // (Not in a dev log, where every picture is muted because the voice is a sound of its own.)
+    clip.mutedForSpeed = clip.gameAudioMuted && node.boolean("muted_for_speed", speedMutes && clip.ramp.enabled);
     if (node.has("impact")) {
         const Node impact = node.at("impact");
         impact.requireObject();
@@ -232,7 +233,7 @@ OrderedJson pieceToJson(const MusicPiece& piece) {
 }
 
 /// `timing` is what the cut uses unless it says otherwise: the project's.
-Cut readCut(const Node& node, const fs::path& baseDir, const CutTiming& timing) {
+Cut readCut(const Node& node, const fs::path& baseDir, const CutTiming& timing, bool speedMutes) {
     node.requireObject();
     Cut cut;
     cut.timing = timing;
@@ -256,7 +257,7 @@ Cut readCut(const Node& node, const fs::path& baseDir, const CutTiming& timing) 
     cut.id = readId(node);
     cut.name = node.string("name", cut.id);
     cut.handEdited = node.boolean("hand_edited", false);
-    node.each("clips", [&](const Node& item) { cut.clips.push_back(readClip(item)); });
+    node.each("clips", [&](const Node& item) { cut.clips.push_back(readClip(item, speedMutes)); });
     node.each("overlays", [&](const Node& item) { cut.overlays.push_back(readOverlay(item, baseDir)); });
     node.each("sound_effects", [&](const Node& item) {
         item.requireObject();
@@ -457,7 +458,7 @@ Project readProject(const Node& root, const fs::path& baseDir) {
         sound.file = resolvePath(file, baseDir);
         project.sounds.push_back(std::move(sound));
     });
-    root.each("cuts", [&](const Node& item) { project.cuts.push_back(readCut(item, baseDir, project.timing())); });
+    root.each("cuts", [&](const Node& item) { project.cuts.push_back(readCut(item, baseDir, project.timing(), project.mode != ProjectMode::DevLog)); });
     // Several cuts: each has its own timing, and the project's fields are the first cut's.
     if (project.cuts.size() > 1) project.useTiming(project.cuts.front().timing);
     else if (!project.cuts.empty()) project.cuts.front().timing = {};  // one cut: the project's own are used

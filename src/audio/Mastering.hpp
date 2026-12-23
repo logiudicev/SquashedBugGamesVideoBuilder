@@ -20,6 +20,24 @@ struct LoudnessReport {
 /// Returns false for silence.
 [[nodiscard]] bool measureLoudness(std::span<const float> stereo, double& lufs, double& truePeakDb);
 
+/// Integrated loudness of a long sound, fed piece by piece: the same figure
+/// measureLoudness gives for the whole of it, without holding the sound in
+/// memory and without the search for true peaks (which takes most of the time).
+class LoudnessMeter {
+public:
+    LoudnessMeter();
+    ~LoudnessMeter();
+    LoudnessMeter(const LoudnessMeter&) = delete;
+    LoudnessMeter& operator=(const LoudnessMeter&) = delete;
+    /// More of the sound: interleaved 48 kHz stereo.
+    void add(std::span<const float> stereo);
+    /// The loudness of everything added so far. False for silence, or nothing.
+    [[nodiscard]] bool loudness(double& lufs) const;
+
+private:
+    void* state_ = nullptr;
+};
+
 /// Normalizes to `targetLufs` and limits to `ceilingDbtp`, in place.
 /// Streaming platforms play at about -14 LUFS; -1 dBTP leaves room for
 /// their re-encoding.

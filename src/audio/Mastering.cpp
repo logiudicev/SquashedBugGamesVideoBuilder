@@ -39,6 +39,25 @@ bool measureLoudness(std::span<const float> stereo, double& lufs, double& truePe
     return true;
 }
 
+LoudnessMeter::LoudnessMeter() : state_(ebur128_init(2, kRate, EBUR128_MODE_I)) {}
+
+LoudnessMeter::~LoudnessMeter() {
+    auto* state = static_cast<ebur128_state*>(state_);
+    if (state) ebur128_destroy(&state);
+}
+
+void LoudnessMeter::add(std::span<const float> stereo) {
+    if (state_ && stereo.size() >= 2) ebur128_add_frames_float(static_cast<ebur128_state*>(state_), stereo.data(), stereo.size() / 2);
+}
+
+bool LoudnessMeter::loudness(double& lufs) const {
+    lufs = -200.0;
+    double loudness = 0;
+    if (!state_ || ebur128_loudness_global(static_cast<ebur128_state*>(state_), &loudness) != EBUR128_SUCCESS || !std::isfinite(loudness)) return false;
+    lufs = loudness;
+    return true;
+}
+
 double limit(std::vector<float>& stereo, float ceiling) {
     const std::size_t frames = stereo.size() / 2;
     if (frames == 0) return 0.0;
