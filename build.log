@@ -1,0 +1,142 @@
+[1/142] Building CXX object CMakeFiles/tbr_core.dir/src/core/CubeLut.cpp.o
+[2/142] Building CXX object CMakeFiles/tbr_core.dir/src/core/Captions.cpp.o
+[3/142] Building CXX object CMakeFiles/tbr_core.dir/src/core/ProcessPriority.cpp.o
+[4/142] Building CXX object CMakeFiles/tbr_core.dir/src/core/FolderListing.cpp.o
+[5/142] Building CXX object CMakeFiles/tbr_core.dir/src/core/FramingMath.cpp.o
+[6/142] Building CXX object CMakeFiles/tbr_core.dir/src/core/Log.cpp.o
+[7/142] Building CXX object CMakeFiles/tbr_core.dir/src/core/EditSession.cpp.o
+[8/142] Building CXX object CMakeFiles/tbr_core.dir/src/core/BrandConfig.cpp.o
+[9/142] Building CXX object CMakeFiles/tbr_core.dir/src/core/OutputPreset.cpp.o
+[10/142] Building CXX object CMakeFiles/tbr_core.dir/src/core/SafeFile.cpp.o
+[11/142] Building CXX object CMakeFiles/tbr_core.dir/src/core/ExportReport.cpp.o
+[12/142] Building CXX object CMakeFiles/tbr_core.dir/src/core/Relink.cpp.o
+[13/142] Building CXX object CMakeFiles/tbr_core.dir/src/core/CrashLog.cpp.o
+[14/142] Building CXX object CMakeFiles/tbr_core.dir/src/core/TimelineView.cpp.o
+[15/142] Building CXX object CMakeFiles/tbr_core.dir/src/core/SpeedRamp.cpp.o
+[16/142] Building CXX object CMakeFiles/tbr_core.dir/src/core/Preferences.cpp.o
+[17/142] Building CXX object CMakeFiles/tbr_core.dir/src/core/SpotlightText.cpp.o
+[18/142] Building CXX object CMakeFiles/tbr_core.dir/src/core/VideoDescription.cpp.o
+[19/142] Building CXX object CMakeFiles/tbr_media.dir/src/media/AudioReader.cpp.o
+[20/142] Building CXX object CMakeFiles/tbr_core.dir/src/core/SafeZones.cpp.o
+[21/142] Building CXX object CMakeFiles/tbr_media.dir/src/media/CoverUp.cpp.o
+[22/142] Building CXX object CMakeFiles/tbr_media.dir/src/media/FFmpeg.cpp.o
+[23/142] Building CXX object CMakeFiles/tbr_media.dir/src/media/Image.cpp.o
+[24/142] Building CXX object CMakeFiles/tbr_media.dir/src/media/AlphaMovie.cpp.o
+[25/142] Building CXX object CMakeFiles/tbr_media.dir/src/media/ImageFile.cpp.o
+[26/142] Building CXX object CMakeFiles/tbr_media.dir/src/media/MovieWriter.cpp.o
+[27/142] Building CXX object CMakeFiles/tbr_media.dir/src/media/MediaInfo.cpp.o
+[28/142] Building CXX object CMakeFiles/tbr_media.dir/src/media/QrCode.cpp.o
+[29/142] Building CXX object CMakeFiles/tbr_media.dir/src/media/TestPattern.cpp.o
+[30/142] Building CXX object CMakeFiles/tbr_core.dir/src/core/Project.cpp.o
+[31/142] Linking CXX static library libtbr_core.a
+[32/142] Building CXX object CMakeFiles/tbr_media.dir/src/media/Transcode.cpp.o
+[33/142] Building CXX object CMakeFiles/tbr_media.dir/src/media/VideoReader.cpp.o
+[34/142] Building CXX object CMakeFiles/tbr_graphics.dir/src/graphics/TextRaster.cpp.o
+[35/142] Building CXX object CMakeFiles/tbr_audio.dir/src/audio/AudioOutput.cpp.o
+[36/142] Building CXX object CMakeFiles/tbr_graphics.dir/src/graphics/BoxArt.cpp.o
+[37/142] Building CXX object CMakeFiles/tbr_imgui_sdl3.dir/third_party/imgui_backends/imgui_impl_sdl3.cpp.o
+[38/142] Linking CXX static library libtbr_imgui_sdl3.a
+[39/142] Building CXX object CMakeFiles/tbr_audio.dir/src/audio/Mastering.cpp.o
+[40/142] Building CXX object CMakeFiles/tbr_audio.dir/src/audio/SfxSynth.cpp.o
+[41/142] Building CXX object CMakeFiles/tbr_qrcodegen.dir/third_party/qrcodegen/qrcodegen.cpp.o
+[42/142] Linking CXX static library libtbr_qrcodegen.a
+[43/142] Linking CXX static library libtbr_media.a
+[44/142] Linking CXX static library libtbr_graphics.a
+[45/142] Building CXX object CMakeFiles/tbr_analysis.dir/src/analysis/BeatTracker.cpp.o
+[46/142] Building CXX object CMakeFiles/tbr_miniaudio.dir/src/thirdparty/miniaudio_impl.cpp.o
+[47/142] Linking CXX static library libtbr_miniaudio.a
+[48/142] Linking CXX static library libtbr_audio.a
+[49/142] Building CXX object CMakeFiles/tbr_analysis.dir/src/analysis/HudDetect.cpp.o
+[50/142] Building CXX object CMakeFiles/tbr_autoedit.dir/src/editor/AutoEditJob.cpp.o
+[51/142] Building CXX object CMakeFiles/tbr_analysis.dir/src/analysis/FootageAnalysis.cpp.o
+[52/142] Linking CXX static library libtbr_analysis.a
+[53/142] Building CXX object CMakeFiles/tbr_autoedit.dir/src/editor/MusicPlan.cpp.o
+[54/142] Building CXX object CMakeFiles/tbr_autoedit.dir/src/editor/AutoEditor.cpp.o
+[55/142] Building CXX object CMakeFiles/tbr_autoedit.dir/src/editor/SoundPicture.cpp.o
+[56/142] Building CXX object CMakeFiles/tbr_autoedit.dir/src/editor/SpotlightEditor.cpp.o
+[57/142] Building CXX object CMakeFiles/tbr_autoedit.dir/src/editor/Transcriber.cpp.o
+[58/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_audio_output.cpp.o
+[59/142] Building CXX object CMakeFiles/tbr_autoedit.dir/src/editor/DevLogEditor.cpp.o
+[60/142] Linking CXX static library libtbr_autoedit.a
+[61/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_safe_file.cpp.o
+[62/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_beat_tracker.cpp.o
+[63/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_timeline_edits.cpp.o
+[64/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_auto_editor.cpp.o
+[65/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_box_art.cpp.o
+[66/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_cover_up.cpp.o
+[67/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_brand_config.cpp.o
+[68/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_cube_lut.cpp.o
+[69/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_footage_analysis.cpp.o
+[70/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_edit_session.cpp.o
+[71/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_export_report.cpp.o
+[72/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_frame_conform.cpp.o
+[73/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_framing.cpp.o
+[74/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_hud_detect.cpp.o
+[75/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_wav_reading.cpp.o
+[76/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_media.cpp.o
+[77/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_qrcode.cpp.o
+[78/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_music_plan.cpp.o
+[79/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_alpha_movie.cpp.o
+[80/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_sound_picture.cpp.o
+[81/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_output_preset.cpp.o
+[82/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_spotlight_editor.cpp.o
+[83/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_project.cpp.o
+[84/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_devlog_editor.cpp.o
+[85/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_spotlight_text.cpp.o
+[86/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_captions.cpp.o
+[87/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_preferences.cpp.o
+[88/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_folder_listing.cpp.o
+[89/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_timeline_view.cpp.o
+[90/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_relink.cpp.o
+[91/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_safe_zones.cpp.o
+[92/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_formats_and_sounds.cpp.o
+[93/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_sound_design.cpp.o
+[94/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_speed_ramp.cpp.o
+[95/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_text_motion.cpp.o
+[96/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_text.cpp.o
+[97/142] Shader fs_blur (glsl)
+[98/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_time.cpp.o
+[99/142] Building CXX object CMakeFiles/tbr_tests.dir/tests/test_log.cpp.o
+[100/142] Shader fs_copy (glsl)
+[101/142] Shader fs_blur (spv)
+[102/142] Shader fs_image (glsl)
+[103/142] Shader fs_copy (spv)
+[104/142] Shader fs_output (glsl)
+[105/142] Shader fs_output (spv)
+[106/142] Shader fs_image (spv)
+[107/142] Shader fs_text (glsl)
+[108/142] Shader vs_quad (glsl)
+[109/142] Shader vs_quad (spv)
+[110/142] Shader fs_text (spv)
+[111/142] Shader fs_imgui (glsl)
+[112/142] Building CXX object CMakeFiles/tbr_render.dir/src/render/Compositor.cpp.o
+[113/142] Building CXX object CMakeFiles/tbr_render.dir/src/render/GpuDevice.cpp.o
+[114/142] Building CXX object CMakeFiles/tbr_render.dir/src/render/PreviewSound.cpp.o
+[115/142] Shader fs_imgui (spv)
+[116/142] Shader vs_imgui (glsl)
+[117/142] Shader vs_imgui (spv)
+[118/142] Linking CXX executable bin/tbr_tests
+[119/142] Building CXX object CMakeFiles/tbr_studio.dir/src/app/Doctor.cpp.o
+[120/142] Building CXX object CMakeFiles/tbr_render.dir/src/render/ProjectRenderer.cpp.o
+[121/142] Linking CXX static library libtbr_render.a
+[122/142] Building CXX object CMakeFiles/tbr_studio.dir/src/app/SoundPictures.cpp.o
+[123/142] Building CXX object CMakeFiles/tbr_studio.dir/src/app/DevLogPanel.cpp.o
+[124/142] Building CXX object CMakeFiles/tbr_studio.dir/src/app/SpotlightPanel.cpp.o
+[125/142] Building CXX object CMakeFiles/tbr_studio.dir/src/app/Editor.cpp.o
+[126/142] Building CXX object CMakeFiles/tbr_studio.dir/src/app/SpeechModel.cpp.o
+[127/142] Building CXX object CMakeFiles/tbr_studio.dir/src/app/FileBrowser.cpp.o
+[128/142] Building CXX object CMakeFiles/tbr_studio.dir/src/app/ExportQueue.cpp.o
+[129/142] Building CXX object CMakeFiles/tbr_studio.dir/src/app/MakeAll.cpp.o
+[130/142] Building CXX object CMakeFiles/tbr_studio.dir/src/platform/Resources.cpp.o
+[131/142] Building CXX object CMakeFiles/tbr_studio.dir/src/app/StudioApp.cpp.o
+[132/142] Building CXX object CMakeFiles/tbr_studio.dir/src/ui/ImGuiBgfx.cpp.o
+[133/142] Building CXX object CMakeFiles/tbr_studio.dir/src/app/main.cpp.o
+[134/142] Linking CXX executable bin/tbr_studio
+[135/142] Building CXX object CMakeFiles/tbr_gpu_tests.dir/tests/gpu/test_compositor.cpp.o
+[136/142] Building CXX object CMakeFiles/tbr_gpu_tests.dir/src/app/ExportQueue.cpp.o
+[137/142] Building CXX object CMakeFiles/tbr_gpu_tests.dir/src/app/MakeAll.cpp.o
+[138/142] Building CXX object CMakeFiles/tbr_gpu_tests.dir/tests/gpu/test_make_all.cpp.o
+[139/142] Building CXX object CMakeFiles/tbr_gpu_tests.dir/tests/gpu/test_export_queue.cpp.o
+[140/142] Building CXX object CMakeFiles/tbr_gpu_tests.dir/tests/gpu/test_preview_sound.cpp.o
+[141/142] Building CXX object CMakeFiles/tbr_gpu_tests.dir/tests/gpu/test_project_renderer.cpp.o
+[142/142] Linking CXX executable bin/tbr_gpu_tests

@@ -326,15 +326,20 @@ The short way:
    open the **Auto Edit** tab. The first time, each capture is watched once (roughly a tenth of its playing
    time); after that it is instant.
 3. Press **Space** to watch it. Not quite right? **Another version** keeps the rhythm
-   and changes the shots; **Ctrl+Z** brings the previous one back. Tick **Lock** on
-   the shots you like and they stay through every further version.
+   and changes the shots; **Ctrl+Z** brings the previous one back. Select a shot you
+   like and tick **Keep this shot** (top of the Inspector): it stays through every
+   further version. A shot you change by hand is kept by itself, and shows an amber
+   top edge on the timeline.
    A moment that has to be in it, or a stretch that must never be (a bug, a spoiler)?
    Press **Mark footage...**, play the capture, mark the part with **I** and **O**, then
    press **M** (must use) or **N** (never use) and **Generate again**. Striped parts are
    what the program skips as still or dark; **A** (allow) lets the edit use them.
 4. In **Export**, tick the formats and press **Export**. Files are written in the
    background as `<prefix>_<project>_<cut>_<format>_<fps>fps_v01.mp4` and never overwrite
-   each other.
+   each other, also when a second export is started before the first is written.
+   An export is refused, with the file's name, if footage, music, a voice-over, a
+   sound or a picture it needs has been moved; anything else it had to leave out is
+   shown with the finished export.
 
 **Several cuts of one project** (a 60 s trailer, a 20 s teaser and a 15 s loop for
 social posts): open the cut list at the right of the timeline buttons and choose
@@ -473,8 +478,10 @@ Adjusting by hand:
   has no clear drop, play the edit, stop where the music kicks in, and click **Set at
   the playhead** in Auto Edit; **Find it for me** hands the choice back. On the command
   line: `autoedit --drop 62.5` (seconds into the song). The edit
-  is made again by itself when a setting changes (unless you locked or placed
-  clips by hand; then press **Generate again**). These settings are saved with
+  is made again by itself when a setting changes (unless you kept or placed
+  clips by hand; the program then says so, and **Generate again** applies the
+  setting around them; on the simple screen the button is **Make it again**, and
+  **Let go of my changes** hands every shot back). These settings are saved with
   the project, so a new project starts from the defaults.
 - If health bars or timers are being mistaken for action, set **Not action** in Auto Edit
   (bars or corners), or mark the exact spots: click a shot, press **Draw areas...** under
@@ -503,7 +510,10 @@ tbr_studio autoedit trailer.tbrproj --profile trailer
 ```
 
 `--cut Loop --profile loop --length 15` makes (or remakes) a cut of that name or id
-beside the others, and `render --cut <id>` renders it.
+beside the others, and `render --cut <id>` renders it. What you ask for (the kind,
+`--length`, `--bpm`, `--bar-shift`, `--hud`, `--no-studio-card`, `--no-notice`) is saved
+with the project, so the editor shows it and makes the edit again the same way; a cut
+that exists is made again as it is when those options are left out.
 
 ```bash
 tbr_studio render trailer.tbrproj trailer_vertical.mp4 --preset 9x16-1080p
@@ -703,7 +713,8 @@ framing follow the nearest standard shape (16:9, 9:16, 1:1 or 4:5).
   around, then stops a breath before the hit; an impact lands in the middle and rings
   out wide. Impacts come in four kinds (a boom, a slam, a ring of metal, a crunch) and
   all can be heard on a phone. Bass stays in the middle, and nothing is lost on one
-  speaker. Select an effect to choose its movement yourself (**In stereo**).
+  speaker. Select an effect to choose its movement yourself (**In stereo**:
+  a whoosh can travel either way or open outward; an impact or riser is wide, or stays in the middle).
 - **The music steps aside for hits only**, by 3 dB, and is back in a fifth of a second,
   so the music after a hit (the drop above all) is at full level.
 - **Your game's blows, not its music.** Most captures have the game's own music in them,

@@ -129,6 +129,7 @@ std::string Compositor::init() {
     imageParams_ = bgfx::createUniform("u_imageParams", bgfx::UniformType::Vec4);
     imageEffect_ = bgfx::createUniform("u_imageEffect", bgfx::UniformType::Vec4);
     imageTint_ = bgfx::createUniform("u_imageTint", bgfx::UniformType::Vec4);
+    imageBounds_ = bgfx::createUniform("u_imageBounds", bgfx::UniformType::Vec4);
     blurStep_ = bgfx::createUniform("u_blurStep", bgfx::UniformType::Vec4);
     textFill_ = bgfx::createUniform("u_textFill", bgfx::UniformType::Vec4);
     textOutline_ = bgfx::createUniform("u_textOutline", bgfx::UniformType::Vec4);
@@ -168,6 +169,7 @@ void Compositor::shutdown() {
     release(imageParams_);
     release(imageEffect_);
     release(imageTint_);
+    release(imageBounds_);
     release(blurStep_);
     release(textFill_);
     release(textOutline_);
@@ -319,8 +321,12 @@ void Compositor::drawImage(const GpuImage& image, RectF source, RectF target, Im
     const float effects[4] = {effect.motionX / iw, effect.motionY / ih, glitch, effect.glitchSeed};
     bgfx::setUniform(imageSize_, size);
     bgfx::setUniform(imageParams_, params);
+    // Half a pixel inside the edge: the smooth filter then never blends with what lies beyond it.
+    const RectF area = effect.bounds.width > 0 && effect.bounds.height > 0 ? effect.bounds : RectF{0, 0, iw, ih};
+    const float bounds[4] = {(area.x + 0.5f) / iw, (area.y + 0.5f) / ih, (area.x + area.width - 0.5f) / iw, (area.y + area.height - 0.5f) / ih};
     bgfx::setUniform(imageEffect_, effects);
     bgfx::setUniform(imageTint_, &effect.tint.r);
+    bgfx::setUniform(imageBounds_, bounds);
     bgfx::setTexture(0, sampler_, image.texture, kClamp);  // bilinear; the shader builds the filter from it
     bgfx::setState(kBlendOver);
     bgfx::submit(view(kViewScene), imageProgram_);
@@ -346,8 +352,10 @@ void Compositor::drawBlurredBackground(const GpuImage& image, RectF source, floa
         const float noEffect[4] = {0.0f, 0.0f, 0.0f, 0.0f};
         bgfx::setUniform(imageSize_, size);
         bgfx::setUniform(imageParams_, params);
+        const float bounds[4] = {0.5f / iw, 0.5f / ih, 1.0f - 0.5f / iw, 1.0f - 0.5f / ih};
         bgfx::setUniform(imageEffect_, noEffect);
         bgfx::setUniform(imageTint_, noEffect);
+        bgfx::setUniform(imageBounds_, bounds);
         bgfx::setTexture(0, sampler_, image.texture, kClamp);
         bgfx::setState(kBlendReplace);
         bgfx::submit(pass, imageProgram_);

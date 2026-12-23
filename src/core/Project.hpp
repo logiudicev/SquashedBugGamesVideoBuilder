@@ -195,13 +195,20 @@ struct Clip {
     double speed = 1.0;              ///< Source seconds per timeline second.
     double gameAudioGainDb = -12.0;  ///< The capture's own sound under the music.
     bool gameAudioMuted = false;
+    /// The clip's own sound was heard until its speed or slow motion muted it
+    /// (it cannot follow another speed), so it is given back when the clip
+    /// plays at normal speed again. Never set by a mute the user chose.
+    bool mutedForSpeed = false;
     bool locked = false;             ///< Kept as is when the automatic editor re-rolls.
     Transition transition;           ///< How this clip arrives from the one before.
     SpeedRamp ramp;                  ///< Optional slow motion inside the clip.
     ImpactFrame impact;              ///< Optional freeze on a hit inside the clip.
     /// Where the blow of this shot is heard, in frames from its start; -1
     /// when not known. With Project::gameHitsOnly the capture's own sound
-    /// opens up around it and stays low elsewhere.
+    /// opens up around it and stays low elsewhere. It may lie past the
+    /// clip's end, or before its start (see hitPlace), when a trim left it
+    /// outside: the clip then stays low throughout, and the blow is found
+    /// again if the clip is made to reach it.
     std::int64_t hitFrame = -1;
     /// Framing per output shape, keyed "16:9", "9:16", "1:1", "4:5". A shape
     /// without an entry uses the default: Fill, centered.
@@ -281,6 +288,21 @@ enum class SfxMotion {
 
 /// The sound that goes with a transition, and how loud (dB), when one does:
 /// a whoosh for movement, an impact for flashes and hits.
+/// The place of a clip's blow in frames from the clip's start, negative when
+/// it lies before the start; nothing when Clip::hitFrame says it is not
+/// known. (-1 means not known, so a blow k frames before the start is kept
+/// as -1 - k.)
+[[nodiscard]] inline std::optional<std::int64_t> hitPlace(std::int64_t hitFrame) {
+    if (hitFrame == -1) return std::nullopt;
+    return hitFrame >= 0 ? hitFrame : hitFrame + 1;
+}
+/// Clip::hitFrame for a blow at `place` frames from the clip's start.
+[[nodiscard]] inline std::int64_t hitFrameAt(std::int64_t place) {
+    constexpr std::int64_t kFarthest = 5'000'000;  // within what a project file may hold
+    place = place < -kFarthest ? -kFarthest : place > kFarthest ? kFarthest : place;
+    return place >= 0 ? place : place - 1;
+}
+
 /// Level of the impact that lands with an impact frame.
 inline constexpr double kImpactFrameGainDb = -4.0;
 

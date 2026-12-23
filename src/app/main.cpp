@@ -503,6 +503,31 @@ int main(int argc, char** argv) {
             return 1;
         }
         tbr::editor::AutoEditJobOptions job;
+        // What is not said on the command line is as the project has it: a cut
+        // that exists is made again as the kind it is, at its tempo, with its
+        // cards. (A new cut, and a project with no edit yet, start from the defaults.)
+        const auto given = [&](const char* option) { return autoCommand->get_option(option)->count() > 0; };
+        bool existing = autoCut.empty();
+        if (!autoCut.empty()) {
+            const auto& cuts = session.project().cuts;
+            const auto found = std::find_if(cuts.begin(), cuts.end(), [&](const tbr::Cut& c) { return c.id == autoCut || c.name == autoCut; });
+            if (found != cuts.end()) {
+                session.selectCut(static_cast<std::size_t>(found - cuts.begin()));
+                existing = true;
+            }
+        }
+        const tbr::EditChoices stored = session.project().edit;
+        if (existing && !session.cut().clips.empty()) {
+            if (!given("--profile")) {
+                autoProfileText = stored.kind == 0 ? "teaser" : stored.kind == 2 ? "loop" : "trailer";
+                if (!given("--length")) autoLength = stored.seconds;
+            }
+            if (!given("--bpm")) autoBpm = stored.bpm;
+            if (!given("--bar-shift")) autoBarShift = stored.barShift;
+            if (!given("--hud")) autoHud = stored.ignoreHud == 1 ? "bars" : stored.ignoreHud == 2 ? "corners" : "none";
+            autoNoCard = autoNoCard || !stored.studioCard;
+            autoNoNotice = autoNoNotice || !stored.notice;
+        }
         int autoKind = 1;
         if (autoProfileText == "teaser") {
             job.profile = tbr::editor::PacingProfile::Teaser;
@@ -525,8 +550,17 @@ int main(int argc, char** argv) {
                 return 1;
             }
         }
-        if (autoDrop >= 0.0 || autoImpacts >= 0 || autoNoHook || autoOpening >= 0 || !autoHookText.empty()) {
+        {
+            // The kind and length are the project's own, so the editor shows
+            // what was made and makes it again as the same kind.
             tbr::EditChoices choices = session.project().edit;
+            choices.kind = autoKind;
+            choices.seconds = autoLength;
+            choices.bpm = autoBpm;
+            choices.barShift = autoBarShift;
+            choices.ignoreHud = autoHud == "bars" ? 1 : autoHud == "corners" ? 2 : 0;
+            if (autoNoCard) choices.studioCard = false;
+            if (autoNoNotice) choices.notice = false;
             if (autoNoHook) choices.hook = false;
             if (autoOpening >= 0) choices.opening = autoOpening;
             if (!autoHookText.empty()) choices.hookText = autoHookText;

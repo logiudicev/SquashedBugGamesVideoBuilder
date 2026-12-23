@@ -247,6 +247,7 @@ private:
         std::vector<ProjectSource> sourcesAtStart;
         std::filesystem::path musicAtStart;
         std::vector<Clip> clipsAtStart;
+        std::string cutId;  // the cut the edit is for
         ProjectMode modeAtStart = ProjectMode::Trailer;
         Spotlight spotlightAtStart;
         DevLog devlogAtStart;
@@ -276,6 +277,7 @@ private:
     std::string autoHookText_;        // words over the first two seconds
     int autoOpening_ = 0;             // 0 to 2: which of the strongest moments opens the edit
     std::vector<int> openingsQueued_; // openings still to be made as cuts of their own
+    bool openingsMaking_ = false;     // "Make all three openings" is under way
     double autoDrop_ = -1.0;          // seconds into the music; below zero: found by the program
     std::int64_t autoDropFrame_ = -1; // where the last edit put the drop; -1 none or not known
     std::vector<std::filesystem::path> hudLookedIn_;  // captures already searched for a HUD
@@ -284,6 +286,9 @@ private:
     std::uint64_t choicesChangedTicks_ = 0;
     EditChoices choicesShown_;  // what the controls above held when last compared with the project
     [[nodiscard]] EditChoices shownChoices() const;
+    void clearSelection();  // nothing on the timeline is selected
+    /// Why a changed setting did not remake the edit, and what will.
+    [[nodiscard]] std::string heldMessage() const;
     void forgetProjectState();  // another project is coming: nothing of this one may linger
     void startNewProject();
     std::vector<std::string> autoNotes_;

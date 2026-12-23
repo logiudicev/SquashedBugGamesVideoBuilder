@@ -33,6 +33,9 @@ public:
     /// Writes "<file>.autosave" if there are unsaved changes since the last
     /// autosave. Does nothing for a project that has never been saved.
     [[nodiscard]] std::optional<std::string> autosave();
+    /// Removes the automatic backup beside the project file: the changes it
+    /// holds were let go on purpose, and must not be offered again.
+    void discardAutosave();
     /// For a project that has never been saved (no file yet): writes it to
     /// `backup` if it has changed since the last backup, so a crash does not
     /// lose it. Does nothing for a project with a file (autosave() covers it).
@@ -112,6 +115,10 @@ public:
     bool setClipAudio(const std::string& clipId, double gainDb, bool muted, bool coalesce = false);
     bool setClipSpeed(const std::string& clipId, double speed, bool coalesce = false);
     bool setClipLocked(const std::string& clipId, bool locked);
+    /// Hands every shot of the cut back to the automatic edit: none is locked,
+    /// and the cut no longer counts as changed by hand. The shots stay as
+    /// they are until the edit is made again. False if there was nothing to hand back.
+    bool releaseClips();
     /// Sets the clip's speed ramp. A ramped clip's own sound is muted, since it cannot follow the picture.
     bool setClipRamp(const std::string& clipId, const SpeedRamp& ramp, bool coalesce = false);
     /// A freeze on a hit inside the clip; `impact.enabled` false takes it away.

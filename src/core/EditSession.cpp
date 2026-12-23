@@ -100,6 +100,13 @@ std::optional<std::string> EditSession::saveAs(const fs::path& file) {
     return std::nullopt;
 }
 
+void EditSession::discardAutosave() {
+    if (file_.empty()) return;
+    std::error_code ec;
+    fs::remove(autosavePath(file_), ec);
+    autosavedRevision_ = revision_;
+}
+
 std::optional<std::string> EditSession::autosave() {
     if (file_.empty() || revision_ == autosavedRevision_ || !modified()) return std::nullopt;
     // Paths in the autosave are relative to the same folder as the project,
@@ -329,12 +336,16 @@ void EditSession::carryAlong(const Cut& before, bool reordered) {
     }
     cut.overlays = before.overlays;
     for (Overlay& overlay : cut.overlays) {
-        const bool whole = overlay.timelineFrame == 0 && overlay.endFrame() >= oldBody;  // a progress bar, captions
+        const bool whole = overlay.timelineFrame == 0 && overlay.endFrame() >= oldBody;  // captions, a watermark
         const bool inside = overlay.endFrame() <= oldBody;
+        // A progress bar or captions that ended with the last shot still do.
+        const bool toTheEnd = overlay.endFrame() == oldBody && (overlay.kind == OverlayKind::ProgressBar || overlay.kind == OverlayKind::Captions);
         // What opens the video still opens it.
         if (overlay.timelineFrame > 0) overlay.timelineFrame = moved(overlay.timelineFrame, gone);
         if (body <= 0) continue;
-        if (whole) overlay.durationFrames = body;
+        // What covered all the shots still does, and reaches as far past them as it did.
+        if (whole) overlay.durationFrames = std::max<std::int64_t>(overlay.durationFrames + body - oldBody, 1);
+        else if (toTheEnd && body > overlay.timelineFrame) overlay.durationFrames = body - overlay.timelineFrame;
         else if (inside && overlay.endFrame() > body) {
             overlay.timelineFrame = std::min(overlay.timelineFrame, body - 1);
             overlay.durationFrames = std::max<std::int64_t>(body - overlay.timelineFrame, 1);
@@ -393,9 +404,10 @@ void EditSession::carryAlong(const Cut& before, bool reordered) {
         const std::int64_t start = places[clip.id].start;
         const auto old = std::find_if(before.clips.begin(), before.clips.end(), [&](const Clip& c) { return c.id == clip.id; });
         if (old == before.clips.end()) continue;
-        const bool talking = clip.source == recording->id;
+        // Only a shot that plays the recording as it was spoken has its voice: not a card held on one picture.
+        const bool talking = clip.source == recording->id && clip.speed == 1.0 && !clip.ramp.enabled && old->speed == 1.0;
         // A shot of the recording that starts later in it has lost its first words.
-        const std::int64_t head = talking && clip.speed == 1.0 ? rate.indexAt(rate.snapNearest(clip.sourceIn - old->sourceIn + rate.timeOf(1000000))) - 1000000 : 0;
+        const std::int64_t head = talking ? rate.indexAt(rate.snapNearest(clip.sourceIn - old->sourceIn + rate.timeOf(1000000))) - 1000000 : 0;
         const std::int64_t from = old->timelineFrame + head, to = from + clip.durationFrames;
         const std::int64_t inFrom = std::clamp(from, old->timelineFrame, old->endFrame()), inTo = std::clamp(to, old->timelineFrame, old->endFrame());
         // What the shot shows beyond its old ends is heard from the recording itself.
@@ -589,8 +601,50 @@ bool EditSession::trimClip(const std::string& clipId, Time sourceIn, std::int64_
     clip->durationFrames = durationFrames;
     // Measured from where the drag began, so that a shot made shorter than
     // its hit and longer again in one go gets its sound back.
-    carryAlong(cutBeforeGesture(), false);
-    keepAsOwn(*findClip(clipId));
+    const Cut& before = cutBeforeGesture();
+    carryAlong(before, false);
+    clip = findClip(clipId);
+    if (const auto was = std::find_if(before.clips.begin(), before.clips.end(), [&](const Clip& c) { return c.id == clipId; }); was != before.clips.end()) {
+        // The blow is a moment of the footage: starting later in it brings the
+        // blow sooner in the shot, and the freeze and its boom with it.
+        const Rate rate = project_.frameRate;
+        const std::int64_t later = clip->speed == 1.0 && !clip->ramp.enabled
+                                       ? rate.indexAt(rate.snapNearest(sourceIn - was->sourceIn + rate.timeOf(1000000))) - 1000000 : 0;
+        // (Before the new start, or past the end, it is kept all the same: the
+        // shot's sound then stays low, and the blow is there again if the shot is made to reach it.)
+        if (const std::optional<std::int64_t> place = hitPlace(was->hitFrame)) clip->hitFrame = hitFrameAt(*place - later);
+        clip->impact = was->impact;
+        if (was->impact.enabled) {
+            clip->impact.atFrame = was->impact.atFrame - later;
+            // A freeze that is no longer in the shot is gone, not waiting to come back without its sound.
+            if (clip->impact.atFrame < 0 || clip->impact.atFrame >= durationFrames) clip->impact = {};
+            const std::int64_t boomWas = was->timelineFrame + was->impact.atFrame;
+            const auto boom = std::find_if(before.soundEffects.begin(), before.soundEffects.end(),
+                                           [&](const SoundEffect& e) { return !e.locked && e.kind == SfxKind::Impact && e.timelineFrame == boomWas; });
+            if (boom != before.soundEffects.end()) {
+                // Put where it belongs now, in the place it had in the list (a drag back gives the cut exactly as it was).
+                std::vector<SoundEffect>& effects = editCut().soundEffects;
+                std::erase_if(effects, [&](const SoundEffect& e) { return e.id == boom->id; });
+                if (clip->impact.enabled) {
+                    std::int64_t start = 0;
+                    for (const Clip& each : editCut().clips) {
+                        if (each.id == clipId) break;
+                        start += each.durationFrames;
+                    }
+                    SoundEffect moved = *boom;
+                    moved.timelineFrame = start + clip->impact.atFrame;
+                    // After the last effect that came before it in the cut as it was.
+                    auto place = effects.begin();
+                    for (auto earlier = before.soundEffects.begin(); earlier != boom; ++earlier) {
+                        const auto kept = std::find_if(effects.begin(), effects.end(), [&](const SoundEffect& e) { return e.id == earlier->id; });
+                        if (kept != effects.end()) place = std::max(place, kept + 1);
+                    }
+                    effects.insert(place, std::move(moved));
+                }
+            }
+        }
+    }
+    keepAsOwn(*clip);
     return commit();
 }
 
@@ -607,6 +661,7 @@ bool EditSession::setClipAudio(const std::string& clipId, double gainDb, bool mu
     begin("Change clip sound", coalesce, clipId);
     Clip* clip = findClip(clipId);
     clip->gameAudioGainDb = gainDb;
+    if (clip->gameAudioMuted != muted) clip->mutedForSpeed = false;  // the user's own choice from here on
     clip->gameAudioMuted = muted;
     keepAsOwn(*clip);
     return commit();
@@ -615,9 +670,18 @@ bool EditSession::setClipAudio(const std::string& clipId, double gainDb, bool mu
 bool EditSession::setClipSpeed(const std::string& clipId, double speed, bool coalesce) {
     if (!findClip(clipId)) return false;
     begin("Change clip speed", coalesce, clipId);
-    findClip(clipId)->speed = speed;
-    // Its own sound cannot follow another speed: a hit would be heard away from where it is seen.
-    if (std::fabs(speed - 1.0) > 0.03) findClip(clipId)->gameAudioMuted = true;
+    Clip* clip = findClip(clipId);
+    clip->speed = speed;
+    // Its own sound cannot follow another speed: a hit would be heard away
+    // from where it is seen. Back at normal speed it is heard again, if the
+    // speed is what muted it (not the user, and not a dev log's voice shot).
+    if (std::fabs(speed - 1.0) > 0.03) {
+        if (!clip->gameAudioMuted) clip->mutedForSpeed = true;
+        clip->gameAudioMuted = true;
+    } else if (clip->mutedForSpeed && !clip->ramp.enabled) {
+        clip->gameAudioMuted = false;
+        clip->mutedForSpeed = false;
+    }
     keepAsOwn(*findClip(clipId));
     return commit();
 }
@@ -626,10 +690,17 @@ bool EditSession::setClipRamp(const std::string& clipId, const SpeedRamp& ramp, 
     if (!findClip(clipId)) return false;
     begin("Change speed ramp", coalesce, clipId);
     Clip* clip = findClip(clipId);
-    const bool wasRamped = clip->ramp.enabled;
+    // The shot is muted for the ramp, and heard again when the ramp goes, but
+    // only if the ramp (or the speed) is what muted it: a mute the user
+    // chose, or a dev log's (whose voice is a sound of its own), stays.
     clip->ramp = ramp;
-    if (ramp.enabled) clip->gameAudioMuted = true;
-    else if (wasRamped && std::fabs(clip->speed - 1.0) <= 0.03) clip->gameAudioMuted = false;  // it was muted for the ramp
+    if (ramp.enabled) {
+        if (!clip->gameAudioMuted) clip->mutedForSpeed = true;
+        clip->gameAudioMuted = true;
+    } else if (clip->mutedForSpeed && std::fabs(clip->speed - 1.0) <= 0.03) {
+        clip->gameAudioMuted = false;
+        clip->mutedForSpeed = false;
+    }
     keepAsOwn(*clip);
     return commit();
 }
@@ -663,6 +734,15 @@ bool EditSession::setClipLocked(const std::string& clipId, bool locked) {
     if (!findClip(clipId)) return false;
     begin(locked ? "Lock clip" : "Unlock clip", false);
     findClip(clipId)->locked = locked;
+    return commit();
+}
+
+bool EditSession::releaseClips() {
+    Cut& cut = editCut();
+    if (!cut.handEdited && std::none_of(cut.clips.begin(), cut.clips.end(), [](const Clip& clip) { return clip.locked; })) return false;
+    begin("Hand the shots back", false);
+    for (Clip& clip : editCut().clips) clip.locked = false;
+    editCut().handEdited = false;
     return commit();
 }
 
@@ -705,7 +785,7 @@ std::string EditSession::addPictureOverlay(const fs::path& file, std::int64_t ti
     overlay.id = freshId("picture");
     overlay.locked = true;  // made by hand: a new edit keeps it
     overlay.kind = OverlayKind::Picture;
-    overlay.file = file;
+    overlay.file = absoluteFile(file);
     overlay.anchor = Anchor::Center;
     overlay.animation = TextAnimation::Fade;
     overlay.timelineFrame = timelineFrame;
@@ -720,7 +800,7 @@ std::string EditSession::addAudioClip(const fs::path& file, std::int64_t timelin
     begin("Add a sound", false);
     AudioClip clip;
     clip.id = freshId("sound");
-    clip.file = file;
+    clip.file = absoluteFile(file);  // as footage is: the same file after a save, wherever the program was started
     clip.timelineFrame = timelineFrame;
     clip.durationFrames = durationFrames;
     clip.duckDb = 12.0;  // a voice is kept well over the music

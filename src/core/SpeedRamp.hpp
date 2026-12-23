@@ -29,6 +29,12 @@ struct ImpactTiming {
 };
 [[nodiscard]] ImpactTiming impactTiming(const Clip& clip);
 
+/// The frame of the clip whose picture is on screen at clip frame `offset`
+/// when an impact frame holds it: the hit while frozen, twice as fast after
+/// it until it has caught up, `offset` itself otherwise. What follows the
+/// picture (a crop that tracks the hero) is read at this frame.
+[[nodiscard]] std::int64_t pictureFrame(const Clip& clip, std::int64_t offset);
+
 /// An impact frame of the usual length (about an eighth of a second) at
 /// `atFrame` of a clip, for a project at `framesPerSecond`.
 [[nodiscard]] ImpactFrame defaultImpact(std::int64_t atFrame, double framesPerSecond);

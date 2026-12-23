@@ -167,7 +167,9 @@ Clip readClip(const Node& node) {
         clip.ramp.slowSpeed = ramp.number("slow_speed", 0.1, 1.0, 0.4);
         clip.ramp.leadSpeed = ramp.number("lead_speed", 1.0, 4.0, 1.5);
     }
-    clip.hitFrame = node.integer("hit_frame", -1, kMaxFrames, -1);
+    clip.hitFrame = node.integer("hit_frame", -kMaxFrames, kMaxFrames, -1);
+    // (Before 0.8.1 slow motion muted a clip without a note of it: taken as the reason for such a mute.)
+    clip.mutedForSpeed = clip.gameAudioMuted && node.boolean("muted_for_speed", clip.ramp.enabled);
     if (node.has("impact")) {
         const Node impact = node.at("impact");
         impact.requireObject();
@@ -1317,10 +1319,13 @@ std::string projectToJson(const Project& given, const fs::path& baseDir) {
                                   {"slow_frames", clip.ramp.slowFrames},
                                   {"slow_speed", clip.ramp.slowSpeed},
                                   {"lead_speed", clip.ramp.leadSpeed}}}};
-            if (clip.hitFrame >= 0) item["hit_frame"] = clip.hitFrame;
+            if (clip.hitFrame != -1) item["hit_frame"] = clip.hitFrame;
             if (clip.impact.enabled) {
                 item["impact"] = {{"at_frame", clip.impact.atFrame}, {"hold_frames", clip.impact.holdFrames}, {"strength", clip.impact.strength}};
             }
+            // Said either way for a muted clip that does not play at normal
+            // speed: a file from before this was kept reads as "muted for its slow motion".
+            if (clip.gameAudioMuted && (clip.ramp.enabled || clip.speed != 1.0 || clip.mutedForSpeed)) item["muted_for_speed"] = clip.mutedForSpeed;
             OrderedJson framing = OrderedJson::object();
             for (const auto& [key, value] : clip.framing) framing[key] = framingToJson(value);
             item["framing"] = std::move(framing);

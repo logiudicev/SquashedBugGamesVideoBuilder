@@ -569,6 +569,30 @@ TEST_CASE("words that are there when the video starts are whole on its first fra
     const double settled = difference(still(hooked, 30), still(bare, 30));
     CHECK(settled > 0.5);
     CHECK(first > settled * 0.9);
+    // Small print too, which fades in when it starts later.
+    Project small = hooked;
+    small.cuts.front().overlays.front().style = "small";
+    const double smallSettled = difference(still(small, 30), still(bare, 30));
+    CHECK(smallSettled > 0.05);
+    CHECK(difference(still(small, 0), still(bare, 0)) > smallSettled * 0.9);
+    // And a picture (a watermark): whole from the first frame, fading in when it starts later.
+    media::Image white(32, 32);
+    std::fill(white.pixels.begin(), white.pixels.end(), std::uint8_t{255});
+    REQUIRE(media::savePng(white, f.dir / "mark.png").empty());
+    Project marked = bare;
+    Overlay mark;
+    mark.id = "mark";
+    mark.kind = OverlayKind::Picture;
+    mark.file = f.dir / "mark.png";
+    mark.anchor = Anchor::Center;
+    mark.durationFrames = 50;
+    marked.cuts.front().overlays.push_back(mark);
+    const double markSettled = difference(still(marked, 30), still(bare, 30));
+    CHECK(markSettled > 0.5);
+    CHECK(difference(still(marked, 0), still(bare, 0)) > markSettled * 0.9);
+    marked.cuts.front().overlays.front().timelineFrame = 20;
+    marked.cuts.front().overlays.front().durationFrames = 30;
+    CHECK(difference(still(marked, 20), still(bare, 20)) < markSettled * 0.5);
     // A callout that starts later still arrives: it is barely there on its own first frame.
     Project later = hooked;
     later.cuts.front().overlays.front().timelineFrame = 20;
@@ -578,4 +602,130 @@ TEST_CASE("words that are there when the video starts are whole on its first fra
     Project chosen = hooked;
     chosen.cuts.front().overlays.front().animation = TextAnimation::Rise;
     CHECK(difference(still(chosen, 0), still(bare, 0)) < settled * 0.5);
+}
+
+TEST_CASE("an edge trimmed off a capture stays hidden through a whip pan", "[render][transitions][trim]") {
+    Fixture f;
+    // The left 30 % is trimmed: the gray and the yellow bar are gone, the picture starts in the cyan one.
+    f.project.sources.front().trim.left = 0.30;
+    RenderOptions options = f.options("16x9-1080p");
+    options.preset.width = 480;
+    options.preset.height = 270;
+    RenderReport report;
+    // Yellow cannot be mixed from the bars that are left.
+    const auto yellow = [](const media::Image& image) {
+        int count = 0;
+        for (int y = 0; y < image.height / 2; y += 2) {
+            for (int x = 0; x < image.width; x += 2) {
+                const std::uint8_t* p = image.at(x, y);
+                count += p[0] > 120 && p[1] > 120 && p[2] < 80;
+            }
+        }
+        return count;
+    };
+    // (Not the glitch: it pulls the color channels apart, which makes yellow of green beside magenta.)
+    for (const TransitionType type : {TransitionType::Cut, TransitionType::WhipLeft, TransitionType::WhipRight, TransitionType::ZoomPunch, TransitionType::ZoomThrough}) {
+        INFO(transitionLabel(type));
+        for (std::int64_t frame = 48; frame < 72; frame += 2) {
+            media::Image out;
+            const std::string error = renderStill(twoShots(f.project, type), f.brand, options, frame, out, report);
+            INFO(error << " at frame " << frame);
+            REQUIRE(error.empty());
+            CHECK(yellow(out) == 0);
+        }
+    }
+}
+
+TEST_CASE("the studio card in a tall frame has its blurred picture behind it, not black", "[render][card]") {
+    Fixture f;
+    // A full picture for a logo, in the capture's shape: in 9:16 it is a band across the middle.
+    media::Image magenta(64, 36);
+    for (std::size_t i = 0; i < magenta.pixels.size(); i += 4) {
+        magenta.pixels[i] = 255, magenta.pixels[i + 1] = 0, magenta.pixels[i + 2] = 255, magenta.pixels[i + 3] = 255;
+    }
+    REQUIRE(media::savePng(magenta, f.dir / "logo.png").empty());
+    f.brand.studioLogo = f.dir / "logo.png";
+    Cut& cut = f.project.cuts.front();
+    cut.overlays.clear();
+    Overlay card;
+    card.id = "studio";
+    card.kind = OverlayKind::StudioCard;
+    card.timelineFrame = 0;
+    card.durationFrames = 40;
+    cut.overlays.push_back(card);
+    RenderOptions options = f.options("9x16-1080p");
+    media::Image out;
+    RenderReport report;
+    // The shot under the card is a blurred fit too: the frame's one blur must be the card's.
+    REQUIRE(renderStill(f.project, f.brand, options, 10, out, report).empty());
+    for (const int y : {120, 300, 1620, 1800}) {
+        const std::uint8_t* p = out.at(540, y);
+        INFO("row " << y << ": " << int(p[0]) << " " << int(p[1]) << " " << int(p[2]));
+        CHECK(p[0] > 40);   // magenta, darkened
+        CHECK(p[2] > 40);
+        CHECK(p[1] < 30);
+    }
+    // After the card the shot is drawn as ever.
+    media::Image after, bare;
+    REQUIRE(renderStill(f.project, f.brand, options, 50, after, report).empty());
+    cut.overlays.clear();
+    REQUIRE(renderStill(f.project, f.brand, options, 50, bare, report).empty());
+    CHECK(difference(after, bare) < 0.5);
+}
+
+TEST_CASE("a long song credit and long link labels are set smaller, not run off the frame or into each other", "[render][fit]") {
+    Fixture f;
+    f.project.music = fs::path(TBR_SOURCE_DIR) / "tests" / "data" / "stereo_then_mono_44k.mp3";
+    f.project.cuts.front().overlays.clear();
+    f.project.cuts.front().clips.front().durationFrames = 120;
+    Project bare = f.project;
+    bare.musicCredit.show = false;
+    f.project.musicCredit.title = "We're Comin' For Ya (Blood Rage Extended Mix)";
+    f.project.musicCredit.artist = "Squashed Bug Games feat. The Titans Orchestra";
+    f.project.musicCredit.album = "Titans: Blood Rage - Original Game Soundtrack";
+    RenderReport report;
+    for (const char* preset : {"9x16-1080p", "1x1-1080p", "4x5-1080p", "16x9-1080p"}) {
+        INFO(preset);
+        const RenderOptions options = f.options(preset);
+        media::Image with, without;
+        REQUIRE(renderStill(f.project, f.brand, options, 80, with, report).empty());
+        REQUIRE(renderStill(bare, f.brand, options, 80, without, report).empty());
+        CHECK(difference(with, without) > 0.05);  // the credit is there
+        // Nothing of it, plate included, in the last fiftieth of the width.
+        int touched = 0;
+        for (int y = 0; y < with.height; ++y) {
+            for (int x = with.width - with.width / 50; x < with.width; ++x) {
+                for (int c = 0; c < 3; ++c) touched += std::abs(with.at(x, y)[c] - without.at(x, y)[c]) > 3;
+            }
+        }
+        CHECK(touched == 0);
+    }
+    // Two QR links with long labels, in the square frame where the codes are closest together.
+    Project linked = bare;
+    linked.links = {{"Wishlist on Steam today", "https://store.steampowered.com/app/1234567", true},
+                    {"Join the Discord server", "https://discord.gg/squashedbuggames", true}};
+    Project shortly = linked;
+    shortly.links[0].label = "A";
+    shortly.links[1].label = "B";
+    const RenderOptions square = f.options("1x1-1080p");
+    const std::int64_t last = linked.cuts.front().totalFrames() - 1;
+    media::Image longLabels, shortLabels;
+    REQUIRE(renderStill(linked, f.brand, square, last, longLabels, report).empty());
+    REQUIRE(renderStill(shortly, f.brand, square, last, shortLabels, report).empty());
+    // The columns the labels change: two groups with clear space between them.
+    std::vector<bool> changed(static_cast<std::size_t>(longLabels.width), false);
+    for (int y = 0; y < longLabels.height; ++y) {
+        for (int x = 0; x < longLabels.width; ++x) {
+            if (std::abs(longLabels.at(x, y)[0] - shortLabels.at(x, y)[0]) > 24) changed[static_cast<std::size_t>(x)] = true;
+        }
+    }
+    const auto first = std::find(changed.begin(), changed.end(), true), end = std::find(changed.rbegin(), changed.rend(), true).base();
+    REQUIRE(first != changed.end());
+    int widestGap = 0, run = 0;
+    for (auto it = first; it != end; ++it) {
+        run = *it ? 0 : run + 1;
+        widestGap = std::max(widestGap, run);
+    }
+    INFO("labels span " << (end - first) << " columns, widest gap " << widestGap);
+    CHECK(widestGap >= 18);  // wider than any space between letters or words
 }

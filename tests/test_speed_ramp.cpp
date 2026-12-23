@@ -104,3 +104,19 @@ TEST_CASE("an impact frame is fitted to its clip, and gone when the clip is too 
     CHECK(clipSpeedAt(clip, 92) == 0.0);
     CHECK(clipSourceFrames(clip, 95) == clipSourceFrames(clip, 90));
 }
+
+TEST_CASE("what follows the picture stands still with it during a freeze on a hit", "[ramp][impact]") {
+    Clip clip;
+    clip.durationFrames = 120;
+    // Without a freeze: every frame is its own picture.
+    for (const std::int64_t f : {0, 40, 47, 119}) CHECK(pictureFrame(clip, f) == f);
+    clip.impact = defaultImpact(40, 60.0);  // frozen for frames 40 to 47, catching up until 56
+    CHECK(pictureFrame(clip, 39) == 39);
+    for (std::int64_t f = 40; f < 48; ++f) CHECK(pictureFrame(clip, f) == 40);
+    CHECK(pictureFrame(clip, 48) == 40);
+    CHECK(pictureFrame(clip, 52) == 48);
+    CHECK(pictureFrame(clip, 56) == 56);
+    CHECK(pictureFrame(clip, 100) == 100);
+    // It is the picture's own frame at every moment.
+    for (std::int64_t f = 0; f < 120; ++f) CHECK(static_cast<double>(pictureFrame(clip, f)) == clipSourceFrames(clip, f));
+}

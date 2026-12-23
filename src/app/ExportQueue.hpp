@@ -27,6 +27,7 @@ struct ExportJob {
     State state = State::Waiting;
     double progress = 0.0;
     std::string message;               ///< Last warning or the error.
+    std::string warning;               ///< What the export said it left out or changed; shown with a finished one.
 };
 
 class ExportQueue {
@@ -68,6 +69,7 @@ private:
 
     std::filesystem::path root_, brandFile_;
     [[nodiscard]] std::string filePrefix(const Project& project) const;  // with the project's own brand values
+    [[nodiscard]] std::vector<std::filesystem::path> promisedFiles() const;  // of exports waiting or running
     std::string backend_ = "auto";
     std::vector<ExportJob> jobs_;
     SDL_Process* process_ = nullptr;
@@ -77,11 +79,13 @@ private:
 };
 
 /// "<prefix>_<project>_<cut>_<preset>_<fps>fps_v01.mp4": the first version
-/// number not already used in `folder`. The prefix comes from the brand
+/// number not already used in `folder`, nor by one of `promised` (the files
+/// of exports that are not written yet). The prefix comes from the brand
 /// profile (see exportPrefix).
 [[nodiscard]] std::filesystem::path exportFileName(const std::filesystem::path& folder, const Project& project,
                                                    const std::string& cutId, const OutputPreset& preset,
-                                                   const std::string& prefix);
+                                                   const std::string& prefix,
+                                                   const std::vector<std::filesystem::path>& promised = {});
 
 /// "<prefix>_<project>_thumbnail_v01.png": the first version number not already used in `folder`.
 [[nodiscard]] std::filesystem::path thumbnailFileName(const std::filesystem::path& folder, const Project& project,

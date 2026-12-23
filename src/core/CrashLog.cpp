@@ -3,6 +3,7 @@
 #include "core/Log.hpp"
 #include "core/PathText.hpp"
 
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -30,6 +31,30 @@ namespace fs = std::filesystem;
 namespace {
 
 fs::path g_marker;
+std::string g_markerText;  // what this run wrote into the marker
+
+/// Whether a process with this id is running now.
+bool processRuns(long pid) {
+    if (pid <= 0) return false;
+#ifdef _WIN32
+    const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(pid));
+    if (!process) return false;
+    DWORD code = 0;
+    const bool running = GetExitCodeProcess(process, &code) && code == STILL_ACTIVE;
+    CloseHandle(process);
+    return running;
+#else
+    return kill(static_cast<pid_t>(pid), 0) == 0 || errno == EPERM;
+#endif
+}
+
+long ownProcess() {
+#ifdef _WIN32
+    return static_cast<long>(GetCurrentProcessId());
+#else
+    return static_cast<long>(getpid());
+#endif
+}
 
 void onTerminate() {
     // An exception nobody caught: say which, then let abort() record the stack.
@@ -161,18 +186,33 @@ std::optional<fs::path> markRunStarted(const fs::path& folder, const fs::path& l
     std::error_code ec;
     if (fs::exists(g_marker, ec)) {
         std::ifstream in(g_marker, std::ios::binary);
-        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        previous = text.empty() ? folder : pathFromUtf8(text);
+        std::string logText, pidText;
+        std::getline(in, logText);
+        std::getline(in, pidText);
+        long pid = 0;
+        try {
+            if (!pidText.empty()) pid = std::stol(pidText);
+        } catch (...) {
+            pid = 0;
+        }
+        // A second window while the first is still open is not a crash of the first.
+        const bool stillOpen = pid != ownProcess() && processRuns(pid);
+        if (!stillOpen) previous = logText.empty() ? folder : pathFromUtf8(logText);
     }
+    g_markerText = pathToUtf8(logFile) + "\n" + std::to_string(ownProcess()) + "\n";
     std::ofstream out(g_marker, std::ios::binary | std::ios::trunc);
-    out << pathToUtf8(logFile);
+    out << g_markerText;
     return previous;
 }
 
 void markRunEnded() {
     if (g_marker.empty()) return;
     std::error_code ec;
-    fs::remove(g_marker, ec);
+    // Only this run's own mark: another window opened since has written its own.
+    std::ifstream in(g_marker, std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.close();
+    if (text == g_markerText) fs::remove(g_marker, ec);
 }
 
 }  // namespace tbr
