@@ -48,7 +48,9 @@ void aimImpacts(Cut& cut, const Project& project) {
     std::vector<float> stereo(static_cast<std::size_t>(kReach) * 4), mono(static_cast<std::size_t>(kReach) * 2);
     for (Clip& clip : cut.clips) {
         const ImpactTiming timing = impactTiming(clip);
-        if (clip.locked || timing.hold <= 0 || clip.ramp.enabled || clip.speed != 1.0) continue;
+        // The freeze if there is one, else the blow the capture's sound is opened up for.
+        const std::int64_t guess = timing.hold > 0 ? timing.at : clip.hitFrame;
+        if (clip.locked || guess < 0 || guess >= clip.durationFrames || clip.ramp.enabled || clip.speed != 1.0) continue;
         const ProjectSource* source = project.findSource(clip.source);
         if (!source) continue;
         auto found = listeners.find(source->id);
@@ -62,8 +64,8 @@ void aimImpacts(Cut& cut, const Project& project) {
         }
         media::AudioReader* reader = found->second.reader.get();
         if (!reader) continue;
-        const Time guess = clip.sourceIn + rate.timeOf(timing.at);
-        const std::int64_t from = std::max<std::int64_t>(0, rates::audio48k.indexAt(guess) - kReach);
+        const Time aimed = clip.sourceIn + rate.timeOf(guess);
+        const std::int64_t from = std::max<std::int64_t>(0, rates::audio48k.indexAt(aimed) - kReach);
         if (!reader->seek(from)) continue;
         const std::size_t got = reader->read(stereo.data(), static_cast<std::size_t>(kReach) * 2);
         for (std::size_t i = 0; i < got; ++i) mono[i] = 0.5f * (stereo[i * 2] + stereo[i * 2 + 1]);
@@ -71,9 +73,15 @@ void aimImpacts(Cut& cut, const Project& project) {
         if (!rise) continue;
         const Time hit = rates::audio48k.timeOf(from + static_cast<std::int64_t>(*rise));
         const std::int64_t at = rate.indexAt(rate.snapNearest(hit - clip.sourceIn));
-        // Still clear of the cut into the shot, and with room to freeze and catch up.
+        if (at < 0 || at >= clip.durationFrames) continue;
+        clip.hitFrame = at;
+        if (timing.hold <= 0) continue;
+        // The freeze moves there too, while it stays clear of the cut into the shot and has room to catch up.
         const std::int64_t earliest = clip.transition.frames - clip.transition.frames / 2 + 2;
-        if (at == timing.at || at < earliest || at + 2 * clip.impact.holdFrames >= clip.durationFrames) continue;
+        if (at == timing.at || at < earliest || at + 2 * clip.impact.holdFrames >= clip.durationFrames) {
+            clip.hitFrame = timing.at;
+            continue;
+        }
         const std::int64_t was = clip.timelineFrame + timing.at, now = clip.timelineFrame + at;
         clip.impact.atFrame = at;
         for (SoundEffect& effect : cut.soundEffects) {
@@ -227,7 +235,17 @@ AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
     Time musicLength{};
     // Several songs, or a spotlight (which can outlast one song), are joined
     // on bar lines into one long piece; the last song loops.
-    const bool joinSongs = !project.music.empty() && (!project.moreMusic.empty() || spotlight || devlog);
+    if (options.cutIndex < project.cuts.size()) {
+        const EndCard& card = project.cuts[options.cutIndex].endCard;
+        edit.endCardSeconds = card.enabled ? project.frameRate.timeOf(card.durationFrames).seconds() : 0.0;
+    }
+    // A song that ends before the video does loops too, instead of stopping under the title.
+    bool tooShort = false;
+    if (!project.music.empty() && !spotlight && !devlog) {
+        const double body = edit.bodySeconds > 0.0 ? edit.bodySeconds : profileSeconds(edit.profile);
+        if (const media::ProbeResult probed = media::probe(project.music); probed.ok()) tooShort = probed.info->duration.seconds() < body + edit.endCardSeconds + 4.0;
+    }
+    const bool joinSongs = !project.music.empty() && (!project.moreMusic.empty() || spotlight || devlog || tooShort);
     JoinedMusic joined;
     // A dev log without its music bed has no music to listen to.
     if (!project.music.empty() && !(devlog && !project.devlog.musicBed)) {

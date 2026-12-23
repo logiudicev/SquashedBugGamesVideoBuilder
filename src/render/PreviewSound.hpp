@@ -26,6 +26,8 @@ namespace tbr {
 
 class PreviewSound {
 public:
+    /// The preview is played at about the level an export has after mastering.
+    static constexpr float kGain = 1.0f;
     /// How far ahead the sound is mixed: long enough to ride out a stalled
     /// interface frame, short enough that an edit made while playing is heard soon.
     static constexpr std::size_t kAheadFrames = 48000 * 3 / 10;  // 0.3 s

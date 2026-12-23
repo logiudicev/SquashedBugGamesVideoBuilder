@@ -365,3 +365,25 @@ TEST_CASE("dev log settings and voice clips survive saving", "[devlog][project]"
     std::swap(broken.devlog.chapters[0], broken.devlog.chapters[1]);
     CHECK_THAT(validateProject(broken), ContainsSubstring("chapters"));
 }
+
+TEST_CASE("a dev log never cuts away to footage marked never use, nor to a still screen", "[devlog][marks]") {
+    DevLog log;
+    log.recording = "rec";
+    const VoiceLevels levels = voice(240.0, {{12.0, 14.0}, {60.0, 62.5}, {149.0, 152.0}});
+    analysis::FootageAnalysis footage = gameplay(300.0);
+    // A menu from 100 s to 140 s; and the liveliest stretches up to 60 s are a spoiler.
+    for (std::size_t i = 400; i < 560; ++i) footage.windows[i].usable = false;
+    const std::vector<SourceMark> marks{{MarkKind::Never, Time{}, sec(60.0)}};
+    const std::vector<AutoEditSource> cutaways{{"game", &footage, marks}};
+    const DevLogResult result = devlogEdit(log, levels, kRecording, cutaways, options());
+    REQUIRE(result.error.empty());
+    int shown = 0;
+    for (const Clip& clip : result.cut.clips) {
+        if (clip.source != "game") continue;
+        ++shown;
+        const Time out = clip.sourceIn + rates::fps60.timeOf(clip.durationFrames);
+        CHECK(clip.sourceIn >= sec(60.0));
+        CHECK_FALSE((clip.sourceIn < sec(140.0) && sec(100.0) < out));
+    }
+    CHECK(shown > 0);
+}

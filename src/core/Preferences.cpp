@@ -78,7 +78,7 @@ std::optional<std::string> savePreferences(const Preferences& preferences, const
     std::error_code ec;
     if (file.has_parent_path()) std::filesystem::create_directories(file.parent_path(), ec);
     // Written beside the real file and renamed, so a crash cannot leave half a file.
-    if (auto error = replaceFileContents(file, root.dump(2) + '\n')) return "cannot write the preferences file: " + *error;
+    if (auto error = replaceFileContents(file, root.dump(2, ' ', false, nlohmann::json::error_handler_t::replace) + '\n')) return "cannot write the preferences file: " + *error;
     return std::nullopt;
 }
 

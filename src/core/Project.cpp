@@ -64,6 +64,8 @@ constexpr Name<TransitionStyle> kTransitionStyles[] = {{TransitionStyle::Mixed, 
                                                        {TransitionStyle::Smooth, "smooth"},   {TransitionStyle::Glitchy, "glitchy"},
                                                        {TransitionStyle::Custom, "custom"}};
 constexpr Name<SfxKind> kSfxKinds[] = {{SfxKind::Whoosh, "whoosh"}, {SfxKind::Impact, "impact"}, {SfxKind::Riser, "riser"}};
+constexpr Name<SfxMotion> kSfxMotions[] = {{SfxMotion::Auto, "auto"}, {SfxMotion::LeftToRight, "left_to_right"}, {SfxMotion::RightToLeft, "right_to_left"},
+                                            {SfxMotion::Outward, "outward"}, {SfxMotion::Center, "center"}};
 constexpr Name<TextAnimation> kTextAnimations[] = {
     {TextAnimation::Auto, "auto"}, {TextAnimation::Fade, "fade"}, {TextAnimation::Slam, "slam"}, {TextAnimation::Rise, "rise"},
     {TextAnimation::Glitch, "glitch"}, {TextAnimation::Wipe, "wipe"},
@@ -100,9 +102,10 @@ fs::path resolvePath(const std::string& text, const fs::path& baseDir) {
 
 std::string relativeTo(const fs::path& path, const fs::path& baseDir) {
     if (path.empty()) return {};
-    std::error_code ec;
-    const fs::path relative = fs::relative(path, baseDir, ec);
-    return pathToUtf8(ec || relative.empty() ? path : relative);
+    // By name alone, as resolvePath joins them again: following a linked
+    // folder here would lead somewhere else on the way back.
+    const fs::path relative = path.lexically_normal().lexically_relative(baseDir.lexically_normal());
+    return pathToUtf8(relative.empty() ? path : relative);
 }
 
 std::string readId(const Node& node) {
@@ -146,7 +149,7 @@ Clip readClip(const Node& node) {
     clip.timelineFrame = node.integer("timeline_frame", 0, kMaxFrames);
     clip.durationFrames = node.integer("duration_frames", 1, kMaxFrames);
     clip.speed = node.number("speed", 0.1, 8.0, 1.0);
-    clip.gameAudioGainDb = node.number("game_audio_gain_db", -96.0, 24.0, -12.0);
+    clip.gameAudioGainDb = node.clamped("game_audio_gain_db", -96.0, 24.0, -12.0);
     clip.gameAudioMuted = node.boolean("game_audio_muted", false);
     clip.locked = node.boolean("locked", false);
     if (node.has("transition")) {
@@ -164,6 +167,7 @@ Clip readClip(const Node& node) {
         clip.ramp.slowSpeed = ramp.number("slow_speed", 0.1, 1.0, 0.4);
         clip.ramp.leadSpeed = ramp.number("lead_speed", 1.0, 4.0, 1.5);
     }
+    clip.hitFrame = node.integer("hit_frame", -1, kMaxFrames, -1);
     if (node.has("impact")) {
         const Node impact = node.at("impact");
         impact.requireObject();
@@ -193,7 +197,7 @@ Overlay readOverlay(const Node& node, const fs::path& baseDir) {
         node.at("style").fail("is \"" + overlay.style + "\"; expected one of: title, callout, small");
     }
     overlay.anchor = readEnum(node, "anchor", kAnchors, Anchor::Bottom);
-    overlay.scale = node.number("scale", 0.1, 10.0, 1.0);
+    overlay.scale = node.clamped("scale", 0.1, 10.0, 1.0);
     overlay.animation = readEnum(node, "animation", kTextAnimations, TextAnimation::Auto);
     overlay.timelineFrame = node.integer("timeline_frame", 0, kMaxFrames);
     overlay.durationFrames = node.integer("duration_frames", 1, kMaxFrames);
@@ -249,6 +253,7 @@ Cut readCut(const Node& node, const fs::path& baseDir, const CutTiming& timing) 
     }
     cut.id = readId(node);
     cut.name = node.string("name", cut.id);
+    cut.handEdited = node.boolean("hand_edited", false);
     node.each("clips", [&](const Node& item) { cut.clips.push_back(readClip(item)); });
     node.each("overlays", [&](const Node& item) { cut.overlays.push_back(readOverlay(item, baseDir)); });
     node.each("sound_effects", [&](const Node& item) {
@@ -259,6 +264,7 @@ Cut readCut(const Node& node, const fs::path& baseDir, const CutTiming& timing) 
         effect.timelineFrame = item.integer("timeline_frame", 0, kMaxFrames);
         effect.gainDb = item.number("gain_db", -60.0, 12.0, 0.0);
         effect.locked = item.boolean("locked", false);
+        effect.motion = readEnum(item, "motion", kSfxMotions, SfxMotion::Auto);
         cut.soundEffects.push_back(std::move(effect));
     });
     node.each("audio_clips", [&](const Node& item) {
@@ -321,6 +327,7 @@ Project readProject(const Node& root, const fs::path& baseDir) {
         const Node mix = root.at("mix");
         mix.requireObject();
         project.gameSoundGainDb = mix.number("game_sound_gain_db", -96.0, 24.0, 0.0);
+        project.gameHitsOnly = mix.boolean("game_hits_only", true);
         project.effectsGainDb = mix.number("effects_gain_db", -96.0, 24.0, 0.0);
         project.soundsGainDb = mix.number("sounds_gain_db", -96.0, 24.0, 0.0);
         project.muted.music = mix.boolean("mute_music", false);
@@ -332,7 +339,7 @@ Project readProject(const Node& root, const fs::path& baseDir) {
         const Node music = root.at("music");
         music.requireObject();
         project.music = resolvePath(music.string("file", ""), baseDir);
-        project.musicGainDb = music.number("gain_db", -96.0, 24.0, 0.0);
+        project.musicGainDb = music.clamped("gain_db", -96.0, 24.0, 0.0);
         project.musicIn = Time{music.integer("in_ticks", 0, kMaxTicks, 0)};
         music.each("then", [&](const Node& item) {
             item.requireObject();
@@ -383,7 +390,7 @@ Project readProject(const Node& root, const fs::path& baseDir) {
                 });
                 project.edit.transitionPick = bits;
             }
-            project.edit.transitionLength = t.number("length", 0.5, 2.0, 1.0);
+            project.edit.transitionLength = t.clamped("length", 0.5, 2.0, 1.0);
             project.edit.transitionSounds = t.boolean("sounds", true);
             project.edit.transitionAtDrop = t.boolean("at_drop", true);
         }
@@ -699,13 +706,14 @@ std::uint32_t defaultTransitionPick() {
 
 std::optional<TransitionSound> transitionSound(TransitionType type) {
     switch (type) {
-        case TransitionType::WhipLeft:
-        case TransitionType::WhipRight:
+        // The sound travels the way the picture does.
+        case TransitionType::WhipLeft: return TransitionSound{SfxKind::Whoosh, -4.0, SfxMotion::RightToLeft};
+        case TransitionType::WhipRight: return TransitionSound{SfxKind::Whoosh, -4.0, SfxMotion::LeftToRight};
+        case TransitionType::ZoomPunch:
+        case TransitionType::ZoomThrough: return TransitionSound{SfxKind::Whoosh, -4.0, SfxMotion::Outward};
         case TransitionType::WhipUp:
         case TransitionType::WhipDown:
-        case TransitionType::ZoomPunch:
-        case TransitionType::SlashWipe:
-        case TransitionType::ZoomThrough: return TransitionSound{SfxKind::Whoosh, -4.0};
+        case TransitionType::SlashWipe: return TransitionSound{SfxKind::Whoosh, -4.0};
         case TransitionType::Shutter: return TransitionSound{SfxKind::Whoosh, -6.0};
         case TransitionType::RgbSplit:
         case TransitionType::Blinds: return TransitionSound{SfxKind::Whoosh, -8.0};
@@ -918,6 +926,9 @@ void Project::useTiming(const CutTiming& own) {
 
 std::string validateProject(const Project& project) {
     if (!project.frameRate.exact()) return "frame_rate is not a supported frame rate";
+    // The limits the reader has: what is saved must open again.
+    if (!(project.musicGainDb >= -96.0 && project.musicGainDb <= 24.0)) return "music.gain_db must be between -96 and 24";
+    if (!(project.edit.transitionLength >= 0.5 && project.edit.transitionLength <= 2.0)) return "auto_edit.transitions.length must be between 0.5 and 2";
     if (!project.brandOverrides.empty()) {
         if (const BrandLoadResult checked = applyBrandOverrides(BrandConfig{}, project.brandOverrides); !checked.ok()) return "brand: " + checked.error;
     }
@@ -1054,6 +1065,7 @@ std::string validateProject(const Project& project) {
             if (clip.transition.type == TransitionType::Cut && clip.transition.frames != 0) {
                 return where + ".transition is a cut, so its frames must be 0";
             }
+            if (!(clip.gameAudioGainDb >= -96.0 && clip.gameAudioGainDb <= 24.0)) return where + ".game_audio_gain_db must be between -96 and 24";
             if (clip.ramp.enabled) {
                 if (clip.ramp.slowFrames < 1 || clip.ramp.slowFrames > clip.durationFrames) {
                     return where + ".ramp.slow_frames must be between 1 and the clip's length";
@@ -1100,6 +1112,7 @@ std::string validateProject(const Project& project) {
             if (!itemIds.insert(overlay.id).second) return where + ".id \"" + overlay.id + "\" is used twice in this cut";
             if (overlay.durationFrames < 1) return where + ".duration_frames must be at least 1";
             if (overlay.timelineFrame < 0) return where + ".timeline_frame must not be negative";
+            if (!(overlay.scale >= 0.1 && overlay.scale <= 10.0)) return where + ".scale must be between 0.1 and 10";
             if (overlay.kind == OverlayKind::Text && overlay.text.empty()) return where + " is a text overlay with no text";
             if (std::find(std::begin(kStyles), std::end(kStyles), overlay.style) == std::end(kStyles)) {
                 return where + ".style \"" + overlay.style + "\" is not one of: title, callout, small";
@@ -1186,6 +1199,7 @@ std::string projectToJson(const Project& given, const fs::path& baseDir) {
     root["seed"] = project.seed;
     root["mix"] = {{"game_sound_gain_db", project.gameSoundGainDb}, {"effects_gain_db", project.effectsGainDb},
                    {"sounds_gain_db", project.soundsGainDb}};
+    if (!project.gameHitsOnly) root["mix"]["game_hits_only"] = false;
     // Mutes are written only when set, so ordinary files stay short.
     if (project.muted.music) root["mix"]["mute_music"] = true;
     if (project.muted.gameSound) root["mix"]["mute_game_sound"] = true;
@@ -1276,14 +1290,14 @@ std::string projectToJson(const Project& given, const fs::path& baseDir) {
         OrderedJson cutJson;
         cutJson["id"] = cut.id;
         cutJson["name"] = cut.name;
+        if (cut.handEdited) cutJson["hand_edited"] = true;
         if (project.cuts.size() > 1) {
             const CutTiming& own = cut.timing;
             cutJson["timing"] = {{"music_in_ticks", own.musicIn.ticks()}, {"seed", own.seed}, {"kind", own.kind}, {"seconds", own.seconds}};
-            if (own.opening != 0) cutJson["timing"]["opening"] = own.opening;
-            if (!own.musicPlan.empty()) {
-                cutJson["timing"]["music_plan"] = OrderedJson::array();
-                for (const MusicPiece& piece : own.musicPlan) cutJson["timing"]["music_plan"].push_back(pieceToJson(piece));
-            }
+            // Written even when 0 or empty: what is left out is taken from the first cut.
+            cutJson["timing"]["opening"] = own.opening;
+            cutJson["timing"]["music_plan"] = OrderedJson::array();
+            for (const MusicPiece& piece : own.musicPlan) cutJson["timing"]["music_plan"].push_back(pieceToJson(piece));
         }
         cutJson["clips"] = OrderedJson::array();
         for (const Clip& clip : cut.clips) {
@@ -1303,6 +1317,7 @@ std::string projectToJson(const Project& given, const fs::path& baseDir) {
                                   {"slow_frames", clip.ramp.slowFrames},
                                   {"slow_speed", clip.ramp.slowSpeed},
                                   {"lead_speed", clip.ramp.leadSpeed}}}};
+            if (clip.hitFrame >= 0) item["hit_frame"] = clip.hitFrame;
             if (clip.impact.enabled) {
                 item["impact"] = {{"at_frame", clip.impact.atFrame}, {"hold_frames", clip.impact.holdFrames}, {"strength", clip.impact.strength}};
             }
@@ -1333,11 +1348,13 @@ std::string projectToJson(const Project& given, const fs::path& baseDir) {
         }
         cutJson["sound_effects"] = OrderedJson::array();
         for (const SoundEffect& effect : cut.soundEffects) {
-            cutJson["sound_effects"].push_back({{"id", effect.id},
-                                                {"kind", toText(kSfxKinds, effect.kind)},
-                                                {"timeline_frame", effect.timelineFrame},
-                                                {"gain_db", effect.gainDb},
-                                                {"locked", effect.locked}});
+            OrderedJson item = {{"id", effect.id},
+                                {"kind", toText(kSfxKinds, effect.kind)},
+                                {"timeline_frame", effect.timelineFrame},
+                                {"gain_db", effect.gainDb},
+                                {"locked", effect.locked}};
+            if (effect.motion != SfxMotion::Auto) item["motion"] = toText(kSfxMotions, effect.motion);
+            cutJson["sound_effects"].push_back(std::move(item));
         }
         cutJson["audio_clips"] = OrderedJson::array();
         for (const AudioClip& clip : cut.audioClips) {
@@ -1417,7 +1434,8 @@ std::string projectToJson(const Project& given, const fs::path& baseDir) {
                           {"words_from", log.wordsFrom.empty() ? std::string{} : relativeTo(log.wordsFrom, baseDir)},
                           {"end_card_seconds", log.endCardSeconds}};
     }
-    return root.dump(2) + "\n";
+    // A stray byte that is not UTF-8 becomes a replacement mark: it must never keep a project from being saved.
+    return root.dump(2, ' ', false, OrderedJson::error_handler_t::replace) + "\n";
 }
 
 std::optional<std::string> saveProject(const Project& project, const fs::path& file) {
@@ -1427,7 +1445,11 @@ std::optional<std::string> saveProject(const Project& project, const fs::path& f
     std::error_code ec;
     fs::path baseDir = fs::absolute(file, ec).parent_path();
     if (ec) baseDir = file.parent_path();
-    return replaceFileContents(file, projectToJson(project, baseDir));
+    try {
+        return replaceFileContents(file, projectToJson(project, baseDir));
+    } catch (const std::exception& e) {
+        return std::string("the project could not be written: ") + e.what();
+    }
 }
 
 }  // namespace tbr

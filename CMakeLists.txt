@@ -49,7 +49,7 @@ if(NOT DEFINED VCPKG_INSTALLED_DIR)
 endif()
 
 project(TBRTrailerStudio
-  VERSION 0.7.0
+  VERSION 0.8.0
   DESCRIPTION "Automated promo and trailer studio for Titans: Blood Rage"
   LANGUAGES C CXX)
 
@@ -376,6 +376,7 @@ if(TBR_BUILD_TESTS)
     tests/test_audio_output.cpp
     tests/test_auto_editor.cpp
     tests/test_safe_file.cpp
+    tests/test_timeline_edits.cpp
     tests/test_beat_tracker.cpp
     tests/test_box_art.cpp
     tests/test_brand_config.cpp

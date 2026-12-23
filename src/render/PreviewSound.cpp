@@ -115,7 +115,7 @@ void PreviewSound::run() {
             continue;
         }
         // The preview is not mastered: bring it near the export's level and keep it out of clipping.
-        for (float& sample : mix) sample *= 0.7f;
+        for (float& sample : mix) sample *= kGain;
         limit(mix.data(), mix.size() / 2, envelope_);
         // The queue has room for far more than kAheadFrames, so this takes all of it.
         std::size_t done = 0;

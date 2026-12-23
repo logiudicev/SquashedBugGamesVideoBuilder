@@ -171,6 +171,9 @@ void finishGrid(BeatGrid& grid, std::span<const float> mono) {
     const auto [low, high] = std::minmax_element(grid.energy.begin(), grid.energy.end());
     const float floor = *low, range = *high - *low;
     for (float& value : grid.energy) value = range > 1e-9f ? (value - floor) / range : 0.5f;
+    const float loudest = level.empty() ? 0.0f : *std::max_element(level.begin(), level.end());
+    grid.levels = level;
+    for (float& value : grid.levels) value = loudest > 1e-9f ? value / loudest : 0.5f;
     findParts(grid);
 }
 
@@ -231,6 +234,18 @@ void findParts(BeatGrid& grid) {
     for (std::size_t beat = 0; beat < grid.beats.size(); ++beat) {
         const std::size_t bar = beat < firstBar ? 0 : std::min((beat - firstBar) / 4, bars - 1);
         grid.parts[beat] = barPart[bar];
+    }
+    // Each drop starts on the beat that rises most over the one before it,
+    // up to a bar either way.
+    if (grid.levels.size() != grid.beats.size()) return;
+    for (std::size_t drop : grid.drops()) {
+        const auto rise = [&](std::size_t beat) { return grid.levels[beat] - grid.levels[beat - 1]; };
+        std::size_t best = drop;
+        for (std::size_t beat = std::max<std::size_t>(drop >= 3 ? drop - 3 : 1, 1); beat <= std::min(drop + 3, grid.beats.size() - 1); ++beat) {
+            if (rise(beat) > rise(best) * 1.15f + 0.02f) best = beat;
+        }
+        for (std::size_t beat = best; beat < drop; ++beat) grid.parts[beat] = MusicPart::Drop;
+        for (std::size_t beat = drop; beat < best; ++beat) grid.parts[beat] = MusicPart::Build;
     }
 }
 

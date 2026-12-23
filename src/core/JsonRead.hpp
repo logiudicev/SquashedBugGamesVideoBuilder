@@ -65,6 +65,14 @@ public:
         return has(key) ? integer(key, minimum, maximum) : fallback;
     }
 
+    /// A number brought into range instead of refused: for values older
+    /// versions could save out of range.
+    [[nodiscard]] double clamped(const char* key, double minimum, double maximum, double fallback) const {
+        if (!has(key)) return fallback;
+        const double value = number(key, -1e12, 1e12);
+        return value < minimum ? minimum : value > maximum ? maximum : value;
+    }
+
     [[nodiscard]] double number(const char* key, double minimum, double maximum) const {
         const Node node = at(key);
         if (!node.value_->is_number()) node.fail("must be a number");

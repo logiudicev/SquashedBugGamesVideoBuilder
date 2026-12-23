@@ -28,11 +28,16 @@ struct BeatGrid {
     /// Loudness around each beat, 0 (quietest in the track) to 1 (loudest),
     /// smoothed over a bar. Same length as `beats`.
     std::vector<float> energy;
+    /// Loudness of each beat by itself, 0 to 1, not smoothed: tells the very
+    /// beat on which the music kicks in. Same length as `beats`, or empty.
+    std::vector<float> levels;
     /// How confident the tempo estimate is, 0 to 1. Below about 0.3 the
     /// interface should ask the user to check or tap the tempo.
     double confidence = 0.0;
     /// The part of the music each beat belongs to. Same length as `beats`, or
-    /// empty when the parts were not looked for. Parts change on bar lines.
+    /// empty when the parts were not looked for. Parts change on bar lines,
+    /// but a drop starts on the beat the music kicks in on: a break is not
+    /// always a whole number of bars.
     std::vector<MusicPart> parts;
 
     /// The beats on which a drop starts, ascending.

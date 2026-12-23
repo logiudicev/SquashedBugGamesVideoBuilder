@@ -6,6 +6,7 @@
 #include "render/PreviewSound.hpp"
 #include "render/ProjectRenderer.hpp"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
@@ -158,7 +159,7 @@ TEST_CASE("the preview's sound arrives on time however slowly the picture is dra
         INFO("from frame " << start);
         const std::vector<float> heard = playFrom(start);
         std::vector<float> expected = mixAll(reference, start);
-        for (float& sample : expected) sample *= 0.7f;
+        for (float& sample : expected) sample *= PreviewSound::kGain;
         float envelope = 0.0f;
         PreviewSound::limit(expected.data(), expected.size() / 2, envelope);
         REQUIRE(heard.size() == expected.size());
@@ -169,7 +170,7 @@ TEST_CASE("the preview's sound arrives on time however slowly the picture is dra
         }
         CHECK(worst < 1e-6f);  // every sample, in order: nothing skipped or repeated
         CHECK(peak <= 0.95f);  // loud music plus game sound, and still no clipping
-        CHECK(peak > 0.3f);  // heard at all (the later start is inside the closing fade)
+        CHECK(peak > 0.1f);  // heard at all (the song is brought to the usual level, and the later start is inside the closing fade)
     }
 
     // Stopping drops what was queued; nothing more is mixed until play().
@@ -198,4 +199,98 @@ TEST_CASE("the preview's limiter leaves quiet sound alone and keeps loud sound u
     for (float v : loud) peak = std::max(peak, std::abs(v));
     CHECK(peak <= 0.95f + 1e-6f);
     CHECK(peak > 0.9f);
+}
+
+namespace {
+
+/// The mix of `project` with only some parts sounding.
+std::vector<float> stem(const SoundFixture& f, Project project, bool music, bool game, bool effects) {
+    project.muted.music = !music;
+    project.muted.gameSound = !game;
+    project.muted.effects = !effects;
+    RenderOptions options = f.options();
+    options.soundOnly = true;
+    CutRenderer renderer(project, f.brand, options);
+    REQUIRE(renderer.prepare().empty());
+    return mixAll(renderer, 0);
+}
+
+/// Level in dB of `samples` over the 20 ms from `seconds`.
+double levelAt(const std::vector<float>& samples, double seconds) {
+    const auto from = static_cast<std::size_t>(seconds * 48000.0) * 2;
+    double sum = 0;
+    for (std::size_t i = from; i < from + 1920 && i < samples.size(); ++i) sum += static_cast<double>(samples[i]) * samples[i];
+    return 10.0 * std::log10(sum / 1920.0 + 1e-12);
+}
+
+}  // namespace
+
+TEST_CASE("the music steps aside for a hit only, a little, and is back at once", "[render][mix]") {
+    SoundFixture f;
+    Cut& cut = f.project.cuts.front();
+    // A riser into frame 60 and an impact on it, as at a drop.
+    cut.soundEffects = {{"fx1", SfxKind::Riser, 60, -8.0, false, SfxMotion::Auto}, {"fx2", SfxKind::Impact, 60, -3.0, false, SfxMotion::Auto}, {"fx3", SfxKind::Whoosh, 30, -4.0, false, SfxMotion::Auto}};
+    // What the effects do to the music: the full mix less everything but the music, against the music alone.
+    const std::vector<float> alone = stem(f, f.project, true, false, false), all = stem(f, f.project, true, false, true), effects = stem(f, f.project, false, false, true);
+    std::vector<float> ducked(all.size());
+    for (std::size_t i = 0; i < all.size(); ++i) ducked[i] = all[i] - effects[i];
+    const auto change = [&](double seconds) { return levelAt(ducked, seconds) - levelAt(alone, seconds); };
+    CHECK(change(0.5) == Catch::Approx(0.0).margin(0.1));    // under the whoosh: untouched
+    CHECK(change(0.9) == Catch::Approx(0.0).margin(0.1));    // under the riser, right up to the hit: untouched
+    CHECK(change(1.01) < -2.0);                              // on the hit: aside
+    CHECK(change(1.01) > -3.5);                              // but only by about 3 dB
+    CHECK(change(1.35) == Catch::Approx(0.0).margin(0.5));   // a third of a second on: back
+}
+
+TEST_CASE("every song plays at one level, so the balance does not depend on the song", "[render][mix]") {
+    SoundFixture loud;
+    const std::vector<float> a = stem(loud, loud.project, true, false, false);
+    // The same song 20 dB quieter in its file.
+    SoundFixture quiet;
+    {
+        std::fstream file(quiet.project.music, std::ios::binary | std::ios::in | std::ios::out);
+        file.seekg(44);
+        std::vector<std::int16_t> samples(48000 * 4 * 2);
+        file.read(reinterpret_cast<char*>(samples.data()), static_cast<std::streamsize>(samples.size() * 2));
+        for (std::int16_t& s : samples) s = static_cast<std::int16_t>(s / 10);
+        file.seekp(44);
+        file.write(reinterpret_cast<const char*>(samples.data()), static_cast<std::streamsize>(samples.size() * 2));
+    }
+    const std::vector<float> b = stem(quiet, quiet.project, true, false, false);
+    // The loud one is brought down as far as it may be (12 dB), the quiet one up: within 8 dB of each other, not 20.
+    CHECK(std::abs(levelAt(a, 1.0) - levelAt(b, 1.0)) < 8.5);
+    CHECK(levelAt(a, 1.0) < -12.0);
+}
+
+TEST_CASE("a shot's own sound opens up around its blow and stays low elsewhere", "[render][mix]") {
+    SoundFixture f;
+    // The test footage beeps for the first tenth of every second: at 0 to 0.1 s
+    // in the first shot and at 1.5 to 1.6 s in the second.
+    std::vector<Clip>& clips = f.project.cuts.front().clips;
+    const std::vector<float> plain = stem(f, f.project, false, true, false);
+    clips[0].hitFrame = 2;  // the blow is the beep
+    const std::vector<float> first = stem(f, f.project, false, true, false);
+    CHECK(levelAt(first, 0.05) - levelAt(plain, 0.05) == Catch::Approx(8.0).margin(0.5));
+    // The other shot, with no blow marked, plays as it did.
+    CHECK(levelAt(first, 1.52) == Catch::Approx(levelAt(plain, 1.52)).margin(0.01));
+    clips[1].hitFrame = 55;  // its blow is elsewhere: the beep is only what lies under
+    const std::vector<float> second = stem(f, f.project, false, true, false);
+    CHECK(levelAt(second, 1.52) - levelAt(plain, 1.52) == Catch::Approx(-18.0).margin(0.5));
+    // Switched off, or with no song to fight, everything plays as recorded.
+    f.project.gameHitsOnly = false;
+    CHECK(stem(f, f.project, false, true, false) == plain);
+    f.project.gameHitsOnly = true;
+    f.project.music.clear();
+    CHECK(levelAt(stem(f, f.project, false, true, false), 1.52) == Catch::Approx(levelAt(plain, 1.52)).margin(0.01));
+}
+
+TEST_CASE("a loop without an end card does not fade its music; everything else does", "[render][mix]") {
+    SoundFixture f;
+    f.project.cuts.front().endCard.enabled = false;
+    const std::vector<float> faded = stem(f, f.project, true, false, false);
+    const double end = static_cast<double>(faded.size() / 2) / 48000.0 - 0.1;
+    CHECK(levelAt(faded, end) < levelAt(faded, 0.5) - 15.0);
+    f.project.edit.kind = 2;
+    const std::vector<float> round = stem(f, f.project, true, false, false);
+    CHECK(levelAt(round, end) == Catch::Approx(levelAt(round, 0.5)).margin(0.5));
 }

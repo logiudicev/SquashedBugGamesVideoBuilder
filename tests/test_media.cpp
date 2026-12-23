@@ -8,6 +8,7 @@
 #include "media/Transcode.hpp"
 #include "media/VideoReader.hpp"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
@@ -572,4 +573,38 @@ TEST_CASE("A movie too large for the disk is refused before anything is written"
     writer = MovieWriter::create(file, settings, error);
     INFO(error);
     CHECK(writer);
+}
+
+TEST_CASE("a capture whose sound starts after its picture is as long as it is", "[media]") {
+    // A two-second MKV (which gives its streams no length of their own) with the sound a tenth of a second late.
+    const ProbeResult probed = probe(fs::path(TBR_SOURCE_DIR) / "tests" / "data" / "late_sound.mkv");
+    INFO(probed.error);
+    REQUIRE(probed.ok());
+    CHECK(probed.info->duration.seconds() > 1.9);
+    CHECK(probed.info->duration.seconds() < 2.2);
+    CHECK(probed.info->video->duration.seconds() > 1.9);
+}
+
+TEST_CASE("sound that changes from stereo to mono and to another rate part way plays on", "[media]") {
+    // One second of stereo at 48 kHz (440 Hz), then one of mono at 44.1 kHz (660 Hz), in one MP3.
+    const ProbeResult probed = probe(fs::path(TBR_SOURCE_DIR) / "tests" / "data" / "stereo_then_mono_44k.mp3");
+    REQUIRE(probed.ok());
+    std::string error;
+    const std::unique_ptr<AudioReader> reader = AudioReader::open(*probed.info, error);
+    REQUIRE(reader);
+    std::vector<float> all(static_cast<std::size_t>(48000) * 3 * 2);
+    const std::size_t got = reader->read(all.data(), 48000 * 3);
+    CHECK(reader->error().empty());
+    CHECK(got > 48000 * 19 / 10);
+    CHECK(got < 48000 * 22 / 10);
+    // The pitch of each half, from how often the left channel crosses zero.
+    const auto pitch = [&](std::size_t from, std::size_t to) {
+        int crossings = 0;
+        for (std::size_t i = from + 1; i < to; ++i) crossings += (all[i * 2] < 0) != (all[(i - 1) * 2] < 0);
+        return crossings * 48000.0 / (2.0 * static_cast<double>(to - from));
+    };
+    CHECK(pitch(4800, 43200) == Catch::Approx(440.0).margin(8.0));
+    CHECK(pitch(got - 38400, got - 4800) == Catch::Approx(660.0).margin(10.0));
+    // Mono is the same in both speakers.
+    CHECK(all[(got - 10000) * 2] == Catch::Approx(all[(got - 10000) * 2 + 1]).margin(1e-4));
 }

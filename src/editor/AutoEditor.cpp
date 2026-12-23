@@ -155,7 +155,10 @@ double profileSeconds(PacingProfile profile) {
     return 30.0;
 }
 
-AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEditOptions& options) {
+namespace {
+
+AutoEditResult autoEditOnce(const std::vector<AutoEditSource>& sources, const AutoEditOptions& options, int& missing) {
+    missing = 0;
     AutoEditResult result;
     const Rate rate = options.frameRate;
     if (!rate.exact()) {
@@ -237,17 +240,18 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
     std::vector<std::size_t> dropBeats;
     bool dropByHand = false;
     if (followsDrop && options.dropSeconds >= 0.0) {
-        // The bar line nearest the moment the user chose.
+        // The beat nearest the moment the user chose (of the music's own, not
+        // the half-beats between them).
         std::size_t nearest = grid.beats.size();
         double distance = 1e18;
-        for (std::size_t beat = barPhase; beat < grid.beats.size(); beat += barBeats) {
+        for (std::size_t beat = 0; beat < grid.beats.size(); beat += barBeats / 4) {
             const double d = std::fabs(grid.beats[beat].seconds() - options.dropSeconds);
             if (d < distance) distance = d, nearest = beat;
         }
         if (nearest < grid.beats.size()) dropBeats.push_back(nearest), dropByHand = true;
     } else if (followsDrop) {
         for (const std::size_t beat : grid.drops()) {
-            if (beat >= barPhase && (beat - barPhase) % barBeats == 0) dropBeats.push_back(beat);
+            if (beat > barPhase) dropBeats.push_back(beat);
         }
     }
     // How well a passage from `start` to `end` places a drop, and which: above
@@ -282,7 +286,7 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
     std::size_t dropBeat = 0;  // 0: none (a drop is always after the start)
     if (grid.energy.size() == grid.beats.size()) {
         const double introBeatSeconds = grid.bpm > 0 ? 60.0 / grid.bpm : 0.5;
-        const auto needed = static_cast<std::size_t>(wanted / introBeatSeconds) + 8;
+        const auto needed = static_cast<std::size_t>((wanted + options.endCardSeconds) / introBeatSeconds);
         double bestScore = -1.0;
         std::size_t best = first;
         for (std::size_t beat = first; beat + needed < grid.beats.size(); beat += barBeats) {
@@ -293,7 +297,9 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
             const std::size_t tailBeats = std::max<std::size_t>(4, (end - beat) / 4);
             const double whole = energyAt(beat, end), tail = energyAt(end - std::min(tailBeats, end - beat), end);
             const double after = energyAt(end, end + 8);
-            const double score = (dropByHand && onDrop > 0.0 ? 0.0 : whole + tail + 1.5 * std::max(0.0, tail - after)) + onDrop;
+            double score = (dropByHand && onDrop > 0.0 ? 0.0 : whole + tail + 1.5 * std::max(0.0, tail - after)) + onDrop;
+            // An ending in silence is worth avoiding even for a drop placed by hand.
+            if (dropByHand && energyAt(end - std::min(tailBeats, end - beat), std::min(end + static_cast<std::size_t>(options.endCardSeconds / introBeatSeconds), grid.beats.size())) < 0.15) score -= 5.0;
             if (score > bestScore + 1e-9) {  // ties go to the earlier start
                 bestScore = score;
                 best = beat;
@@ -304,7 +310,15 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
     }
     result.musicIn = grid.beats[first];
     const auto beatFrame = [&](std::size_t beat) { return rate.indexAt(rate.snapNearest(grid.beats[beat] - result.musicIn)); };
-    const std::size_t last = endFor(first);
+    std::size_t last = endFor(first);
+    if (dropBeat > first && dropBeat < last) {
+        // A break need not be whole bars long: after the drop, the bars are counted from it.
+        const std::size_t after = (last - dropBeat + barBeats / 2) / barBeats * barBeats;
+        if (after > 0 && dropBeat + after < grid.beats.size()) last = dropBeat + after;
+    }
+    if (dropByHand && dropBeat == 0) {
+        result.notes.push_back("The big moment you set is too close to the start or the end of the song to build up to, so it was not used.");
+    }
     const std::int64_t bodyFrames = beatFrame(last);
     if (bodyFrames <= 0) {
         result.error = "the music is too short to edit to";
@@ -319,8 +333,13 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
     if (dropBeat <= first || dropBeat >= last) dropBeat = 0;
     const double dropAt = dropBeat ? static_cast<double>(beatFrame(dropBeat)) / static_cast<double>(bodyFrames) : 0.0;
     if (dropBeat) result.dropFrame = beatFrame(dropBeat);
+    // A drop set by hand early in the edit gets a burst of four bars, and the
+    // edit then goes on as usual: a whole minute of montage cannot be read.
+    const bool earlyDrop = dropBeat && dropAt < 0.5;
+    const double burstEnd = earlyDrop ? static_cast<double>(beatFrame(std::min(dropBeat + 4 * barBeats, last))) / static_cast<double>(bodyFrames) : 0.0;
     const auto paced = [&](double progress) {
         if (!dropBeat || dropAt <= 0.0 || dropAt >= 1.0) return progress;
+        if (earlyDrop) return progress >= dropAt && progress < burstEnd ? montageAt : progress;
         return progress < dropAt ? progress / dropAt * montageAt : montageAt + (progress - dropAt) / (1.0 - dropAt) * (1.0 - montageAt);
     };
     std::vector<Slot> slots;
@@ -328,7 +347,7 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
         const double progress = paced(static_cast<double>(beatFrame(beat)) / static_cast<double>(bodyFrames));
         int length = beatsPerShot(options.profile, progress, energyAt(beat, std::min(beat + 4, last)), beatSeconds);
         // Long shots start and end on bar lines; never run past the end.
-        const std::size_t inBar = (beat - first) % 4;
+        const std::size_t inBar = (dropBeat && beat >= dropBeat ? beat - dropBeat : beat - first) % 4;
         if (length >= 4 && inBar != 0) length = static_cast<int>(4 - inBar);
         if (length == 2 && inBar % 2 == 1) length = 1;
         length = static_cast<int>(std::min<std::size_t>(static_cast<std::size_t>(length), last - beat));
@@ -490,6 +509,7 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
         return std::any_of(sources[s].marks.begin(), sources[s].marks.end(),
                            [&](const SourceMark& mark) { return mark.kind == MarkKind::Never && mark.in < out && in < mark.out; });
     };
+    const bool hookWanted = options.hook && options.profile != PacingProfile::Trailer;
     // A must-use part longer than every shot would only be glimpsed: the longest
     // free shot takes over the beats of its neighbors until all of the part fits.
     {
@@ -499,7 +519,9 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
         }
         std::stable_sort(parts.begin(), parts.end(), [&](std::size_t a, std::size_t b) { return must[a].out - must[a].in > must[b].out - must[b].in; });
         std::vector<bool> grown(slots.size(), false);
-        const auto free = [&](std::size_t i) { return slots[i].locked < 0 && slots[i].start >= coveredUntil && !grown[i]; };
+        // The hook's shot is its own, and no shot runs across the drop.
+        const auto free = [&](std::size_t i) { return slots[i].locked < 0 && slots[i].start >= coveredUntil && !grown[i] && !(hookWanted && i == 0 && slots.size() > 1); };
+        const auto atTheDrop = [&](std::size_t i) { return result.dropFrame > 0 && slots[i].start == result.dropFrame; };
         for (const std::size_t p : parts) {
             const auto needed = static_cast<std::int64_t>(std::ceil((must[p].out - must[p].in).seconds() * rate.perSecond()));
             std::size_t longest = slots.size();
@@ -522,9 +544,9 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
             };
             std::size_t at = longest;
             while (slots[at].end - slots[at].start < needed) {
-                if (at + 1 < slots.size() && free(at + 1)) {
+                if (at + 1 < slots.size() && free(at + 1) && !atTheDrop(at + 1)) {
                     merge(at, at + 1);
-                } else if (at > 0 && free(at - 1)) {
+                } else if (at > 0 && free(at - 1) && !atTheDrop(at)) {
                     merge(at, at - 1);
                     --at;
                 } else {
@@ -579,7 +601,7 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
             Time bestLength{};
             bool bestFits = false;
             for (std::size_t i = 0; i < slots.size(); ++i) {
-                if (slots[i].locked >= 0 || reserved[i] >= 0 || slots[i].start < coveredUntil) continue;
+                if (slots[i].locked >= 0 || reserved[i] >= 0 || slots[i].start < coveredUntil || (hookWanted && i == 0 && slots.size() > 1)) continue;
                 const std::int64_t frames = slots[i].end - slots[i].start;
                 const Time length = sourceSpan(rate, frames, ramps[i], frames);
                 const bool fits = length >= needed;
@@ -737,6 +759,22 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
         clip.ramp = ramp;
         // The clip's own sound cannot follow a change of speed; the music carries it.
         if (ramp.enabled) clip.gameAudioMuted = true;
+        // Where the blow is heard: the shot was placed with its peak at `lead`.
+        // Only when the capture's sound jumps there; a quiet peak has no blow to bring out.
+        {
+            const FootageAnalysis& footage = *sources[bestSource].analysis;
+            const std::size_t at = footage.windowAt(bestIn + lead);
+            // The loudest of the window aimed at and the ones beside it.
+            std::size_t loudest = at;
+            for (const std::size_t w : {at > 0 ? at - 1 : at, at + 1}) {
+                if (w < footage.windows.size() && bestIn <= footage.windowLength * static_cast<std::int64_t>(w) && footage.windows[w].sound > footage.windows[loudest].sound) loudest = w;
+            }
+            if (!ramp.enabled && footage.windows[loudest].sound >= 0.5f) {
+                const Time middle = footage.windowLength * static_cast<std::int64_t>(loudest) + Time{footage.windowLength.ticks() / 2};
+                const std::int64_t frame = rate.indexAt(rate.snapNearest(middle - bestIn));
+                if (frame >= 0 && frame < clip.durationFrames) clip.hitFrame = frame;
+            }
+        }
         aimCrops(clip, *sources[bestSource].analysis, rate);
     }
 
@@ -777,6 +815,7 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
         result.notes.push_back(std::to_string(missed) + (missed == 1 ? " part" : " parts") +
                                " marked \"must use\" did not fit. Make the edit longer, or mark fewer parts.");
     }
+    missing = unfilled;
     if (unfilled > 0) {
         result.notes.push_back("There was not enough usable footage for " + std::to_string(unfilled) +
                                " of the shots, so the edit is shorter or some shots run longer. Add more footage.");
@@ -815,7 +854,9 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
     }
     {
         std::vector<std::int64_t> barFrames;
-        for (std::size_t beat = first; beat <= last; beat += 4) barFrames.push_back(beatFrame(beat));
+        const std::size_t firstBars = dropBeat ? dropBeat : last + 1;
+        for (std::size_t beat = first; beat < firstBars && beat <= last; beat += 4) barFrames.push_back(beatFrame(beat));
+        for (std::size_t beat = dropBeat ? dropBeat : last + 1; beat <= last; beat += 4) barFrames.push_back(beatFrame(beat));
         const auto onBar = [&](std::int64_t f) { return std::binary_search(barFrames.begin(), barFrames.end(), f); };
         const double fps = rate.perSecond();
         const int amount = std::clamp(options.transitionAmount, 0, 3);
@@ -901,7 +942,7 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
             double score;
         };
         std::vector<Hit> hits;
-        const auto shortest = static_cast<std::int64_t>(fps * 0.7), edge = static_cast<std::int64_t>(fps * 0.15);
+        const auto shortest = static_cast<std::int64_t>(fps * 0.5), edge = static_cast<std::int64_t>(fps * 0.15);
         for (std::size_t i = 0; i < result.cut.clips.size(); ++i) {
             Clip& clip = result.cut.clips[i];
             if (clip.locked) {
@@ -917,7 +958,7 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
             const ImpactFrame shape = defaultImpact(0, fps);
             // Clear of the transition into the shot, and with room to freeze and catch up before the next.
             const std::int64_t earliest = std::max(edge, clip.transition.frames - clip.transition.frames / 2 + 2);
-            const std::int64_t latest = clip.durationFrames - 2 * shape.holdFrames - edge;
+            const std::int64_t latest = clip.durationFrames - 2 * shape.holdFrames - 1;
             const Time out = clip.sourceIn + clipSourceTime(rate, clip, clip.durationFrames);
             Hit best{i, 0, 0.0};
             for (std::size_t w = footage.windowAt(clip.sourceIn), lastWindow = footage.windowAt(out - Time{1}); w <= lastWindow; ++w) {
@@ -937,11 +978,20 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
         const auto apart = static_cast<std::int64_t>(fps * (amount == 2 ? 2.5 : 5.0));
         const auto most = static_cast<std::size_t>(std::max(1.0, static_cast<double>(bodyEnd) / fps / (amount == 2 ? 5.0 : 12.0)));
         const std::size_t keptImpacts = impactFrames.size();
+        // Moments that boom already: a second hit right after one is a stumble.
+        std::vector<std::int64_t> booms;
+        for (const Clip& clip : result.cut.clips) {
+            const std::optional<TransitionSound> sound = options.transitionSounds ? transitionSound(clip.transition.type) : std::nullopt;
+            if (sound && sound->kind == SfxKind::Impact) booms.push_back(clip.timelineFrame);
+        }
+        if (result.dropFrame > 0) booms.push_back(result.dropFrame);
+        if (result.cut.endCard.enabled) booms.push_back(bodyEnd);
         for (const Hit& hit : hits) {
             if (impactFrames.size() - keptImpacts >= most) break;
             Clip& clip = result.cut.clips[hit.clip];
             const std::int64_t hitFrame = clip.timelineFrame + hit.at;
             if (std::any_of(impactFrames.begin(), impactFrames.end(), [&](std::int64_t other) { return std::llabs(other - hitFrame) < apart; })) continue;
+            if (std::any_of(booms.begin(), booms.end(), [&](std::int64_t other) { return static_cast<double>(std::llabs(other - hitFrame)) < fps * 1.2; })) continue;
             clip.impact = defaultImpact(hit.at, fps);
             impactFrames.push_back(hitFrame);
         }
@@ -957,7 +1007,7 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
             }
         }
         int effectNumber = 0;
-        const auto add = [&](SfxKind kind, std::int64_t atFrame, double gainDb) {
+        const auto add = [&](SfxKind kind, std::int64_t atFrame, double gainDb, SfxMotion motion = SfxMotion::Auto) {
             // Leave alone any moment that already has a locked effect of this kind.
             for (const SoundEffect& existing : result.cut.soundEffects) {
                 if (existing.kind == kind && existing.timelineFrame == atFrame) return;
@@ -969,6 +1019,7 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
                                  [&](const SoundEffect& e) { return e.id == effect.id; }));
             effect.kind = kind;
             effect.timelineFrame = atFrame;
+            effect.motion = motion;
             effect.gainDb = gainDb;
             result.cut.soundEffects.push_back(std::move(effect));
         };
@@ -976,7 +1027,7 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
         for (std::size_t i = 0; i < result.cut.clips.size(); ++i) {
             const Clip& clip = result.cut.clips[i];
             if (options.transitionSounds) {
-                if (const auto sound = transitionSound(clip.transition.type)) add(sound->kind, clip.timelineFrame, sound->gainDb);
+                if (const auto sound = transitionSound(clip.transition.type)) add(sound->kind, clip.timelineFrame, sound->gainDb, sound->motion);
             }
             // A riser builds into the montage.
             if (montage > 0 && i == montage) {
@@ -985,7 +1036,7 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
             }
         }
         // Each impact frame lands with a hit of its own.
-        for (const std::int64_t hitFrame : impactFrames) add(SfxKind::Impact, hitFrame, -4.0);
+        for (const std::int64_t hitFrame : impactFrames) add(SfxKind::Impact, hitFrame, kImpactFrameGainDb);
         if (result.cut.endCard.enabled) {
             if (bodyEnd - lastRiser >= riserRoom && bodyEnd >= riserRoom) add(SfxKind::Riser, bodyEnd, -8.0);
             add(SfxKind::Impact, bodyEnd, -2.0);  // the title lands
@@ -1053,11 +1104,13 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
     calloutsNotBefore += static_cast<double>(openingEnd) / rate.perSecond();
     const std::size_t bars = (last - first) / 4;
     const std::size_t calloutCount = std::min<std::size_t>(options.callouts.size(), options.profile == PacingProfile::Loop ? 1 : bars / 4);
+    // Leave the opening seconds clear when the music credit is shown there,
+    // then spread them evenly over what is left.
+    std::size_t firstBar = 1;
+    while (firstBar + 1 < bars && (grid.beats[first + firstBar * 4] - result.musicIn).seconds() < calloutsNotBefore) ++firstBar;
+    const std::size_t room = bars > firstBar + 2 ? bars - firstBar - 2 : 1;
     for (std::size_t i = 0; i < calloutCount; ++i) {
-        // Spread across the middle of the edit.
-        std::size_t bar = 1 + (i * (bars > 3 ? bars - 3 : 1)) / std::max<std::size_t>(calloutCount, 1);
-        // Leave the opening seconds clear when the music credit is shown there.
-        while (bar + 1 < bars && (grid.beats[first + bar * 4] - result.musicIn).seconds() < calloutsNotBefore) ++bar;
+        const std::size_t bar = firstBar + (i * room) / std::max<std::size_t>(calloutCount, 1);
         const std::size_t beat = first + std::min(bar, bars - 1) * 4;
         Overlay overlay;
         overlay.id = "callout" + std::to_string(i + 1);
@@ -1065,7 +1118,9 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
         overlay.style = "callout";
         overlay.anchor = Anchor::Bottom;
         overlay.timelineFrame = beatFrame(beat);
-        const std::size_t endBeat = std::min(beat + 6, last);
+        // Up to six beats, but gone before the next one comes.
+        const std::size_t nextBar = i + 1 < calloutCount ? firstBar + ((i + 1) * room) / calloutCount : bars;
+        const std::size_t endBeat = std::min({beat + 6, last, std::max(first + nextBar * 4, beat + 3)});
         overlay.durationFrames = std::max<std::int64_t>(1, beatFrame(endBeat) - overlay.timelineFrame);
         const bool clash = std::any_of(result.cut.overlays.begin(), result.cut.overlays.end(), [&](const Overlay& o) {
             return o.id == overlay.id || (o.kind != OverlayKind::StudioCard && o.kind != OverlayKind::Notice &&
@@ -1073,6 +1128,37 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
         });
         if (!clash && overlay.endFrame() <= body) result.cut.overlays.push_back(std::move(overlay));
     }
+    return result;
+}
+
+}  // namespace
+
+AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEditOptions& options) {
+    int missing = 0;
+    AutoEditResult result = autoEditOnce(sources, options, missing);
+    if (!result.error.empty() || missing == 0) return result;
+    // Not enough footage for this length. An edit with holes would slip
+    // against the music and lose its shape, so a shorter one is planned from
+    // the start: its own passage, drop and pace. Locked clips set the least length.
+    const double asked = options.bodySeconds > 0.0 ? options.bodySeconds : profileSeconds(options.profile);
+    double least = 6.0;
+    if (options.keepLockedFrom) {
+        for (const Clip& clip : options.keepLockedFrom->clips) {
+            if (clip.locked) least = std::max(least, options.frameRate.timeOf(clip.endFrame()).seconds() + 0.5);
+        }
+    }
+    AutoEditOptions shorter = options;
+    for (double seconds = asked * 0.92; seconds >= least; seconds *= 0.92) {
+        shorter.bodySeconds = seconds;
+        int still = 0;
+        AutoEditResult attempt = autoEditOnce(sources, shorter, still);
+        if (!attempt.error.empty() || still > 0) continue;
+        const double made = options.frameRate.timeOf(attempt.cut.bodyFrames()).seconds();
+        attempt.notes.insert(attempt.notes.begin(), "There is enough usable footage for about " + std::to_string(static_cast<int>(std::lround(made))) +
+                                                        " seconds, so the edit is that long instead of " + std::to_string(static_cast<int>(std::lround(asked))) + ". Add more footage for a longer one.");
+        return attempt;
+    }
+    if (result.dropFrame >= result.cut.bodyFrames()) result.dropFrame = -1;
     return result;
 }
 

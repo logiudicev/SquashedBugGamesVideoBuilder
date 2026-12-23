@@ -154,11 +154,168 @@ TEST_CASE("a recorded sound is trimmed, leveled and anchored for its kind", "[so
     CHECK(whoosh.samples.front() == 0.0f);
 
     CHECK(prepareRecorded(SfxKind::Impact, recorded).anchor == 0);
+    // A riser's climax goes on the cut, and what rings after it is kept: not the end of its tail.
     const SfxSound riser = prepareRecorded(SfxKind::Riser, recorded);
-    CHECK(riser.anchor == static_cast<std::int64_t>(riser.samples.size() / 2));
+    const auto riserFrames = static_cast<std::int64_t>(riser.samples.size() / 2);
+    CHECK(std::abs(riser.anchor - (loudest + 1200 - (length - riserFrames) / 2)) < 2400);
+    CHECK(riser.anchor < riserFrames - 4000);
 
     // Silence is no sound at all; a very long recording is cut at ten seconds.
     CHECK(prepareRecorded(SfxKind::Impact, std::vector<float>(96000, 0.0f)).samples.empty());
     CHECK(prepareRecorded(SfxKind::Impact, std::vector<float>(static_cast<std::size_t>(48000) * 2 * 15, 0.5f)).samples.size() ==
           static_cast<std::size_t>(48000) * 2 * 10);
+}
+
+namespace {
+
+struct Stereo {
+    double correlation = 0;  ///< 1: the same in both speakers. 0: unrelated.
+    double sideToMid = 0;    ///< Power only one speaker has, over what both share.
+    double monoKept = 0;     ///< Power left when the two are added, over their mean power.
+};
+
+Stereo stereoOf(const std::vector<float>& s, std::size_t from = 0, std::size_t to = SIZE_MAX) {
+    double ll = 0, rr = 0, lr = 0;
+    to = std::min(to, s.size() / 2);
+    for (std::size_t i = from; i < to; ++i) {
+        const double l = s[i * 2], r = s[i * 2 + 1];
+        ll += l * l, rr += r * r, lr += l * r;
+    }
+    Stereo out;
+    out.correlation = lr / std::sqrt(ll * rr + 1e-18);
+    const double mid = (ll + rr + 2 * lr) / 4, side = (ll + rr - 2 * lr) / 4;
+    out.sideToMid = side / (mid + 1e-18);
+    out.monoKept = mid / ((ll + rr) / 2 + 1e-18);
+    return out;
+}
+
+/// Right speaker's share of the power between two frames, 0 to 1.
+double rightShare(const std::vector<float>& s, std::size_t from, std::size_t to) {
+    double l = 0, r = 0;
+    for (std::size_t i = from; i < to; ++i) l += static_cast<double>(s[i * 2]) * s[i * 2], r += static_cast<double>(s[i * 2 + 1]) * s[i * 2 + 1];
+    return r / (l + r + 1e-18);
+}
+
+/// Power of `s` below (or above) `hertz`, by a simple one-pole split.
+double bandPower(const std::vector<float>& s, double hertz, bool above, std::size_t toFrame = SIZE_MAX) {
+    double state[2] = {}, sum = 0;
+    const double k = 1.0 - std::exp(-2.0 * std::numbers::pi * hertz / 48000.0);
+    for (std::size_t i = 0; i < std::min(s.size(), toFrame * 2); ++i) {
+        double& low = state[i % 2];
+        low += k * (s[i] - low);
+        const double v = above ? s[i] - low : low;
+        sum += v * v;
+    }
+    return sum;
+}
+
+}  // namespace
+
+TEST_CASE("a whoosh travels the way it is told, and opens outward for a zoom", "[sound][stereo]") {
+    const SfxSound right = synthesize(SfxKind::Whoosh, 3, SfxMotion::LeftToRight), left = synthesize(SfxKind::Whoosh, 3, SfxMotion::RightToLeft);
+    const std::size_t n = right.samples.size() / 2;
+    CHECK(rightShare(right.samples, 0, n / 3) < 0.25);       // it starts on the left
+    CHECK(rightShare(right.samples, 2 * n / 3, n) > 0.75);   // and ends on the right
+    CHECK(rightShare(left.samples, 0, n / 3) > 0.75);
+    CHECK(rightShare(left.samples, 2 * n / 3, n) < 0.25);
+    // A zoom opens from the middle: balanced throughout, narrow at first and wide at the end.
+    const SfxSound zoom = synthesize(SfxKind::Whoosh, 3, SfxMotion::Outward);
+    CHECK(rightShare(zoom.samples, 0, n) == Approx(0.5).margin(0.08));
+    CHECK(stereoOf(zoom.samples, 0, n / 3).sideToMid < 0.1);
+    CHECK(stereoOf(zoom.samples, 2 * n / 3, n).sideToMid > 0.3);
+    // And one that should stay in the middle does.
+    CHECK(stereoOf(synthesize(SfxKind::Whoosh, 3, SfxMotion::Center).samples).correlation > 0.999);
+    // Left to itself it still moves, one way or the other, the same every time.
+    const SfxSound free = synthesize(SfxKind::Whoosh, 3);
+    CHECK(std::abs(rightShare(free.samples, 0, n / 3) - 0.5) > 0.25);
+    CHECK(synthesize(SfxKind::Whoosh, 3).samples == free.samples);
+}
+
+TEST_CASE("an impact hits in the middle and rings out wide; a riser opens up as it climbs", "[sound][stereo]") {
+    for (std::uint64_t variation = 0; variation < 8; ++variation) {
+        const SfxSound impact = synthesize(SfxKind::Impact, variation);
+        const std::size_t n = impact.samples.size() / 2;
+        INFO("variation " << variation);
+        CHECK(stereoOf(impact.samples, 0, 480).correlation > 0.8);        // the hit itself: central
+        // The tail is around you, in what is above the thump (which stays in the middle).
+        std::vector<float> upper = impact.samples;
+        double low[2] = {};
+        for (std::size_t i = 0; i < upper.size(); ++i) {
+            low[i % 2] += 0.0322 * (upper[i] - low[i % 2]);  // about 250 Hz
+            upper[i] = static_cast<float>(upper[i] - low[i % 2]);
+        }
+        CHECK(stereoOf(upper, 9600, n).sideToMid > 0.15);
+        CHECK(rightShare(impact.samples, 0, n) == Approx(0.5).margin(0.06));
+    }
+    const SfxSound riser = synthesize(SfxKind::Riser, 2);
+    const std::size_t n = riser.samples.size() / 2;
+    CHECK(stereoOf(riser.samples, n / 4, n / 2).sideToMid < 0.15);
+    CHECK(stereoOf(riser.samples, 3 * n / 4, n).sideToMid > 0.3);
+    // It stops a breath before the hit it builds to.
+    float last = 0;
+    for (std::size_t i = (n - 2400) * 2; i < n * 2; ++i) last = std::max(last, std::abs(riser.samples[i]));
+    CHECK(last < 0.01f);
+}
+
+TEST_CASE("every effect survives one speaker, and keeps its bass in the middle", "[sound][stereo]") {
+    for (const SfxKind kind : {SfxKind::Whoosh, SfxKind::Impact, SfxKind::Riser}) {
+        for (const SfxMotion motion : {SfxMotion::Auto, SfxMotion::LeftToRight, SfxMotion::RightToLeft, SfxMotion::Outward, SfxMotion::Center}) {
+            for (std::uint64_t variation = 0; variation < 4; ++variation) {
+                const SfxSound sound = synthesize(kind, variation, motion);
+                INFO(static_cast<int>(kind) << " motion " << static_cast<int>(motion) << " variation " << variation);
+                // Added together, as a phone plays it, at least half the power is still there.
+                CHECK(stereoOf(sound.samples).monoKept > 0.5);
+                // Below 150 Hz the speakers agree.
+                // Below about 80 Hz the speakers agree, wherever there is bass to speak of.
+                std::vector<float> low = sound.samples;
+                double state[4][2] = {};
+                for (std::size_t i = 0; i < low.size(); ++i) {
+                    double v = low[i];
+                    for (auto& stage : state) {
+                        stage[i % 2] += 0.0104 * (v - stage[i % 2]);
+                        v = stage[i % 2];
+                    }
+                    low[i] = static_cast<float>(v);
+                }
+                double bass = 0, all = 0;
+                for (std::size_t i = 0; i < low.size(); ++i) bass += static_cast<double>(low[i]) * low[i], all += static_cast<double>(sound.samples[i]) * sound.samples[i];
+                if (bass > 0.02 * all) CHECK(stereoOf(low).correlation > 0.95);
+                float peak = 0;
+                for (const float v : sound.samples) peak = std::max(peak, std::abs(v));
+                CHECK(peak <= 0.95f);
+            }
+        }
+    }
+}
+
+TEST_CASE("impacts are heard on small speakers, and are not all one sound", "[sound]") {
+    for (std::uint64_t variation = 0; variation < 4; ++variation) {
+        const SfxSound impact = synthesize(SfxKind::Impact, variation);
+        INFO("variation " << variation);
+        // In the first 150 ms, a good part of it is above 250 Hz, where a phone can play it.
+        const double high = bandPower(impact.samples, 250.0, true, 7200), all = bandPower(impact.samples, 250.0, true, 7200) + bandPower(impact.samples, 250.0, false, 7200);
+        CHECK(high / all > (variation == 0 ? 0.08 : 0.2));
+        // And the deep thump is still there.
+        CHECK(bandPower(impact.samples, 120.0, false) / (bandPower(impact.samples, 120.0, false) + bandPower(impact.samples, 120.0, true)) > 0.15);
+    }
+    // The four kinds differ in where their sound is.
+    std::vector<double> brightness;
+    for (std::uint64_t variation = 0; variation < 4; ++variation) {
+        const SfxSound impact = synthesize(SfxKind::Impact, variation);
+        brightness.push_back(bandPower(impact.samples, 1500.0, true) / bandPower(impact.samples, 1500.0, false));
+    }
+    std::sort(brightness.begin(), brightness.end());
+    CHECK(brightness.back() > 1.5 * brightness.front());
+}
+
+TEST_CASE("a riser is heard well before its end", "[sound]") {
+    const SfxSound riser = synthesize(SfxKind::Riser, 1);
+    const std::size_t n = riser.samples.size() / 2;
+    const auto power = [&](std::size_t a, std::size_t b) {
+        double sum = 0;
+        for (std::size_t i = a * 2; i < b * 2; ++i) sum += static_cast<double>(riser.samples[i]) * riser.samples[i];
+        return sum / static_cast<double>(b - a);
+    };
+    // Half way through it is within 14 dB of its last half second, not 30 dB under it.
+    CHECK(power(n / 2 - 4800, n / 2 + 4800) > power(n - 24000, n - 3600) / 25.0);
 }

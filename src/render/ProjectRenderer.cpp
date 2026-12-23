@@ -24,7 +24,9 @@
 #include <map>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <set>
+#include <tuple>
 
 namespace tbr {
 namespace {
@@ -37,6 +39,42 @@ RgbaF toRgba(Color c, float alpha = 1.0f) {
 }
 
 float decibelsToGain(double db) { return static_cast<float>(std::pow(10.0, db / 20.0)); }
+
+/// Songs come at every level: a modern master ten units louder than an
+/// unmastered mix. Effects and game sound have levels of their own, so the
+/// song is first brought to one level, and the same edit has the same
+/// balance whichever song is chosen. Returns the gain for `file` in dB,
+/// measured once (the whole song, up to ten minutes) and remembered.
+double songTrimDb(const std::filesystem::path& file) {
+    static std::mutex mutex;
+    static std::map<std::string, double> known;
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(file, ec);
+    const auto time = ec ? std::filesystem::file_time_type{} : std::filesystem::last_write_time(file, ec);
+    const std::string key = pathToUtf8(file) + "|" + std::to_string(static_cast<unsigned long long>(ec ? 0 : size)) + "|" + std::to_string(static_cast<long long>(time.time_since_epoch().count()));  // (128 bits wide on macOS)
+    {
+        const std::lock_guard lock(mutex);
+        if (const auto found = known.find(key); found != known.end()) return found->second;
+    }
+    double trim = 0.0;
+    if (const media::ProbeResult probed = media::probe(file); probed.ok()) {
+        std::string error;
+        if (auto reader = media::AudioReader::open(*probed.info, error)) {
+            std::vector<float> all, chunk(static_cast<std::size_t>(48000) * 2);
+            for (;;) {
+                const std::size_t got = reader->read(chunk.data(), 48000);
+                all.insert(all.end(), chunk.begin(), chunk.begin() + static_cast<std::ptrdiff_t>(got * 2));
+                if (got < 48000 || all.size() >= static_cast<std::size_t>(48000) * 2 * 600) break;
+            }
+            double lufs = 0, peak = 0;
+            constexpr double kSongLufs = -16.0;
+            if (audio::measureLoudness(all, lufs, peak)) trim = std::clamp(kSongLufs - lufs, -12.0, 12.0);
+        }
+    }
+    const std::lock_guard lock(mutex);
+    known[key] = trim;
+    return trim;
+}
 
 /// Smooth start and stop: 0 at 0, 1 at 1, zero slope at both ends.
 float ease(float t) {
@@ -164,6 +202,9 @@ public:
             std::string error;
             music_ = media::AudioReader::open(*probed.info, error);
             if (!music_) return error;
+            // Measured now, not while playing.
+            (void)songTrimDb(project_.music);
+            for (const auto& song : project_.moreMusic) (void)songTrimDb(song);
         }
         if (options_.soundOnly) return {};
         if (!brand_.defaultLut.empty()) {
@@ -391,9 +432,10 @@ public:
             if (!piece.reader->error().empty()) return piece.reader->error();
             piece.next = first + static_cast<std::int64_t>(got);
             constexpr float kQuarterTurn = 1.5707963f;
+            const float trim = decibelsToGain(songTrimDb(songFile(plan[k].track)));
             for (std::size_t i = 0; i < got; ++i) {
                 const std::int64_t at = first + static_cast<std::int64_t>(i);
-                float gain = 1.0f;
+                float gain = trim;
                 if (at < start) gain *= std::sin(kQuarterTurn * static_cast<float>(at - (start - leadIn)) / static_cast<float>(leadIn));
                 if (hasNext && at >= join) gain *= std::cos(kQuarterTurn * static_cast<float>(at - join) / static_cast<float>(fade));
                 const auto out = static_cast<std::size_t>(at - from) * kAudioChannels;
@@ -444,13 +486,16 @@ public:
                 got = music_->read(scratch_.data(), count);
                 if (!music_->error().empty()) return music_->error();
             }
-            const float gain = project_.muted.music ? 0.0f : decibelsToGain(project_.musicGainDb);
-            // The music fades over the last second and a half rather than stopping dead.
+            const float gain = project_.muted.music ? 0.0f : decibelsToGain(project_.musicGainDb + (timing_.musicPlan.empty() ? songTrimDb(project_.music) : 0.0));
+            // The music fades over the last second and a half rather than
+            // stopping dead. A loop with no end card runs straight into its
+            // own start, so it does not fade.
+            const bool loops = timing_.kind == 2 && !cut_->endCard.enabled;
             const std::int64_t last = audioIndexOfFrame(cut_->totalFrames());
             constexpr std::int64_t kFadeOut = 72000;
             for (std::size_t i = 0; i < got; ++i) {
                 const std::int64_t remaining = last - (begin + static_cast<std::int64_t>(i));
-                const float fade = remaining >= kFadeOut ? 1.0f : std::max(0.0f, static_cast<float>(remaining) / kFadeOut);
+                const float fade = loops || remaining >= kFadeOut ? 1.0f : std::max(0.0f, static_cast<float>(remaining) / kFadeOut);
                 musicMix_[i * 2] = scratch_[i * 2] * gain * fade * fade;
                 musicMix_[i * 2 + 1] = scratch_[i * 2 + 1] * gain * fade * fade;
             }
@@ -472,27 +517,48 @@ public:
                 const float gain = project_.muted.gameSound ? 0.0f : decibelsToGain(clip->gameAudioGainDb + project_.gameSoundGainDb);
                 // A 5 ms fade at each end of the clip prevents clicks at cuts.
                 constexpr std::int64_t kFade = 240;
+                // Around the shot's blow the sound opens up; the rest of it,
+                // which is mostly the game's own music, stays well under.
+                const ImpactTiming freeze = impactTiming(*clip);
+                const std::int64_t hitAt = freeze.hold > 0 ? freeze.at : clip->hitFrame;
+                // (Without a song there is nothing for the game's music to fight: the sound plays as recorded.)
+                const bool hitsOnly = project_.gameHitsOnly && music_ && hitAt >= 0 && hitAt < clip->durationFrames;
+                const std::int64_t hit = hitsOnly ? audioIndexOfFrame(clip->timelineFrame + hitAt) : 0;
+                constexpr float kBed = 0.126f, kOpen = 2.5f;  // -18 dB, +8 dB
                 for (std::size_t i = 0; i < got; ++i) {
                     const std::int64_t at = begin + static_cast<std::int64_t>(i);
                     const float edge = static_cast<float>(std::min(at - clipBegin, clipEnd - 1 - at)) / kFade;
-                    const float g = gain * std::clamp(edge, 0.0f, 1.0f);
+                    float g = gain * std::clamp(edge, 0.0f, 1.0f);
+                    if (hitsOnly) {
+                        // Up over 5 ms from 20 ms before the blow, held 180 ms, back over 120 ms.
+                        const auto since = static_cast<float>(at - hit);
+                        const float open = std::clamp(std::min((since + 960.0f) / 240.0f, (8640.0f + 5760.0f - since) / 5760.0f), 0.0f, 1.0f);
+                        g *= kBed + (kOpen - kBed) * open;
+                    }
                     out[i * 2] += scratch_[i * 2] * g;
                     out[i * 2 + 1] += scratch_[i * 2 + 1] * g;
                 }
             }
         }
         // Trailer effects: each is placed by its anchor (see SfxKind).
+        duckKey_.assign(count, 0.0f);
         for (std::size_t e = 0; e < cut_->soundEffects.size(); ++e) {
-            const SoundEffect& effect = cut_->soundEffects[e];
-            const audio::SfxSound& sound = effectSound(e);
-            const std::int64_t start = audioIndexOfFrame(effect.timelineFrame) - sound.anchor;
-            const std::int64_t from = std::max(begin, start), to = std::min(end, start + sound.frames());
             if (project_.muted.effects) break;
+            const SoundEffect& effect = cut_->soundEffects[e];
+            // No effect reaches further than a minute from its moment: the others are not even made.
+            const std::int64_t moment = audioIndexOfFrame(effect.timelineFrame);
+            if (moment + 48000 * 60 < begin || moment - 48000 * 60 > end) continue;
+            const audio::SfxSound& sound = effectSound(e);
+            const std::int64_t start = moment - sound.anchor;
+            const std::int64_t from = std::max(begin, start), to = std::min(end, start + sound.frames());
             const float gain = decibelsToGain(effect.gainDb + project_.effectsGainDb);
+            const bool hit = effect.kind == SfxKind::Impact;
             for (std::int64_t at = from; at < to; ++at) {
                 const auto in = static_cast<std::size_t>(at - start), o = static_cast<std::size_t>(at - begin);
                 effectsMix_[o * 2] += sound.samples[in * 2] * gain;
                 effectsMix_[o * 2 + 1] += sound.samples[in * 2 + 1] * gain;
+                // Only a hit moves the music aside, and only for its first tenth of a second.
+                if (hit && in < 4800) duckKey_[o] = std::max(duckKey_[o], std::max(std::fabs(sound.samples[in * 2]), std::fabs(sound.samples[in * 2 + 1])) * gain);
             }
         }
         // The user's own sounds on the timeline, read as streams from each
@@ -528,10 +594,12 @@ public:
                 voiceDepth_[o] = std::max(voiceDepth_[o], depth);
             }
         }
-        // Ducking: the music drops by up to 6 dB while an effect sounds, and by
-        // each sound's own depth while a voice or other ducking sound plays.
-        // Both go down fast (5 ms) and come back gently (300 ms), so impacts
-        // cut through and the music rises again in the pauses.
+        // Ducking: the music steps aside by up to 3 dB for the first moment of
+        // an impact and is back within a fifth of a second, so the hit cuts
+        // through and the music after it is at full level (the drop above
+        // all). Whooshes and risers leave the music alone. Under a voice or
+        // other ducking sound it drops by that sound's own depth, down fast
+        // (5 ms) and back gently (300 ms), so it rises again in the pauses.
         constexpr float kAttack = 1.0f / 240.0f, kRelease = 1.0f / 14400.0f;
         constexpr float kVoiceLevel = 0.08f;  // a speaking voice's peaks reach this
         // A dev log sets its bed against the voice itself: the depth below
@@ -540,9 +608,10 @@ public:
         const bool besideVoice = project_.mode == ProjectMode::DevLog;
         constexpr double kVoiceAverage = 1.0 / 48000.0, kMusicAverage = 1.0 / 19200.0;
         for (std::size_t i = 0; i < count; ++i) {
-            const float level = std::max(std::fabs(effectsMix_[i * 2]), std::fabs(effectsMix_[i * 2 + 1]));
-            duckLevel_ += (level - duckLevel_) * (level > duckLevel_ ? kAttack : kRelease);
-            const float duck = 1.0f - 0.5f * std::min(1.0f, duckLevel_ / 0.25f);
+            constexpr float kHitAttack = 1.0f / 96.0f, kHitRelease = 1.0f / 2880.0f, kHitFull = 0.25f;
+            const float level = std::min(duckKey_[i], kHitFull);  // no deeper for a louder hit, and no longer
+            duckLevel_ += (level - duckLevel_) * (level > duckLevel_ ? kHitAttack : kHitRelease);
+            const float duck = 1.0f - 0.29f * std::min(1.0f, duckLevel_ / kHitFull);
             const float voice = std::max(std::fabs(voiceMix_[i * 2]), std::fabs(voiceMix_[i * 2 + 1]));
             voiceLevel_ += (voice - voiceLevel_) * (voice > voiceLevel_ ? kAttack : kRelease);
             if (voiceDepth_[i] > 0.0f) voiceDepthHeld_ = voiceDepth_[i];
@@ -582,19 +651,31 @@ private:
         auto it = effectSounds_.find(index);
         if (it == effectSounds_.end()) {
             // A different variation per effect, but always the same for the same id.
+            const SoundEffect& effect = cut_->soundEffects[index];
             std::uint64_t variation = 0;
-            for (const char c : cut_->soundEffects[index].id) variation = variation * 131 + static_cast<unsigned char>(c);
-            const SfxKind kind = cut_->soundEffects[index].kind;
-            audio::SfxSound sound = recordedEffect(kind, variation);
-            if (sound.samples.empty()) sound = audio::synthesize(kind, variation);
-            it = effectSounds_.emplace(index, std::move(sound)).first;
+            for (const char c : effect.id) variation = variation * 131 + static_cast<unsigned char>(c);
+            // Recordings take turns in the order the effects come: each is
+            // used once before any is used again.
+            std::uint64_t turn = 0;
+            for (const SoundEffect& other : cut_->soundEffects) {
+                if (other.kind == effect.kind && (other.timelineFrame < effect.timelineFrame || (other.timelineFrame == effect.timelineFrame && other.id < effect.id))) ++turn;
+            }
+            const audio::SfxSound* sound = recordedEffect(effect.kind, turn);
+            if (!sound) {
+                // Built once and kept: an edit made while playing must not make every effect again.
+                const auto key = std::tuple(effect.kind, variation, effect.motion);
+                auto made = builtSounds_.find(key);
+                if (made == builtSounds_.end()) made = builtSounds_.emplace(key, audio::synthesize(effect.kind, variation, effect.motion)).first;
+                sound = &made->second;
+            }
+            it = effectSounds_.emplace(index, sound).first;
         }
-        return it->second;
+        return *it->second;
     }
 
     /// One of the user's own recordings for this kind of effect, or an empty
     /// sound when there is none (or it cannot be read; that is reported once).
-    audio::SfxSound recordedEffect(SfxKind kind, std::uint64_t variation) {
+    const audio::SfxSound* recordedEffect(SfxKind kind, std::uint64_t variation) {
         if (!recordedListed_) {
             recordedListed_ = true;
             // Sounds chosen for this project come first, in the order given.
@@ -623,7 +704,7 @@ private:
             }
         }
         const auto found = recordedFiles_.find(kind);
-        if (found == recordedFiles_.end() || found->second.empty()) return {};
+        if (found == recordedFiles_.end() || found->second.empty()) return nullptr;
         const std::filesystem::path& file = found->second[variation % found->second.size()];
         auto cached = recordedSounds_.find(file);
         if (cached == recordedSounds_.end()) {
@@ -633,8 +714,8 @@ private:
             if (!probed.ok()) {
                 error = probed.error;
             } else if (auto reader = media::AudioReader::open(*probed.info, error)) {
-                // Read at most a little over the ten seconds an effect may last.
-                std::vector<float> samples(static_cast<std::size_t>(48000) * 12 * 2);
+                // Read a little over the ten seconds an effect may last; a riser whole (up to a minute), since its climax may come late.
+                std::vector<float> samples(static_cast<std::size_t>(48000) * (kind == SfxKind::Riser ? 60 : 12) * 2);
                 const std::size_t got = reader->read(samples.data(), samples.size() / 2);
                 samples.resize(got * 2);
                 error = reader->error();
@@ -644,7 +725,7 @@ private:
             if (!error.empty()) report_.warnings.push_back("Sound " + pathToUtf8(file.filename()) + " not used: " + error);
             cached = recordedSounds_.emplace(file, std::move(sound)).first;
         }
-        return cached->second;
+        return cached->second.samples.empty() ? nullptr : &cached->second;
     }
 
     /// `transparent` reports whether the picture has see-through parts. One
@@ -2413,7 +2494,9 @@ private:
         }
         return false;
     }
-    std::map<std::size_t, audio::SfxSound> effectSounds_;
+    std::map<std::size_t, const audio::SfxSound*> effectSounds_;  // into builtSounds_ or recordedSounds_
+    std::map<std::tuple<SfxKind, std::uint64_t, SfxMotion>, audio::SfxSound> builtSounds_;
+    std::vector<float> duckKey_;
     bool recordedListed_ = false;
     std::map<SfxKind, std::vector<std::filesystem::path>> recordedFiles_;
     std::map<std::filesystem::path, audio::SfxSound> recordedSounds_;
