@@ -761,3 +761,85 @@ TEST_CASE("a dev log from before 0.8.1 with a shot in slow motion keeps that sho
     CHECK(old.project->cuts[0].clips[0].gameAudioMuted);
     CHECK_FALSE(old.project->cuts[0].clips[0].mutedForSpeed);  // the voice is a sound of its own: the picture stays muted
 }
+
+TEST_CASE("without an end card, a text that runs a little past the last shot keeps its length", "[edit][keep][ripple]") {
+    Edited t;
+    EndCard off = t.session.cut().endCard;
+    off.enabled = false;
+    REQUIRE(t.session.setEndCard(off));
+    const std::int64_t body = t.session.cut().bodyFrames();
+    REQUIRE(t.session.cut().totalFrames() == body);
+    const auto find = [&](const std::string& id) {
+        return *std::find_if(t.session.cut().overlays.begin(), t.session.cut().overlays.end(), [&](const Overlay& o) { return o.id == id; });
+    };
+    // "Add text" at the playhead near the end gives a text that overruns the video a little.
+    const std::string text = t.session.addTextOverlay("OUT NOW", body - 20, 40);
+    const std::string mark = t.session.addPictureOverlay("/pictures/watermark.png", 0, body);
+    REQUIRE_FALSE(text.empty());
+    // The last shot dragged much longer, then a little shorter than it was: the text is as long as it was, the watermark covers the video.
+    REQUIRE(t.session.trimClip("auto4", Time::fromSeconds(30), 200, true));
+    CHECK(find(text).durationFrames == 40);
+    CHECK(find(mark).endFrame() == t.session.cut().bodyFrames());
+    REQUIRE(t.session.trimClip("auto4", Time::fromSeconds(30), 50, true));
+    CHECK(find(text).durationFrames == 40);
+    CHECK(find(mark).endFrame() == t.session.cut().bodyFrames());
+    t.session.endGesture();
+    // The edit made again, twice as long.
+    Cut again = t.session.cut();
+    again.overlays.clear();
+    again.clips.back().durationFrames += body;
+    REQUIRE(t.session.applyAutoEdit(again, Time{}, 2, {}));
+    CHECK(find(text).durationFrames == 40);
+}
+
+TEST_CASE("words over the last seconds and the end card stay over the last seconds when the edit is made longer", "[edit][keep]") {
+    Edited t;
+    const std::int64_t body = t.session.cut().bodyFrames(), total = t.session.cut().totalFrames();
+    const auto find = [&](const std::string& id) {
+        return *std::find_if(t.session.cut().overlays.begin(), t.session.cut().overlays.end(), [&](const Overlay& o) { return o.id == id; });
+    };
+    const std::string call = t.session.addTextOverlay("WISHLIST NOW", body - 40, total - body + 40);
+    const std::string mark = t.session.addPictureOverlay("/pictures/watermark.png", 50, total - 50);
+    REQUIRE_FALSE(call.empty());
+    Cut again = t.session.cut();
+    again.overlays.clear();
+    again.clips.back().durationFrames += 3 * body;
+    REQUIRE(t.session.applyAutoEdit(again, Time{}, 2, {}));
+    const std::int64_t longer = t.session.cut().bodyFrames();
+    REQUIRE(longer == 4 * body);
+    CHECK(find(call).timelineFrame == longer - 40);
+    CHECK(find(call).endFrame() == t.session.cut().totalFrames());
+    // A watermark keeps its start and still reaches the very end.
+    CHECK(find(mark).timelineFrame == 50);
+    CHECK(find(mark).endFrame() == t.session.cut().totalFrames());
+}
+
+TEST_CASE("a badge on the end card keeps its length while the card is off, and fits a shorter card", "[edit][keep]") {
+    Edited t;
+    const std::int64_t body = t.session.cut().bodyFrames();
+    const auto find = [&](const std::string& id) {
+        return *std::find_if(t.session.cut().overlays.begin(), t.session.cut().overlays.end(), [&](const Overlay& o) { return o.id == id; });
+    };
+    const std::string badge = t.session.addPictureOverlay("/pictures/badge.png", body + 60, 90);
+    REQUIRE_FALSE(badge.empty());
+    EndCard card = t.session.cut().endCard;
+    card.enabled = false;
+    REQUIRE(t.session.setEndCard(card));
+    Cut again = t.session.cut();
+    again.overlays.clear();
+    again.clips.back().durationFrames += 100;
+    REQUIRE(t.session.applyAutoEdit(again, Time{}, 2, {}));
+    const std::int64_t longer = t.session.cut().bodyFrames();
+    CHECK(find(badge).timelineFrame == longer + 60);
+    CHECK(find(badge).durationFrames == 90);
+    CHECK(validateProject(t.session.project()).empty());
+    // The card back, but only 60 frames of it: the badge is there for all of them.
+    card.enabled = true;
+    card.durationFrames = 60;
+    REQUIRE(t.session.setEndCard(card));
+    again = t.session.cut();
+    again.overlays.clear();
+    REQUIRE(t.session.applyAutoEdit(again, Time{}, 3, {}));
+    CHECK(find(badge).timelineFrame == longer);
+    CHECK(find(badge).durationFrames == 60);
+}

@@ -1788,8 +1788,12 @@ void Editor::clipInspector(const Clip& clip) {
     const double usedNow = clipSourceFrames(clip, clip.durationFrames) / rate.perSecond();
     const double leftInCapture = static_cast<double>(sourceSeconds) - clip.sourceIn.seconds();
     const float fastest = usedNow > 0.0 ? std::clamp(static_cast<float>(clip.speed * leftInCapture / usedNow), 0.25f, 2.0f) : 2.0f;
-    if (ImGui::SliderFloat("Speed", &speed, 0.25f, std::max(fastest, std::min(speed, 2.0f)), "%.2fx", ImGuiSliderFlags_AlwaysClamp)) {
-        session_.setClipSpeed(clip.id, std::min(speed, std::max(fastest, static_cast<float>(clip.speed))), true);
+    // (A shot that already asks for more stays as it is until it is slowed.
+    // The top holds still while the slider is dragged: following the value
+    // down would pull the value down under a mouse that is not moving.)
+    if (ImGui::GetActiveID() != ImGui::GetID("Speed")) speedTop_ = std::max(fastest, std::min(speed, 2.0f));
+    if (ImGui::SliderFloat("Speed", &speed, 0.25f, speedTop_, "%.2fx", ImGuiSliderFlags_AlwaysClamp)) {
+        session_.setClipSpeed(clip.id, std::min(speed, speedTop_), true);
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("At any speed but 1x the shot's own sound is muted: it cannot follow the picture.");
 

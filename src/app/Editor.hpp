@@ -223,6 +223,7 @@ private:
     // Selection: a clip id, an overlay id, or "" for the project itself.
     std::string selectedClip_, selectedOverlay_;
     std::string selectedEffect_;  // a whoosh, impact or riser on the timeline
+    float speedTop_ = 2.0f;       // the Inspector's Speed slider goes no higher; fixed for the length of a drag
     std::string selectedSound_;   // one of the user's own sounds on the timeline
     bool selectedEndCard_ = false;
 

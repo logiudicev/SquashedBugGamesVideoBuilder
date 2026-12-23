@@ -4,6 +4,7 @@
 #include "core/PathText.hpp"
 
 #include <cerrno>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -186,12 +187,23 @@ bool RunMark::hold(const fs::path& file, const std::string& text) {
     FlushFileBuffers(handle);
     held_ = reinterpret_cast<std::intptr_t>(handle);
 #else
+    // Made under another name, held, and only then given its own: a window
+    // starting at the same instant never sees a mark that is not yet held
+    // (it would take it for a crash and remove it).
     // Not passed on to the programs this one starts (an export): they would keep the mark held after a crash.
-    const int fd = ::open(file.c_str(), O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    fs::path making = file;
+    making += ".new";
+    const int fd = ::open(making.c_str(), O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
     if (fd < 0) return false;
-    (void)::flock(fd, LOCK_EX | LOCK_NB);
+    (void)::flock(fd, LOCK_EX);  // nobody else holds a file this new for longer than an instant
     if (::write(fd, text.data(), text.size()) < 0) {
         // The mark is there and held all the same; only the pointer to the log is missing.
+    }
+    if (::rename(making.c_str(), file.c_str()) != 0) {
+        ::close(fd);
+        std::error_code ec;
+        fs::remove(making, ec);
+        return false;
     }
     held_ = fd;
 #endif
@@ -260,10 +272,21 @@ std::optional<fs::path> markRunStarted(const fs::path& folder, const fs::path& l
     std::error_code ec;
     std::vector<fs::path> left;
     if (fs::exists(folder / "running.txt", ec)) left.push_back(folder / "running.txt");  // 0.8.0 and before: one mark for all
+    std::vector<fs::path> unfinished;
     for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
         const std::string name = pathToUtf8(it->path().filename());
-        if (name.rfind("running-", 0) == 0 && it->path().extension() == ".txt" && !RunMark::heldByARun(it->path())) left.push_back(it->path());
+        if (name.rfind("running-", 0) != 0) continue;
+        std::error_code local;
+        if (!fs::is_regular_file(it->path(), local)) continue;
+        if (it->path().extension() == ".txt") {
+            if (!RunMark::heldByARun(it->path())) left.push_back(it->path());
+        } else if (it->path().extension() == ".new") {
+            // A mark that was being made when its run died, long ago: nothing to report, only to tidy.
+            const fs::file_time_type written = fs::last_write_time(it->path(), local);
+            if (!local && fs::file_time_type::clock::now() - written > std::chrono::minutes(10)) unfinished.push_back(it->path());
+        }
     }
+    for (const fs::path& mark : unfinished) fs::remove(mark, ec);
     std::optional<fs::path> previous;
     fs::file_time_type newest{};
     for (const fs::path& mark : left) {

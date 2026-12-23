@@ -341,9 +341,12 @@ void EditSession::carryAlong(const Cut& before, bool reordered) {
         const bool whole = overlay.timelineFrame == 0 && oldEnd == oldBody;  // over all the shots, and no further
         // To the very end of the video (a watermark over the end card too), or
         // on the end card (a badge). A text that only runs a little past the
-        // last shot is neither: it keeps its length.
+        // last shot is neither: it keeps its length. Without an end card
+        // there is no "very end" to reach across: only what covers the video
+        // from its first frame follows its end.
         // (Not when shots changed places: what started in a shot that moved to the front would then cover the whole video.)
-        const bool past = !reordered && oldEnd > oldBody && (oldEnd >= oldTotal || overlay.timelineFrame >= oldBody);
+        const bool toVeryEnd = oldTotal > oldBody ? oldEnd >= oldTotal : overlay.timelineFrame == 0;
+        const bool past = !reordered && oldEnd > oldBody && (toVeryEnd || overlay.timelineFrame >= oldBody);
         // A progress bar or captions that ended with the last shot still do.
         const bool toTheEnd = oldEnd == oldBody && (overlay.kind == OverlayKind::ProgressBar || overlay.kind == OverlayKind::Captions);
         // What opens the video still opens it.
@@ -922,14 +925,25 @@ void EditSession::keepOwn(Cut& cut, const std::vector<Overlay>& overlays, const 
     const std::int64_t total = cut.totalFrames();
     for (Overlay overlay : overlays) {
         const std::int64_t oldEnd = overlay.endFrame();
+        const std::int64_t card = total - body;  // how long the end card is now; 0 when it is off
+        // (Without an end card there is no "very end" to reach across: only what covered the video from its first frame follows its end.)
+        const bool toVeryEnd = oldEnd > oldBody && (oldTotal > oldBody ? oldEnd >= oldTotal : overlay.timelineFrame == 0);
         if (oldBody > 0 && overlay.timelineFrame >= oldBody) {
-            // On the end card (a badge): as far into it as it was.
-            overlay.timelineFrame = std::min(overlay.timelineFrame + body - oldBody, std::max<std::int64_t>(total - 1, body));
-            overlay.durationFrames = std::clamp<std::int64_t>(overlay.durationFrames, 1, std::max<std::int64_t>(total - overlay.timelineFrame, 1));
-        } else if (oldBody > 0 && oldEnd > oldBody && oldEnd >= oldTotal) {
-            // Over the shots and on to the very end of the video (a watermark): still to the very end.
+            // On the end card (a badge): as far into it as it was, and as long,
+            // fitted into a shorter card. With the card off it keeps its place
+            // past the end, unseen, and is there again when the card is back.
+            const std::int64_t into = overlay.timelineFrame - oldBody;
+            if (card > 0) overlay.durationFrames = std::clamp<std::int64_t>(overlay.durationFrames, 1, card);
+            overlay.timelineFrame = body + (card > 0 ? std::min(into, card - overlay.durationFrames) : into);
+            overlay.durationFrames = std::max<std::int64_t>(overlay.durationFrames, 1);
+        } else if (oldBody > 0 && toVeryEnd) {
+            // Over the shots and on to the very end of the video: still to the
+            // very end. A watermark keeps its start; what began in the later
+            // half of the shots (a call to action over the last seconds)
+            // begins as long before their end as it did.
+            if (overlay.timelineFrame * 2 >= oldBody) overlay.timelineFrame += body - oldBody;
             overlay.timelineFrame = std::clamp<std::int64_t>(overlay.timelineFrame, 0, body - 1);
-            overlay.durationFrames = std::max<std::int64_t>(total - overlay.timelineFrame, 1);
+            overlay.durationFrames = std::max<std::int64_t>(std::max(total, body + oldEnd - oldBody) - overlay.timelineFrame, 1);
         } else {
             // Fitted inside the new edit: as long as it was if there is room, ending with the edit if it ran past it.
             overlay.durationFrames = std::clamp<std::int64_t>(overlay.durationFrames, 1, body);
