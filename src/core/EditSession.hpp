@@ -72,13 +72,16 @@ public:
     [[nodiscard]] std::string redoLabel() const { return redo_.empty() ? std::string{} : redo_.back().label; }
     void undo();
     void redo();
+    /// The mouse was let go or the typing ended: the next change is a step of its own.
+    void endGesture() { lastCoalescable_ = false; }
 
     // --- editing --------------------------------------------------------------
     // Every operation is one undo step. Operations given an id that does not
     // exist, or values that would be invalid, change nothing and return false.
     //
     // `coalesce` joins the change with the previous one when both have the
-    // same label, so dragging a slider is one undo step, not hundreds.
+    // same label and are about the same item, until endGesture(), so dragging
+    // a slider is one undo step, not hundreds.
 
     /// Adds a capture file and returns its source id. A file that is already
     /// in the project returns the existing id without changing anything.
@@ -185,7 +188,16 @@ private:
     /// Records the current state for undo, unless coalescing with the last step.
     /// Puts the user's own overlays and sound effects into a newly made cut, fitted to its length.
     static void keepOwn(Cut& cut, const std::vector<Overlay>& overlays, const std::vector<SoundEffect>& effects);
-    void begin(const std::string& label, bool coalesce);
+    void begin(const std::string& label, bool coalesce, const std::string& item = {});
+    /// Moves what is attached to the shots (sounds, texts, chapters, a dev
+    /// log's voice) with them after the clips of the cut were changed.
+    /// `before` is the cut as it was. Called between begin() and commit().
+    void carryAlong(const Cut& before, bool reordered);
+    /// The cut as it was when the running gesture began (after begin()).
+    const Cut& cutBeforeGesture() const { return undo_.back().project.cuts[cutIndex_]; }
+    /// Gives the shot starting at clip `index` the sound its transition has, in place of the old one's.
+    void soundForTransition(std::size_t index);
+    void keepAsOwn(Clip& clip);
     /// Re-packs the clips end to end, checks the result and bumps the revision.
     /// If the project became invalid, restores the previous state and returns false.
     bool commit();
@@ -201,6 +213,7 @@ private:
     Project beforeJoined_;   ///< State before a coalesced change, to restore if it is refused.
     bool joined_ = false;
     bool lastCoalescable_ = false;
+    std::string lastItem_;   ///< What the last change was about, with lastCoalescable_.
     std::uint64_t revision_ = 1, savedRevision_ = 1, autosavedRevision_ = 1;
 };
 

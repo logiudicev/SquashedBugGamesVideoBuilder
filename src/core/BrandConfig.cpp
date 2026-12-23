@@ -437,7 +437,7 @@ std::optional<std::string> saveBrandConfig(const BrandConfig& config, const fs::
 
     // Beside the target and renamed, so a crash never leaves half a file;
     // never throws (Windows briefly locks a file that was just written).
-    return replaceFileContents(file, root.dump(2) + '\n');
+    return replaceFileContents(file, root.dump(2, ' ', false, nlohmann::json::error_handler_t::replace) + '\n');
 }
 
 BrandLoadResult applyBrandOverrides(const BrandConfig& base, std::string_view overrides) {

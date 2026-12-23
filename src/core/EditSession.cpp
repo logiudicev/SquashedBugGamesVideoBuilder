@@ -6,6 +6,9 @@
 #include <cctype>
 #include <cmath>
 #include <fstream>
+#include <map>
+#include <optional>
+#include <set>
 #include <system_error>
 
 namespace tbr {
@@ -140,6 +143,7 @@ std::optional<fs::path> EditSession::newerAutosave(const fs::path& file) {
 
 void EditSession::selectCut(std::size_t index) {
     if (index >= project_.cuts.size() || index == cutIndex_) return;
+    endGesture();
     // The project's music start, version and kind of edit are the cut's own.
     project_.cuts[cutIndex_].timing = project_.timing();
     cutIndex_ = index;
@@ -204,8 +208,9 @@ bool EditSession::removeCut(std::size_t index) {
     return commit();
 }
 
-void EditSession::begin(const std::string& label, bool coalesce) {
-    const bool join = coalesce && lastCoalescable_ && !undo_.empty() && undo_.back().label == label;
+void EditSession::begin(const std::string& label, bool coalesce, const std::string& item) {
+    const bool join = coalesce && lastCoalescable_ && !undo_.empty() && undo_.back().label == label && lastItem_ == item;
+    lastItem_ = item;
     joined_ = join;
     if (join) {
         beforeJoined_ = project_;
@@ -241,6 +246,175 @@ bool EditSession::commit() {
     }
     ++revision_;
     return true;
+}
+
+/// A shot changed by hand is the user's: a new automatic edit keeps it.
+void EditSession::keepAsOwn(Clip& clip) {
+    clip.locked = true;
+    editCut().handEdited = true;
+}
+
+void EditSession::soundForTransition(std::size_t index) {
+    Cut& cut = editCut();
+    const Clip& clip = cut.clips[index];
+    // The start of the end-to-end timeline as it is now.
+    const std::int64_t frame = clip.timelineFrame;
+    const bool hitHere = clip.impact.enabled && clip.impact.atFrame == 0;
+    std::erase_if(cut.soundEffects, [&](const SoundEffect& e) {
+        return !e.locked && e.timelineFrame == frame && (e.kind == SfxKind::Whoosh || (e.kind == SfxKind::Impact && !hitHere));
+    });
+    const std::optional<TransitionSound> sound = transitionSound(clip.transition.type);
+    if (!sound || !project_.edit.transitionSounds) return;
+    if (std::any_of(cut.soundEffects.begin(), cut.soundEffects.end(), [&](const SoundEffect& e) { return e.kind == sound->kind && e.timelineFrame == frame; })) return;
+    cut.soundEffects.push_back({freshId("sfx"), sound->kind, frame, sound->gainDb, false});
+}
+
+void EditSession::carryAlong(const Cut& before, bool reordered) {
+    Cut& cut = editCut();
+    const Rate rate = project_.frameRate;
+    // Where each shot starts now (commit() writes the same into the clips).
+    struct Place {
+        std::int64_t start = 0, length = 0;
+        const Clip* clip = nullptr;
+    };
+    std::map<std::string, Place> places;
+    std::int64_t body = 0;
+    for (const Clip& clip : cut.clips) {
+        places[clip.id] = {body, clip.durationFrames, &clip};
+        body += clip.durationFrames;
+    }
+    const std::int64_t oldBody = before.bodyFrames();
+    // A transition fits the shots on both sides of its cut, as when it was
+    // chosen, and the first shot has none. Measured from the cut as it was, so
+    // a shot dragged shorter and longer again gets its transition back.
+    std::set<std::string> silenced;  // shots whose transition is gone, and so its sound
+    for (std::size_t i = 0; i < cut.clips.size(); ++i) {
+        Clip& clip = cut.clips[i];
+        const auto old = std::find_if(before.clips.begin(), before.clips.end(), [&](const Clip& c) { return c.id == clip.id; });
+        if (old == before.clips.end() || old->transition.type == TransitionType::Cut) continue;
+        const std::int64_t room = i == 0 ? 0 : std::min(clip.durationFrames, cut.clips[i - 1].durationFrames);
+        clip.transition = old->transition;
+        clip.transition.frames = std::min(clip.transition.frames, room);
+        if (clip.transition.frames < 2) clip.transition = {}, silenced.insert(clip.id);
+    }
+    // Where a moment of the old cut is now. `gone` is set when the part of
+    // the shot it was in is no longer there; it is then at the next shot.
+    const auto moved = [&](std::int64_t frame, bool& gone) {
+        gone = false;
+        if (frame >= oldBody) return std::max<std::int64_t>(frame + body - oldBody, 0);
+        const auto clip = std::find_if(before.clips.begin(), before.clips.end(), [&](const Clip& c) { return frame < c.endFrame(); });
+        if (clip == before.clips.end()) return frame;
+        if (const auto place = places.find(clip->id); place != places.end()) {
+            const std::int64_t offset = std::max<std::int64_t>(frame - clip->timelineFrame, 0);
+            gone = offset >= place->second.length;
+            return place->second.start + std::min(offset, std::max<std::int64_t>(place->second.length - 1, 0));
+        }
+        gone = true;
+        for (auto next = clip; next != before.clips.end(); ++next) {
+            if (const auto place = places.find(next->id); place != places.end()) return place->second.start;
+        }
+        return body;
+    };
+    bool gone = false;
+    // Everything is placed from the cut as it was, so a drag can be taken back.
+    cut.soundEffects.clear();
+    for (SoundEffect effect : before.soundEffects) {
+        const bool ofLostTransition = !effect.locked && std::any_of(before.clips.begin(), before.clips.end(), [&](const Clip& c) {
+            return c.timelineFrame == effect.timelineFrame && silenced.contains(c.id) && !(c.impact.enabled && c.impact.atFrame == 0);
+        });
+        effect.timelineFrame = moved(effect.timelineFrame, gone);
+        if (ofLostTransition && effect.kind != SfxKind::Riser) continue;
+        // A sound of a part that is gone goes with it, unless the user put it there.
+        if (!gone || effect.locked) cut.soundEffects.push_back(std::move(effect));
+    }
+    cut.overlays = before.overlays;
+    for (Overlay& overlay : cut.overlays) {
+        const bool whole = overlay.timelineFrame == 0 && overlay.endFrame() >= oldBody;  // a progress bar, captions
+        const bool inside = overlay.endFrame() <= oldBody;
+        // What opens the video still opens it.
+        if (overlay.timelineFrame > 0) overlay.timelineFrame = moved(overlay.timelineFrame, gone);
+        if (body <= 0) continue;
+        if (whole) overlay.durationFrames = body;
+        else if (inside && overlay.endFrame() > body) {
+            overlay.timelineFrame = std::min(overlay.timelineFrame, body - 1);
+            overlay.durationFrames = std::max<std::int64_t>(body - overlay.timelineFrame, 1);
+        }
+    }
+    cut.chapters = before.chapters;
+    for (Chapter& chapter : cut.chapters) {
+        if (chapter.frame > 0) chapter.frame = moved(chapter.frame, gone);
+    }
+    std::stable_sort(cut.chapters.begin(), cut.chapters.end(), [](const Chapter& a, const Chapter& b) { return a.frame < b.frame; });
+
+    // A dev log's voice is the recording's own sound: it is cut with the picture.
+    const ProjectSource* recording = project_.mode == ProjectMode::DevLog && !project_.sources.empty()
+                                         ? (project_.findSource(project_.devlog.recording) ? project_.findSource(project_.devlog.recording) : &project_.sources.front())
+                                         : nullptr;
+    cut.audioClips.clear();
+    std::vector<AudioClip> voice;
+    for (const AudioClip& sound : before.audioClips) {
+        if (recording && sound.file == recording->file) {
+            voice.push_back(sound);
+            continue;
+        }
+        AudioClip kept = sound;
+        // The user's own sounds move up with what follows a cut, but stay where they are when shots change places.
+        if (!reordered && kept.timelineFrame > 0) kept.timelineFrame = moved(kept.timelineFrame, gone);
+        cut.audioClips.push_back(std::move(kept));
+    }
+    if (voice.empty()) return;
+    std::set<std::string> used;
+    for (const AudioClip& sound : cut.audioClips) used.insert(sound.id);
+    for (const AudioClip& sound : voice) used.insert(sound.id);
+    std::set<std::string> taken;
+    int number = 0;
+    const auto add = [&](AudioClip piece, std::int64_t from, std::int64_t to, std::int64_t at) {
+        // `from` to `to` of the old timeline, now starting at `at`.
+        piece.sourceIn = piece.sourceIn + rate.timeOf(from - piece.timelineFrame);
+        piece.timelineFrame = at;
+        piece.durationFrames = to - from;
+        if (piece.sourceIn < Time{} || piece.durationFrames < 1) return;
+        if (!cut.audioClips.empty()) {
+            // Cut by a shot's edge and straight on again: one piece, as it was.
+            AudioClip& last = cut.audioClips.back();
+            if (last.file == piece.file && last.endFrame() == piece.timelineFrame && last.gainDb == piece.gainDb && last.duckMusic == piece.duckMusic &&
+                last.duckDb == piece.duckDb && last.sourceIn + rate.timeOf(last.durationFrames) == piece.sourceIn && taken.contains(piece.id)) {
+                last.durationFrames += piece.durationFrames;
+                return;
+            }
+        }
+        if (!taken.insert(piece.id).second) {
+            do piece.id = "voicecut" + std::to_string(++number);
+            while (!used.insert(piece.id).second);
+        }
+        if (cut.audioClips.size() < kMaxAudioClips) cut.audioClips.push_back(std::move(piece));
+    };
+    for (const Clip& clip : cut.clips) {
+        const std::int64_t start = places[clip.id].start;
+        const auto old = std::find_if(before.clips.begin(), before.clips.end(), [&](const Clip& c) { return c.id == clip.id; });
+        if (old == before.clips.end()) continue;
+        const bool talking = clip.source == recording->id;
+        // A shot of the recording that starts later in it has lost its first words.
+        const std::int64_t head = talking && clip.speed == 1.0 ? rate.indexAt(rate.snapNearest(clip.sourceIn - old->sourceIn + rate.timeOf(1000000))) - 1000000 : 0;
+        const std::int64_t from = old->timelineFrame + head, to = from + clip.durationFrames;
+        const std::int64_t inFrom = std::clamp(from, old->timelineFrame, old->endFrame()), inTo = std::clamp(to, old->timelineFrame, old->endFrame());
+        // What the shot shows beyond its old ends is heard from the recording itself.
+        const auto beyond = [&](std::int64_t a, std::int64_t b) {
+            if (!talking || b <= a) return;
+            AudioClip piece = voice.front();
+            piece.id = "voicecut" + std::to_string(++number);
+            while (!used.insert(piece.id).second) piece.id = "voicecut" + std::to_string(++number);
+            piece.timelineFrame = a;
+            piece.sourceIn = clip.sourceIn + rate.timeOf(a - from);
+            add(piece, a, b, start + a - from);
+        };
+        beyond(from, std::min(inFrom, to));
+        for (const AudioClip& piece : voice) {
+            const std::int64_t a = std::max(piece.timelineFrame, inFrom), b = std::min(piece.endFrame(), inTo);
+            if (a < b) add(piece, a, b, start + a - from);
+        }
+        beyond(std::max(inTo, from), to);
+    }
 }
 
 void EditSession::undo() {
@@ -304,7 +478,7 @@ std::string EditSession::addSource(const fs::path& file) {
 bool EditSession::setSourceOptions(const std::string& sourceId, bool pixelArt, double hudCrop, bool coalesce) {
     for (ProjectSource& source : project_.sources) {
         if (source.id != sourceId) continue;
-        begin("Change footage options", coalesce);
+        begin("Change footage options", coalesce, sourceId);
         source.pixelArt = pixelArt;
         source.hudCrop = hudCrop;
         return commit();
@@ -314,7 +488,7 @@ bool EditSession::setSourceOptions(const std::string& sourceId, bool pixelArt, d
 
 bool EditSession::setSourceTrim(const std::string& sourceId, const EdgeTrim& trim, bool coalesce) {
     if (!sourceId.empty() && !project_.findSource(sourceId)) return false;
-    begin("Trim footage edges", coalesce);
+    begin("Trim footage edges", coalesce, sourceId);
     for (ProjectSource& source : project_.sources) {
         if (sourceId.empty() || source.id == sourceId) source.trim = trim;
     }
@@ -326,9 +500,7 @@ RelinkResult EditSession::relink(const std::vector<fs::path>& folders) {
     const RelinkResult result = relinkMissing(updated, folders);
     if (result.found > 0) {
         begin("Find missing files", false);
-        project_.sources = updated.sources;
-        project_.music = updated.music;
-        project_.moreMusic = updated.moreMusic;
+        project_ = std::move(updated);
         commit();
     }
     return result;
@@ -336,7 +508,7 @@ RelinkResult EditSession::relink(const std::vector<fs::path>& folders) {
 
 bool EditSession::setSourceCovers(const std::string& sourceId, const std::vector<CoverRect>& covers, bool coalesce) {
     if (!sourceId.empty() && !project_.findSource(sourceId)) return false;
-    begin("Cover part of the footage", coalesce);
+    begin("Cover part of the footage", coalesce, sourceId);
     for (ProjectSource& source : project_.sources) {
         if (sourceId.empty() || source.id == sourceId) source.covers = covers;
     }
@@ -390,6 +562,8 @@ bool EditSession::removeClip(const std::string& clipId) {
     if (!findClip(clipId)) return false;
     begin("Remove clip", false);
     std::erase_if(editCut().clips, [&](const Clip& clip) { return clip.id == clipId; });
+    carryAlong(cutBeforeGesture(), false);
+    editCut().handEdited = true;
     return commit();
 }
 
@@ -402,47 +576,57 @@ bool EditSession::moveClip(const std::string& clipId, std::size_t newIndex) {
     Clip moved = std::move(*it);
     clips.erase(it);
     clips.insert(clips.begin() + static_cast<std::ptrdiff_t>(newIndex), std::move(moved));
+    carryAlong(cutBeforeGesture(), true);
+    editCut().handEdited = true;
     return commit();
 }
 
 bool EditSession::trimClip(const std::string& clipId, Time sourceIn, std::int64_t durationFrames, bool coalesce) {
     if (!findClip(clipId)) return false;
-    begin("Trim clip", coalesce);
+    begin("Trim clip", coalesce, clipId);
     Clip* clip = findClip(clipId);
     clip->sourceIn = sourceIn;
     clip->durationFrames = durationFrames;
+    // Measured from where the drag began, so that a shot made shorter than
+    // its hit and longer again in one go gets its sound back.
+    carryAlong(cutBeforeGesture(), false);
+    keepAsOwn(*findClip(clipId));
     return commit();
 }
 
 bool EditSession::setClipFraming(const std::string& clipId, AspectClass aspect, const Framing& framing, bool coalesce) {
     if (!findClip(clipId)) return false;
-    begin("Change framing", coalesce);
+    begin("Change framing", coalesce, clipId);
     findClip(clipId)->framing[aspectKey(aspect)] = framing;
+    keepAsOwn(*findClip(clipId));
     return commit();
 }
 
 bool EditSession::setClipAudio(const std::string& clipId, double gainDb, bool muted, bool coalesce) {
     if (!findClip(clipId)) return false;
-    begin("Change clip sound", coalesce);
+    begin("Change clip sound", coalesce, clipId);
     Clip* clip = findClip(clipId);
     clip->gameAudioGainDb = gainDb;
     clip->gameAudioMuted = muted;
+    keepAsOwn(*clip);
     return commit();
 }
 
 bool EditSession::setClipSpeed(const std::string& clipId, double speed, bool coalesce) {
     if (!findClip(clipId)) return false;
-    begin("Change clip speed", coalesce);
+    begin("Change clip speed", coalesce, clipId);
     findClip(clipId)->speed = speed;
+    keepAsOwn(*findClip(clipId));
     return commit();
 }
 
 bool EditSession::setClipRamp(const std::string& clipId, const SpeedRamp& ramp, bool coalesce) {
     if (!findClip(clipId)) return false;
-    begin("Change speed ramp", coalesce);
+    begin("Change speed ramp", coalesce, clipId);
     Clip* clip = findClip(clipId);
     clip->ramp = ramp;
     if (ramp.enabled) clip->gameAudioMuted = true;
+    keepAsOwn(*clip);
     return commit();
 }
 
@@ -451,8 +635,23 @@ bool EditSession::setClipImpact(const std::string& clipId, const ImpactFrame& im
     if (impact.enabled && (impact.atFrame < 0 || impact.holdFrames < 1 || impact.holdFrames > 120 || !(impact.strength >= 0.25 && impact.strength <= 2.0))) {
         return false;
     }
-    begin("Change impact frame", coalesce);
+    begin("Change impact frame", coalesce, clipId);
+    Clip& clip = *findClip(clipId);
+    // Its boom goes with it: the one at the old hit is moved, or a new one is
+    // made. One the user placed there is left alone.
+    std::vector<SoundEffect>& effects = editCut().soundEffects;
+    const std::int64_t was = clip.impact.enabled ? clip.timelineFrame + clip.impact.atFrame : -1;
+    std::int64_t now = impact.enabled && impact.atFrame < clip.durationFrames ? clip.timelineFrame + impact.atFrame : -1;
+    const auto boom = std::find_if(effects.begin(), effects.end(), [&](const SoundEffect& e) { return !e.locked && e.kind == SfxKind::Impact && e.timelineFrame == was; });
+    if (now >= 0 && std::any_of(effects.begin(), effects.end(), [&](const SoundEffect& e) { return e.locked && e.kind == SfxKind::Impact && e.timelineFrame == now; })) now = -1;
+    if (boom != effects.end()) {
+        if (now >= 0) boom->timelineFrame = now;
+        else effects.erase(boom);
+    } else if (now >= 0 && was != now) {
+        effects.push_back({freshId("sfx"), SfxKind::Impact, now, kImpactFrameGainDb, false});
+    }
     findClip(clipId)->impact = impact;
+    keepAsOwn(*findClip(clipId));
     return commit();
 }
 
@@ -475,8 +674,10 @@ bool EditSession::setClipTransition(const std::string& clipId, TransitionType ty
         if (frames >= 2) transition = {type, frames};
     }
     if (it->transition == transition) return true;
-    begin("Change transition", coalesce);
+    begin("Change transition", coalesce, clipId);
     editCut().clips[index].transition = transition;
+    soundForTransition(index);
+    keepAsOwn(editCut().clips[index]);
     return commit();
 }
 
@@ -527,7 +728,7 @@ bool EditSession::updateAudioClip(const AudioClip& clip, bool coalesce) {
     for (AudioClip& existing : editCut().audioClips) {
         if (existing.id != clip.id) continue;
         if (existing == clip) return true;
-        begin("Change a sound", coalesce);
+        begin("Change a sound", coalesce, clip.id);
         existing = clip;
         return commit();
     }
@@ -562,7 +763,7 @@ bool EditSession::updateSoundEffect(const SoundEffect& effect, bool coalesce) {
         SoundEffect changed = effect;
         // Moving or changing an effect makes it the user's: keep it on a re-roll.
         if (changed.locked == existing.locked) changed.locked = true;
-        begin("Change a sound effect", coalesce);
+        begin("Change a sound effect", coalesce, effect.id);
         for (SoundEffect& target : editCut().soundEffects) {
             if (target.id == changed.id) target = changed;
         }
@@ -587,7 +788,7 @@ bool EditSession::updateOverlay(const Overlay& overlay, bool coalesce) {
         // Changing a text or card makes it the user's: a new edit keeps it as it is
         // (unless the change was to let it go).
         if (changed.locked == existing.locked) changed.locked = true;
-        begin(overlay.kind == OverlayKind::Text ? "Change text" : "Change picture or card", coalesce);
+        begin(overlay.kind == OverlayKind::Text ? "Change text" : "Change picture or card", coalesce, overlay.id);
         // begin() may have reallocated nothing, but look the overlay up again
         // rather than rely on that.
         for (Overlay& target : editCut().overlays) {
@@ -668,6 +869,7 @@ bool EditSession::applyAutoEdit(const Cut& cut, Time musicIn, std::uint64_t seed
         }
     }
     editCut() = cut;
+    editCut().handEdited = false;
     editCut().audioClips = std::move(audioClips);
     // The cut keeps its identity and its end card; only its contents are new.
     editCut().id = id;
@@ -729,7 +931,11 @@ bool EditSession::setMuted(const MixMutes& muted) {
 bool EditSession::setMusic(const fs::path& file, double gainDb, Time musicIn, bool coalesce) {
     begin("Change music", coalesce);
     // A different song makes the joined music meaningless until the next automatic edit.
-    if (file != project_.music) project_.musicPlan.clear();
+    if (file != project_.music) {
+        project_.musicPlan.clear();
+        // The other cuts' places in the old song mean nothing in the new one.
+        for (Cut& cut : project_.cuts) cut.timing.musicPlan.clear(), cut.timing.musicIn = Time{};
+    }
     if (file.empty()) project_.moreMusic.clear();
     project_.music = file;
     project_.musicGainDb = gainDb;
@@ -749,6 +955,7 @@ bool EditSession::setMoreMusic(const std::vector<fs::path>& files) {
     begin("Change the songs", false);
     project_.moreMusic = files;
     project_.musicPlan.clear();
+    for (Cut& cut : project_.cuts) cut.timing.musicPlan.clear();
     return commit();
 }
 

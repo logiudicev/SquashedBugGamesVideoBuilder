@@ -639,10 +639,12 @@ void Editor::setMusicFile(const fs::path& file) {
     session_.setMusicCredit(credit);
     // New music means new cut points: redo an automatic edit to fit it.
     if (!session_.project().sources.empty() && cutIsAutomatic()) autoEditWanted_ = true;
+    if (session_.project().cuts.size() > 1) status("The other cuts still follow the old song's beats. Show each one and press Generate again.");
 }
 
 bool Editor::cutIsAutomatic() const {
     const auto& clips = session_.cut().clips;
+    if (session_.cut().handEdited) return false;
     return std::all_of(clips.begin(), clips.end(), [](const Clip& clip) { return !clip.locked && clip.id.starts_with("auto"); });
 }
 
@@ -653,7 +655,7 @@ void Editor::fileDropped(const std::string& path) {
     } else if (isAudioFile(file) || (!isVideoFile(file) && isSoundOnly(file))) {
         // A file named like neither is judged by what is in it.
         setMusicFile(file);
-        status("Music set to " + fileLabel(file));
+        if (session_.project().cuts.size() == 1) status("Music set to " + fileLabel(file));
     } else {
         addFootage(path, true);
     }
@@ -1880,7 +1882,7 @@ void Editor::clipInspector(const Clip& clip) {
     bool muted = clip.gameAudioMuted;
     float gain = static_cast<float>(clip.gameAudioGainDb);
     bool audioChanged = ImGui::Checkbox("Mute", &muted);
-    audioChanged |= ImGui::SliderFloat("Level", &gain, -40.0f, 6.0f, "%.1f dB");
+    audioChanged |= ImGui::SliderFloat("Level", &gain, -40.0f, 6.0f, "%.1f dB", ImGuiSliderFlags_AlwaysClamp);
     if (audioChanged) session_.setClipAudio(clip.id, gain, muted, true);
 
     if (source) {
@@ -2181,7 +2183,7 @@ void Editor::projectInspector() {
         ImGui::SameLine();
         if (ImGui::Button("Remove##music")) session_.setMusic({}, project.musicGainDb, Time{});
         float gain = static_cast<float>(project.musicGainDb);
-        if (ImGui::SliderFloat("Music level##music", &gain, -40.0f, 6.0f, "%.1f dB")) {
+        if (ImGui::SliderFloat("Music level##music", &gain, -40.0f, 6.0f, "%.1f dB", ImGuiSliderFlags_AlwaysClamp)) {
             session_.setMusic(project.music, gain, project.musicIn, true);
         }
         float start = static_cast<float>(project.musicIn.seconds());
@@ -3189,8 +3191,14 @@ void Editor::hideHudCheckbox() {
 
 void Editor::recoverFromError(const std::string& what) {
     log::error("unexpected problem, recovered: {}", what);
-    std::optional<std::string> backupError = session_.autosave();
-    if (!backupError && !unsavedBackup_.empty()) backupError = session_.backupUnsaved(unsavedBackup_);
+    std::optional<std::string> backupError;
+    // Whatever went wrong may go wrong again here: it must not end the program.
+    try {
+        backupError = session_.autosave();
+        if (!backupError && !unsavedBackup_.empty()) backupError = session_.backupUnsaved(unsavedBackup_);
+    } catch (const std::exception& e) {
+        backupError = e.what();
+    }
     if (backupError) log::error("the emergency backup failed: {}", *backupError);
     status("Something went wrong (" + what + "). Your work was backed up; save it soon. Details are in the log file.", true);
 }
@@ -3394,7 +3402,7 @@ void Editor::transitionControls(bool full) {
             ImGui::PopStyleColor();
         }
         ImGui::SliderFloat("Speed", &autoTransitionLength_, 0.5f, 2.0f,
-                           autoTransitionLength_ < 0.9f ? "snappier (%.1fx)" : autoTransitionLength_ > 1.1f ? "slower (%.1fx)" : "usual (%.1fx)");
+                           autoTransitionLength_ < 0.9f ? "snappier (%.1fx)" : autoTransitionLength_ > 1.1f ? "slower (%.1fx)" : "usual (%.1fx)", ImGuiSliderFlags_AlwaysClamp);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("How long each transition lasts, times its usual length.");
         ImGui::Checkbox("Sound with each transition", &autoTransitionSounds_);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("A whoosh or an impact under each one, from your brand's sounds\n(Look and sound) or the built-in ones.");
@@ -3979,6 +3987,8 @@ void Editor::frame(const char* rendererName, bool& quit) {
         autoOpening_ = kept.opening;
         choicesShown_ = shownChoices();
     }
+    // Letting go of a control ends its undo step.
+    if (!ImGui::IsAnyItemActive()) session_.endGesture();
     finishAutoEdit();
     // The other openings of a short video, one cut at a time: a copy of the
     // cut shown, then its own edit with the next strongest moment first.
@@ -4094,6 +4104,7 @@ void Editor::frame(const char* rendererName, bool& quit) {
     if (choicesRemake_ && !ImGui::IsAnyItemActive() && !autoEdit_.running && SDL_GetTicks() - choicesChangedTicks_ > 700) {
         choicesRemake_ = false;
         if (!session_.project().sources.empty() && cutIsAutomatic()) autoEditWanted_ = true;
+        else if (session_.cut().handEdited) status("You changed shots by hand, so the edit was not made again. Press Generate again to apply the setting; your shots are kept.");
     }
     // The words on the text cards are part of the edit: once the typing
     // stops, the automatic edit is made again with them.

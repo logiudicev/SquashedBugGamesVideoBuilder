@@ -41,6 +41,7 @@ std::vector<std::string> missingFiles(const Project& project) {
     for (const ProjectSound& sound : project.sounds) {
         if (!isFile(sound.file)) names.push_back(pathToUtf8(sound.file.filename()));
     }
+    if (!project.spotlight.portrait.empty() && !isFile(project.spotlight.portrait)) names.push_back(pathToUtf8(project.spotlight.portrait.filename()));
     for (const Cut& cut : project.cuts) {
         for (const Overlay& overlay : cut.overlays) {
             if (!overlay.file.empty() && !isFile(overlay.file)) names.push_back(pathToUtf8(overlay.file.filename()));
@@ -67,6 +68,8 @@ RelinkResult relinkMissing(Project& project, const std::vector<fs::path>& folder
     for (const ProjectSound& sound : project.sounds) {
         if (!isFile(sound.file)) wanted.emplace(lowerName(sound.file), fs::path{});
     }
+    const bool portraitMissing = !project.spotlight.portrait.empty() && !isFile(project.spotlight.portrait);
+    if (portraitMissing) wanted.emplace(lowerName(project.spotlight.portrait), fs::path{});
     for (const Cut& cut : project.cuts) {
         for (const Overlay& overlay : cut.overlays) {
             if (!overlay.file.empty() && !isFile(overlay.file)) wanted.emplace(lowerName(overlay.file), fs::path{});
@@ -104,9 +107,14 @@ RelinkResult relinkMissing(Project& project, const std::vector<fs::path>& folder
         }
     };
     for (ProjectSource& source : project.sources) {
-        if (!isFile(source.file)) apply(source.file);
+        if (isFile(source.file)) continue;
+        const fs::path was = source.file;
+        apply(source.file);
+        // The captions know the recording by its file.
+        if (project.devlog.wordsFrom == was) project.devlog.wordsFrom = source.file;
     }
     if (musicMissing) apply(project.music);
+    if (portraitMissing) apply(project.spotlight.portrait);
     for (fs::path& song : project.moreMusic) {
         if (!isFile(song)) apply(song);
     }

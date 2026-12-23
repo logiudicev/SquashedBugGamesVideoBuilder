@@ -985,7 +985,7 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
             }
         }
         // Each impact frame lands with a hit of its own.
-        for (const std::int64_t hitFrame : impactFrames) add(SfxKind::Impact, hitFrame, -4.0);
+        for (const std::int64_t hitFrame : impactFrames) add(SfxKind::Impact, hitFrame, kImpactFrameGainDb);
         if (result.cut.endCard.enabled) {
             if (bodyEnd - lastRiser >= riserRoom && bodyEnd >= riserRoom) add(SfxKind::Riser, bodyEnd, -8.0);
             add(SfxKind::Impact, bodyEnd, -2.0);  // the title lands

@@ -267,6 +267,9 @@ enum class SfxKind {
 
 /// The sound that goes with a transition, and how loud (dB), when one does:
 /// a whoosh for movement, an impact for flashes and hits.
+/// Level of the impact that lands with an impact frame.
+inline constexpr double kImpactFrameGainDb = -4.0;
+
 struct TransitionSound {
     SfxKind kind;
     double gainDb;
@@ -382,6 +385,9 @@ struct Cut {
     std::vector<AudioClip> audioClips;  ///< The user's own sounds on the timeline; may overlap.
     EndCard endCard;
     std::vector<Chapter> chapters;  ///< Ascending by frame; made with a spotlight; may be empty.
+    /// Shots were changed, moved or taken out by hand since the edit was made:
+    /// it is not made again without being asked.
+    bool handEdited = false;
     CutTiming timing;               ///< Used when the project has more than one cut; left empty with one.
 
     /// Frames of clips, i.e. where the end card starts.

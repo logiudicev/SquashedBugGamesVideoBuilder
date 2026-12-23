@@ -376,6 +376,7 @@ if(TBR_BUILD_TESTS)
     tests/test_audio_output.cpp
     tests/test_auto_editor.cpp
     tests/test_safe_file.cpp
+    tests/test_timeline_edits.cpp
     tests/test_beat_tracker.cpp
     tests/test_box_art.cpp
     tests/test_brand_config.cpp

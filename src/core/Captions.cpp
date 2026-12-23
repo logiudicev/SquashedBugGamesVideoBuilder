@@ -131,6 +131,43 @@ std::optional<Time> subtitleTime(const std::string& text) {
     return Time::fromSecondsRounded(hours * 3600.0 + minutes * 60.0 + seconds);
 }
 
+/// Whether `text` is well-formed UTF-8.
+bool isUtf8(const std::string& text) {
+    for (std::size_t i = 0; i < text.size();) {
+        const auto c = static_cast<unsigned char>(text[i]);
+        const std::size_t length = c < 0x80 ? 1 : c >= 0xC2 && c <= 0xDF ? 2 : c >= 0xE0 && c <= 0xEF ? 3 : c >= 0xF0 && c <= 0xF4 ? 4 : 0;
+        if (length == 0 || i + length > text.size()) return false;
+        for (std::size_t k = 1; k < length; ++k) {
+            if ((static_cast<unsigned char>(text[i + k]) & 0xC0) != 0x80) return false;
+        }
+        i += length;
+    }
+    return true;
+}
+
+/// Windows-1252, what many subtitle programs still write, as UTF-8.
+std::string fromWindows1252(const std::string& text) {
+    static constexpr unsigned kHigh[32] = {0x20AC, 0xFFFD, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160,
+                                           0x2039, 0x0152, 0xFFFD, 0x017D, 0xFFFD, 0xFFFD, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022,
+                                           0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0xFFFD, 0x017E, 0x0178};
+    std::string out;
+    for (const char each : text) {
+        const auto c = static_cast<unsigned char>(each);
+        const unsigned code = c >= 0x80 && c < 0xA0 ? kHigh[c - 0x80] : c;
+        if (code < 0x80) {
+            out += static_cast<char>(code);
+        } else if (code < 0x800) {
+            out += static_cast<char>(0xC0 | (code >> 6));
+            out += static_cast<char>(0x80 | (code & 0x3F));
+        } else {
+            out += static_cast<char>(0xE0 | (code >> 12));
+            out += static_cast<char>(0x80 | ((code >> 6) & 0x3F));
+            out += static_cast<char>(0x80 | (code & 0x3F));
+        }
+    }
+    return out;
+}
+
 std::string withoutTags(const std::string& line) {
     std::string out;
     bool inTag = false;
@@ -173,6 +210,7 @@ std::string readSubtitleWords(const std::filesystem::path& file, std::vector<Cap
         if (first && line.size() >= 3 && static_cast<unsigned char>(line[0]) == 0xEF) line.erase(0, 3);  // a UTF-8 mark
         first = false;
         if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (!isUtf8(line)) line = fromWindows1252(line);
         if (const std::size_t arrow = line.find("-->"); arrow != std::string::npos) {
             finish();
             std::string from = line.substr(0, arrow), to = line.substr(arrow + 3);
