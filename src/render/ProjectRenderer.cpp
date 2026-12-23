@@ -51,7 +51,7 @@ double songTrimDb(const std::filesystem::path& file) {
     std::error_code ec;
     const auto size = std::filesystem::file_size(file, ec);
     const auto time = ec ? std::filesystem::file_time_type{} : std::filesystem::last_write_time(file, ec);
-    const std::string key = pathToUtf8(file) + "|" + std::to_string(ec ? 0 : size) + "|" + std::to_string(time.time_since_epoch().count());
+    const std::string key = pathToUtf8(file) + "|" + std::to_string(static_cast<unsigned long long>(ec ? 0 : size)) + "|" + std::to_string(static_cast<long long>(time.time_since_epoch().count()));  // (128 bits wide on macOS)
     {
         const std::lock_guard lock(mutex);
         if (const auto found = known.find(key); found != known.end()) return found->second;
