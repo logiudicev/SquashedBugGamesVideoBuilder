@@ -477,3 +477,88 @@ TEST_CASE("skipped stretches are reported as joined time ranges", "[footage][mar
     CHECK(ranges[2] == std::pair{q * 7, q * 8});  // up to the end of the capture
     CHECK(FootageAnalysis{}.unusableRanges().empty());
 }
+
+TEST_CASE("fires burning beside a fight do not draw the crop away from the hero", "[footage][hero]") {
+    // Ten seconds of a level that scrolls now and then, with a fire every so
+    // often that flickers without a pause and moves with the level. The hero
+    // stays near the middle of the screen, strikes, and stands between blows.
+    Dir dir;
+    const fs::path file = dir.path / "fires.mp4";
+    media::MovieSettings settings;
+    settings.width = kW;
+    settings.height = kH;
+    settings.frameRate = Rate{kFps, 1};
+    settings.speed = media::EncodeSpeed::Draft;
+    settings.quality = 14;
+    std::string error;
+    auto writer = media::MovieWriter::create(file, settings, error);
+    REQUIRE(writer);
+    std::uint32_t seed = 7;
+    const auto random = [&] { return (seed = seed * 1664525u + 1013904223u) >> 24; };
+    const int levelWidth = kW * 4;
+    std::vector<std::uint8_t> level(static_cast<std::size_t>(levelWidth) * kH);
+    for (int by = 0; by < kH; by += 12) {
+        for (int bx = 0; bx < levelWidth; bx += 12) {
+            const auto value = static_cast<std::uint8_t>(30 + random() % 80);
+            for (int y = by; y < std::min(kH, by + 12); ++y) {
+                for (int x = bx; x < std::min(levelWidth, bx + 12); ++x) level[static_cast<std::size_t>(y) * levelWidth + x] = value;
+            }
+        }
+    }
+    media::Image image(kW, kH);
+    std::vector<int> flames(2000, 0);
+    const std::vector<float> silence(static_cast<std::size_t>(48000 / kFps) * 2, 0.0f);
+    int scroll = 0;
+    for (int f = 0; f < 10 * kFps; ++f) {
+        const int second = f / kFps;
+        if (second % 3 == 1) scroll += 3;  // walks on for one second in three
+        for (int y = 0; y < kH; ++y) {
+            for (int x = 0; x < kW; ++x) {
+                std::uint8_t* px = image.at(x, y);
+                px[0] = px[1] = px[2] = level[static_cast<std::size_t>(y) * levelWidth + x + scroll];
+                px[3] = 255;
+            }
+        }
+        // Fires 60 wide and 60 high, one every 210 pixels of the level.
+        if (f % 2 == 0) {
+            for (int& flame : flames) flame = static_cast<int>(random() % 160);
+        }
+        for (int y = 70; y < 130; ++y) {
+            for (int x = 0; x < kW; ++x) {
+                const int inLevel = (x + scroll) % 210;
+                if (inLevel >= 60) continue;
+                const int flame = flames[static_cast<std::size_t>(((x + scroll) / 210) * 36 + ((y - 70) / 10) * 6 + inLevel / 10)];
+                std::uint8_t* px = image.at(x, y);
+                for (int c = 0; c < 3; ++c) px[c] = static_cast<std::uint8_t>(std::min(255, px[c] + flame));
+            }
+        }
+        // The hero: a figure 26 wide that lunges a little to either side, half of the time.
+        const int lunge = (f / 12) % 2 ? static_cast<int>(12 * std::sin(f * 0.8)) : 0;
+        for (int y = 95; y < 160; ++y) {
+            for (int x = 150 + lunge; x < 176 + lunge; ++x) {
+                std::uint8_t* px = image.at(x, y);
+                px[0] = px[1] = px[2] = (y / 8) % 2 ? 230 : 15;
+            }
+        }
+        REQUIRE(writer->writeVideo(image));
+        REQUIRE(writer->writeAudio(silence));
+    }
+    REQUIRE(writer->finish());
+
+    const AnalyzeResult result = analyzeFootage(file);
+    INFO(result.error);
+    REQUIRE(result.ok());
+    int lost = 0;
+    float furthest = 0.0f;
+    for (const FootageWindow& w : result.analysis->windows) {
+        const float off = std::fabs(w.heroX - 0.51f);
+        furthest = std::max(furthest, off);
+        lost += off > 0.1f;
+    }
+    INFO(lost << " of " << result.analysis->windows.size() << " windows off the hero, at worst by " << furthest);
+    CHECK(lost == 0);
+    // The fire counts for little of what moves: most of it is around the hero.
+    double x = 0, y = 0;
+    result.analysis->centerOver(Time{}, Time::fromSeconds(10), x, y);
+    CHECK(x == Catch::Approx(0.51).margin(0.08));
+}

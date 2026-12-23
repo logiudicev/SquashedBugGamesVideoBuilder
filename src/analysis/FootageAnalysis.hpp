@@ -42,7 +42,7 @@ struct FootageWindow {
 };
 
 struct FootageAnalysis {
-    static constexpr int kVersion = 5;  ///< Raise when the analysis changes, so caches are redone.
+    static constexpr int kVersion = 6;  ///< Raise when the analysis changes, so caches are redone.
     Time windowLength = Time{kTicksPerSecond / 4};
     std::vector<FootageWindow> windows;
     std::vector<MaskRect> masks;  ///< The masks the analysis was made with.

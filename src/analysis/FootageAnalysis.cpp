@@ -26,10 +26,14 @@ namespace fs = std::filesystem;
 constexpr int kWidth = 160, kHeight = 90;
 constexpr double kAnalysisRate = 15.0;  // pictures compared per second
 constexpr int kMaxShift = 16;           // the most camera travel looked for, in analysis pixels per picture
+constexpr int kCell = 4;                // the patches movement is judged in, in analysis pixels
+constexpr int kCellsAcross = kWidth / kCell, kCellsDown = (kHeight + kCell - 1) / kCell;
+using Cells = std::array<float, static_cast<std::size_t>(kCellsAcross) * kCellsDown>;
 constexpr double kFullTravel = 3.0;     // this much shift per picture is plain running
 
 /// Raw measurements for one window, before scaling to 0..1.
 struct Raw {
+    double change = 0;  ///< Everything that moves, flickering scenery included.
     double motion = 0, flash = 0, sound = 0, weightX = 0, weightY = 0, weight = 0, brightness = 0, contrast = 0, shift = 0;
     std::array<double, 16> columns{};
     int pictures = 0;
@@ -41,6 +45,14 @@ double percentile(std::vector<double> values, double fraction) {
     const auto index = static_cast<std::size_t>(fraction * static_cast<double>(values.size() - 1));
     std::nth_element(values.begin(), values.begin() + static_cast<std::ptrdiff_t>(index), values.end());
     return values[index];
+}
+
+/// How likely a followed hero is at `x` (0 left, 1 right) before anything is
+/// known: most in the middle, about a third of that at a quarter of the width
+/// from the side.
+double nearMiddle(double x) {
+    const double away = (x - 0.5) / 0.17;
+    return std::exp(-0.5 * away * away);
 }
 
 std::vector<std::uint8_t> buildMask(const std::vector<MaskRect>& masks) {
@@ -69,7 +81,7 @@ void followHero(FootageAnalysis& analysis, const std::vector<std::array<float, k
     constexpr int kHalfBody = 6;        // half the width of a figure, in analysis pixels
     constexpr int kMaxStep = 10;        // the farthest the hero moves across the screen between pictures
     constexpr float kStepCost = 0.02f;  // per pixel moved: prefers a steady path
-    constexpr float kHomePull = 0.35f;  // per screen width away from the hero's usual place
+    constexpr float kHomePull = 0.8f;   // per screen width away from the hero's usual place
     std::optional<double> home = analysis.heroPosition();
     // A sharper fix on the hero's place: while the camera travels, the world
     // and everyone standing in it slide across the screen, and with the
@@ -89,17 +101,22 @@ void followHero(FootageAnalysis& analysis, const std::vector<std::array<float, k
         }
         if (pictures >= 15 && pictures * 50 >= count) {  // at least a second of travel, and 2% of the capture
             int peak = 0;
-            double top = -1;
+            double top = -1, topLikely = -1;
             for (int x = 0; x < kWidth; ++x) {
                 double inside = 0;
                 for (int k = std::max(0, x - kHalfBody); k <= std::min(kWidth - 1, x + kHalfBody); ++k) inside += traveling[static_cast<std::size_t>(k)];
-                if (inside > top) top = inside, peak = x;
+                // A camera that follows somebody keeps them well inside the picture:
+                // of two lively places the one nearer the middle is the hero.
+                const double likely = inside * nearMiddle((x + 0.5) / kWidth);
+                if (likely > topLikely) topLikely = likely, top = inside, peak = x;
             }
             // It must stand out: an even spread would put (2 * kHalfBody + 1) / kWidth of the movement in any such span.
             if (top / static_cast<double>(pictures) > 2.0 * (2 * kHalfBody + 1) / kWidth) home = (peak + 0.5) / kWidth;
         }
     }
-    const float homeX = static_cast<float>(home.value_or(0.5) * kWidth);
+    // With no such place found (too much else moves), the middle is the best guess.
+    if (!home) home = 0.5;
+    const float homeX = static_cast<float>(*home * kWidth);
 
     // The share of each picture's movement within a body's width of each position.
     std::vector<double> totals(count);
@@ -280,9 +297,10 @@ public:
                 if (changed * 100 < kColumns * kRows * 30 || helped * 100 < changed * 50) bestShift = 0;
             }
             w.shift += std::abs(bestShift);
-            // What still changes with the travel taken out: the characters and effects.
-            double change = 0, wx = 0, wy = 0;
-            std::array<float, kWidth> profile{};
+            // What still changes with the travel taken out: the characters and
+            // effects, and whatever flickers in the scenery (see calmScenery).
+            double change = 0;
+            Cells patches{};
             const int x0 = std::max(0, bestShift), x1 = std::min(kWidth, kWidth + bestShift);
             for (int y = 0; y < kHeight; ++y) {
                 for (int x = x0; x < x1; ++x) {
@@ -292,18 +310,14 @@ public:
                     const int d = std::abs(static_cast<int>(luma[i]) - static_cast<int>(previous[j]));
                     if (d < 6) continue;  // below this is compression noise
                     change += d;
-                    w.columns[static_cast<std::size_t>(x * 16 / kWidth)] += d;
-                    profile[static_cast<std::size_t>(x)] += static_cast<float>(d);
-                    wx += d * (x + 0.5);
-                    wy += d * (y + 0.5);
+                    patches[static_cast<std::size_t>((y / kCell) * kCellsAcross + x / kCell)] += static_cast<float>(d);
                 }
             }
-            w.motion += change / (255.0 * static_cast<double>(kept));
-            w.weightX += wx / kWidth;
-            w.weightY += wy / kHeight;
-            w.weight += change;
+            w.change += change / (255.0 * static_cast<double>(kept));
             w.flash = std::max(w.flash, brightness - previousBrightness);
-            profiles.push_back(profile);
+            cells.push_back(patches);
+            traveled += bestShift;
+            worldX.push_back(traveled);
             profileWindow.push_back(index);
             profileShift.push_back(bestShift);
         }
@@ -316,6 +330,7 @@ public:
 
     [[nodiscard]] FootageAnalysis finish(const std::vector<double>& sound, const std::vector<MaskRect>& masks) {
         for (std::size_t i = 0; i < windowCount && i < sound.size(); ++i) raw[i].sound = sound[i];
+        calmScenery();
         FootageAnalysis analysis;
         analysis.windowLength = window;
         analysis.masks = masks;
@@ -324,6 +339,7 @@ public:
         for (Raw& w : raw) {
             if (w.pictures > 0) {
                 w.motion /= w.pictures;
+                w.change /= w.pictures;
                 w.shift /= w.pictures;
                 w.brightness /= w.pictures;
                 w.contrast /= w.pictures;
@@ -353,7 +369,7 @@ public:
             }
             // Still pictures (pause, menus, loading) barely change at all; black
             // and blank frames have neither brightness nor detail.
-            const bool still = w.motion < 0.0002;
+            const bool still = w.change < 0.0002;
             const bool blank = w.brightness < 0.03 || w.contrast < 0.01;
             out.usable = w.pictures > 0 && !still && !blank;
         }
@@ -387,6 +403,54 @@ public:
     }
 
 private:
+    /// Takes the flicker of the scenery out of the movement and spreads what
+    /// is left over the windows and profiles. A fire burning behind a fight
+    /// changes from picture to picture without a pause, at one place in the
+    /// level; a fighter strikes, stands and steps. So what a patch of the
+    /// level always does, over some seconds, is scenery, and only what goes
+    /// well beyond it is somebody moving.
+    void calmScenery() {
+        constexpr int kReach = 60, kStep = 3;    // pictures looked at on each side (4 s), every third
+        constexpr double kAlways = 0.30;         // the level a patch is above for seven tenths of the time
+        constexpr float kBeyond = 2.5f;          // flicker varies: this many times its usual low is still flicker
+        const auto count = static_cast<int>(cells.size());
+        profiles.assign(cells.size(), {});
+        std::vector<float> seen;
+        for (int t = 0; t < count; ++t) {
+            Raw& w = raw[profileWindow[static_cast<std::size_t>(t)]];
+            double change = 0;
+            for (int cx = 0; cx < kCellsAcross; ++cx) {
+                for (int cy = 0; cy < kCellsDown; ++cy) {
+                    const float now = cells[static_cast<std::size_t>(t)][static_cast<std::size_t>(cy * kCellsAcross + cx)];
+                    if (now <= 0.0f) continue;
+                    seen.clear();
+                    for (int k = std::max(0, t - kReach); k <= std::min(count - 1, t + kReach); k += kStep) {
+                        // The same patch of the level, wherever the camera had it then.
+                        const int x = cx * kCell + kCell / 2 + worldX[static_cast<std::size_t>(k)] - worldX[static_cast<std::size_t>(t)];
+                        if (x < 0 || x >= kWidth) continue;
+                        seen.push_back(cells[static_cast<std::size_t>(k)][static_cast<std::size_t>(cy * kCellsAcross + x / kCell)]);
+                    }
+                    float usual = 0.0f;
+                    if (seen.size() >= 10) {
+                        const auto low = seen.begin() + static_cast<std::ptrdiff_t>(kAlways * static_cast<double>(seen.size() - 1));
+                        std::nth_element(seen.begin(), low, seen.end());
+                        usual = *low;
+                    }
+                    const float moved = std::max(0.0f, now - kBeyond * usual);
+                    if (moved <= 0.0f) continue;
+                    change += moved;
+                    const double x = cx * kCell + kCell / 2.0, y = std::min(cy * kCell + kCell / 2.0, static_cast<double>(kHeight));
+                    w.columns[static_cast<std::size_t>(static_cast<int>(x) * 16 / kWidth)] += moved;
+                    w.weightX += moved * x / kWidth;
+                    w.weightY += moved * y / kHeight;
+                    for (int k = 0; k < kCell; ++k) profiles[static_cast<std::size_t>(t)][static_cast<std::size_t>(cx * kCell + k)] += moved / kCell;
+                }
+            }
+            w.weight += change;
+            w.motion += change / (255.0 * static_cast<double>(kept));
+        }
+    }
+
     Time window;
     std::size_t windowCount;
     std::vector<Raw> raw;
@@ -399,6 +463,10 @@ private:
     std::vector<std::array<float, kWidth>> profiles;
     std::vector<std::size_t> profileWindow;
     std::vector<int> profileShift;
+    // The movement of every picture by patches, and how far the level had scrolled.
+    std::vector<Cells> cells;
+    std::vector<int> worldX;
+    int traveled = 0;
 };
 
 // --- the pictures kept in the cache -----------------------------------------
@@ -761,10 +829,14 @@ std::optional<double> FootageAnalysis::heroPosition() const {
         for (std::size_t s = 0; s < kStrips; ++s) strips[s] += w.columns[s], total += w.columns[s];
     }
     if (total <= 0.0) return std::nullopt;
-    // The busiest pair of neighboring strips.
+    // The busiest pair of neighboring strips, one nearer the middle before one
+    // at the side: a camera that follows somebody keeps them well inside the
+    // picture, and a fire or a sign at the side can be busier than they are.
     std::size_t best = 0;
+    double bestLikely = -1.0;
     for (std::size_t s = 0; s + 1 < kStrips; ++s) {
-        if (strips[s] + strips[s + 1] > strips[best] + strips[best + 1]) best = s;
+        const double likely = (strips[s] + strips[s + 1]) * nearMiddle(static_cast<double>(s + 1) / kStrips);
+        if (likely > bestLikely) bestLikely = likely, best = s;
     }
     // It must stand out: an even spread would give each pair an eighth.
     if ((strips[best] + strips[best + 1]) / total < 0.18) return std::nullopt;
