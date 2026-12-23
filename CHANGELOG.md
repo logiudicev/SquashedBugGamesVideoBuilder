@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.2
+
+Fixed:
+- In 1:1, 4:5 and 9:16 the crop chased fires burning behind a fight and lost the hero, who ended up at the edge or out of the picture. Flicker that stays at one place in the level no longer counts as somebody moving, and the crop keeps closer to where the camera holds the hero. Captures are looked at again the first time an edit is made; press **Generate again** on an existing project to get the new framing.
+
 ## 0.8.1
 
 Fixed:
