@@ -45,6 +45,9 @@ struct ImageEffect {
     float glitchSeed = 0;            ///< Changes the glitch pattern; vary it per frame.
     float desaturate = 0;            ///< 0 (full color) to 1 (gray); below 0 makes colors stronger.
     RgbaF tint{0, 0, 0, 0};          ///< A display color; `a` is how far the picture takes it on (its own alpha is kept).
+    /// The part of the picture that may be read, in its pixels; no width means
+    /// all of it. A slide or a blur that reaches past it repeats its edge.
+    RectF bounds{0, 0, 0, 0};
 };
 
 class Compositor {
@@ -139,7 +142,7 @@ private:
                         copyProgram_ = BGFX_INVALID_HANDLE, textProgram_ = BGFX_INVALID_HANDLE,
                         outputProgram_ = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle sampler_ = BGFX_INVALID_HANDLE, imageSize_ = BGFX_INVALID_HANDLE,
-                        imageParams_ = BGFX_INVALID_HANDLE, imageEffect_ = BGFX_INVALID_HANDLE, imageTint_ = BGFX_INVALID_HANDLE,
+                        imageParams_ = BGFX_INVALID_HANDLE, imageEffect_ = BGFX_INVALID_HANDLE, imageTint_ = BGFX_INVALID_HANDLE, imageBounds_ = BGFX_INVALID_HANDLE,
                         blurStep_ = BGFX_INVALID_HANDLE,
                         textFill_ = BGFX_INVALID_HANDLE, textOutline_ = BGFX_INVALID_HANDLE,
                         textShadow_ = BGFX_INVALID_HANDLE, outputParams_ = BGFX_INVALID_HANDLE,

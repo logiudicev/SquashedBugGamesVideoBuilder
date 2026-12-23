@@ -359,3 +359,42 @@ int main(int argc, char** argv) {
     SDL_Quit();
     return result;
 }
+
+TEST_CASE("a strip trimmed off a picture is never read: a slide and a blur repeat the edge of what is left", "[compositor][trim]") {
+    // A green strip along the top (a game's HUD), blue below it.
+    Image source(256, 144);
+    for (int y = 0; y < 144; ++y) {
+        for (int x = 0; x < 256; ++x) {
+            std::uint8_t* p = source.at(x, y);
+            p[0] = 0, p[1] = y < 30 ? 255 : 0, p[2] = y < 30 ? 0 : 255, p[3] = 255;
+        }
+    }
+    GpuImage gpu = upload(source);
+    const RectF shown{0, 30, 256, 114}, target{0, 0, 256, 114};
+    const auto greenest = [](const Image& image) {
+        int most = 0;
+        for (std::size_t i = 0; i < image.pixels.size(); i += 4) most = std::max<int>(most, image.pixels[i + 1]);
+        return most;
+    };
+    ImageEffect kept;
+    kept.bounds = shown;
+    for (const ImageFilter filter : {ImageFilter::Smooth, ImageFilter::PixelSharp}) {
+        // As drawn: nothing of the strip, with the area named or not.
+        CHECK(greenest(render(256, 114, [&](Compositor& c) { c.drawImage(gpu, shown, target, filter, 1.0f, 1.0f, kept); })) < 8);
+        // Slid up by forty rows (a whip pan): without the area the strip comes back, with it the edge is repeated.
+        const RectF slid{0, -10, 256, 114};
+        CHECK(greenest(render(256, 114, [&](Compositor& c) { c.drawImage(gpu, slid, target, filter); })) > 200);
+        CHECK(greenest(render(256, 114, [&](Compositor& c) { c.drawImage(gpu, slid, target, filter, 1.0f, 1.0f, kept); })) < 8);
+    }
+    // Motion blur reaches sixty rows up and down: the same.
+    ImageEffect blurred;
+    blurred.motionY = 120.0f;
+    CHECK(greenest(render(256, 114, [&](Compositor& c) { c.drawImage(gpu, shown, target, ImageFilter::Smooth, 1.0f, 1.0f, blurred); })) > 40);
+    blurred.bounds = shown;
+    CHECK(greenest(render(256, 114, [&](Compositor& c) { c.drawImage(gpu, shown, target, ImageFilter::Smooth, 1.0f, 1.0f, blurred); })) < 8);
+    // A glitch and a color split too.
+    ImageEffect broken = kept;
+    broken.glitch = 1.0f;
+    CHECK(greenest(render(256, 114, [&](Compositor& c) { c.drawImage(gpu, RectF{0, 0, 256, 114}, target, ImageFilter::Smooth, 1.0f, 1.0f, broken); })) < 8);
+    g_compositor->destroy(gpu);
+}

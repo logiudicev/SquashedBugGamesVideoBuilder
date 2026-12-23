@@ -497,6 +497,23 @@ void Editor::openProject(const fs::path& file, bool checkAutosave) {
     findMissingFiles({file.parent_path()}, true);
 }
 
+void Editor::clearSelection() {
+    selectedClip_.clear();
+    selectedOverlay_.clear();
+    selectedEffect_.clear();
+    selectedSound_.clear();
+    selectedEndCard_ = false;
+}
+
+std::string Editor::heldMessage() const {
+    const auto& clips = session_.cut().clips;
+    const char* button = fullEditor_ ? "Generate again" : "Make it again";
+    if (std::any_of(clips.begin(), clips.end(), [](const Clip& clip) { return clip.locked; })) {
+        return std::format("Shots you changed by hand are kept, so the edit was not made again. Press {} to apply the setting around them.", button);
+    }
+    return std::format("You removed or moved shots by hand, so the edit was not made again. {} makes the whole edit anew.", button);
+}
+
 void Editor::forgetProjectState() {
     // An edit still being made belongs to the project that is going away.
     autoEdit_.cancel = true;
@@ -507,6 +524,8 @@ void Editor::forgetProjectState() {
     cardsRemake_ = false;
     choicesRemake_ = false;
     spotlightRemake_ = false;
+    openingsQueued_.clear();  // the openings still to be made were this project's
+    openingsMaking_ = false;
     showMarker_ = markerPlaying_ = false;
     markerMove_.clear();
     skipped_.clear();
@@ -521,9 +540,7 @@ void Editor::forgetProjectState() {
     autoFoundBpm_ = 0.0;
     autoDropFrame_ = -1;
     tempoTaps_.clear();
-    selectedClip_.clear();
-    selectedOverlay_.clear();
-    selectedEndCard_ = false;
+    clearSelection();
     previewError_.clear();
     exportFolder_.clear();
     brandScopeKnown_ = false;
@@ -992,12 +1009,11 @@ void Editor::previewPanel() {
 // --- timeline --------------------------------------------------------------------
 
 void Editor::showCut(std::size_t index) {
-    if (index == session_.cutIndex()) return;
+    // The edit being made is the shown cut's: it stays shown until that is done.
+    if (index == session_.cutIndex() || autoEdit_.running) return;
     pause();
     session_.selectCut(index);
-    selectedClip_.clear();
-    selectedOverlay_.clear();
-    selectedEndCard_ = false;
+    clearSelection();
     frame_ = 0;
 }
 
@@ -1017,16 +1033,20 @@ void Editor::cutPicker() {
             status(std::format("A project can hold {} cuts at most.", kMaxCuts), true);
             return;
         }
-        selectedClip_.clear();
-        selectedOverlay_.clear();
-        selectedEndCard_ = false;
+        clearSelection();
         frame_ = 0;
         if (!copy && !session_.project().sources.empty()) autoEditWanted_ = true;
         status(copy ? "Copied the cut. Changes to it leave the other alone." : std::format("Added a {}. Its edit is made from the same footage.", kindName(kind)));
     };
     bool openRename = false;
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);
-    if (ImGui::BeginCombo("##cut", session_.cut().name.c_str(), ImGuiComboFlags_HeightLargest)) {
+    // The edit being made is this cut's: another cannot be shown until it is done.
+    const bool making = autoEdit_.running;
+    ImGui::BeginDisabled(making);
+    const bool listOpen = ImGui::BeginCombo("##cut", session_.cut().name.c_str(), ImGuiComboFlags_HeightLargest);
+    ImGui::EndDisabled();
+    if (making && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("This cut's edit is being made. Other cuts can be shown when it is done.");
+    if (listOpen) {
         for (std::size_t i = 0; i < project.cuts.size(); ++i) {
             const Cut& c = project.cuts[i];
             const CutTiming timing = project.timingOf(c);
@@ -1045,9 +1065,7 @@ void Editor::cutPicker() {
             pause();
             const std::string gone = session_.cut().name;
             if (session_.removeCut(shown)) {
-                selectedClip_.clear();
-                selectedOverlay_.clear();
-                selectedEndCard_ = false;
+                clearSelection();
                 frame_ = 0;
                 status("Removed " + gone + " (Ctrl+Z brings it back)");
             }
@@ -1114,9 +1132,7 @@ void Editor::timelinePanel() {
                     break;
                 }
                 selectedSound_ = id;
-                selectedClip_.clear();
-                selectedOverlay_.clear();
-                selectedEndCard_ = false;
+                clearSelection();
                 start += length;  // several files follow one another
             }
         });
@@ -1141,7 +1157,13 @@ void Editor::timelinePanel() {
         }
         ImGui::EndPopup();
     }
-    ImGui::SameLine();
+    // In a narrow window the row goes on below instead of out of sight.
+    const auto onThisRowIfRoom = [](float needed) {
+        ImGui::SameLine();
+        if (ImGui::GetContentRegionAvail().x < needed) ImGui::NewLine();
+    };
+    const float toolEm = ImGui::GetFontSize();
+    onThisRowIfRoom(toolEm * 9.5f);
     ImGui::BeginDisabled(selectedClip_.empty());
     const auto clipIndex = [&]() -> int {
         for (std::size_t i = 0; i < cut.clips.size(); ++i) {
@@ -1159,7 +1181,7 @@ void Editor::timelinePanel() {
         }
     }
     ImGui::EndDisabled();
-    ImGui::SameLine();
+    onThisRowIfRoom(toolEm * 4.5f);
     ImGui::BeginDisabled(selectedClip_.empty() && selectedOverlay_.empty());
     if (ImGui::Button("Remove")) {
         if (!selectedClip_.empty()) session_.removeClip(selectedClip_);
@@ -1168,9 +1190,9 @@ void Editor::timelinePanel() {
         selectedOverlay_.clear();
     }
     ImGui::EndDisabled();
-    ImGui::SameLine();
+    onThisRowIfRoom(toolEm * 9.0f);
     ImGui::TextDisabled("%d clips, %s", static_cast<int>(cut.clips.size()), timecode(cut.totalFrames(), rate).c_str());
-    ImGui::SameLine();
+    onThisRowIfRoom(toolEm * 10.5f);
     cutPicker();
 
     // The strip: a ruler, a row of overlays, a row of clips and the end card.
@@ -1333,6 +1355,8 @@ void Editor::timelinePanel() {
         const bool selected = clip.id == selectedClip_;
         const bool gone = sourceMissing(clip.source);
         draw->AddRectFilled(a, b, gone ? IM_COL32(110, 32, 36, 255) : i % 2 == 0 ? IM_COL32(58, 62, 74, 255) : IM_COL32(68, 72, 86, 255), 3.0f);
+        // A shot kept by hand has an amber top edge, whatever its width.
+        if (clip.locked) draw->AddRectFilled(a, ImVec2(b.x, a.y + 3.0f), IM_COL32(240, 170, 40, 255), 3.0f);
         if (selected) draw->AddRect(a, b, accent, 3.0f, 0, 2.0f);
         draw->PushClipRect(a, b, true);
         const ProjectSource* source = session_.project().findSource(clip.source);
@@ -1344,7 +1368,8 @@ void Editor::timelinePanel() {
         // A squeezed row has room for the name only; the rest is in the tooltip and the inspector.
         if (clipHeight >= em * 2.3f) draw->AddText(ImVec2(labelX, a.y + 3 + em * 1.2f), IM_COL32(255, 255, 255, 130), detail.c_str());
         draw->PopClipRect();
-        if (clicked && mouse.x >= a.x && mouse.x < b.x && mouse.y >= a.y && mouse.y < b.y) clickedClip = clip.id;
+        // (Not when the press already took the end of the shot before: its handle reaches a little over the cut.)
+        if (clicked && pressedMode != TimelineDrag::ClipEnd && mouse.x >= a.x && mouse.x < b.x && mouse.y >= a.y && mouse.y < b.y) clickedClip = clip.id;
         // The end of a shot can be dragged to make it longer or shorter.
         if (mouse.y >= a.y && mouse.y < b.y && std::fabs(mouse.x - b.x) <= std::min(em * 0.35f, (b.x - a.x) / 3.0f)) {
             if (hovered && !active) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
@@ -1713,6 +1738,13 @@ void Editor::clipInspector(const Clip& clip) {
     const media::MediaInfo* info = sourceInfo(clip.source);
     ImGui::SeparatorText("Clip");
     if (source) ImGui::TextWrapped("%s", fileLabel(source->file).c_str());
+    {
+        bool kept = clip.locked;
+        if (ImGui::Checkbox("Keep this shot when the edit is made again", &kept)) session_.setClipLocked(clip.id, kept);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Ticked by itself when you change a shot. While any shot is kept, settings do not\nremake the edit by themselves: press Generate again. Untick to hand the shot back.");
+        }
+    }
     if (info && info->video) {
         ImGui::TextDisabled("%dx%d, %.2f fps%s, %.1f s", info->video->width, info->video->height,
                             info->video->averageRate.perSecond(), info->video->variableFrameRate ? " (variable)" : "",
@@ -1723,7 +1755,10 @@ void Editor::clipInspector(const Clip& clip) {
     float start = static_cast<float>(clip.sourceIn.seconds());
     float length = static_cast<float>(static_cast<double>(clip.durationFrames) / fps);
     const float maxLength = std::max(static_cast<float>(1.0 / fps), static_cast<float>((sourceSeconds - start) / clip.speed));
-    bool changed = ImGui::SliderFloat("Starts at", &start, 0.0f, std::max(0.0f, sourceSeconds - 0.05f), "%.2f s in the footage");
+    // No later than leaves footage for the whole shot: past the end the last picture would be held.
+    const float latestStart = std::max(0.0f, sourceSeconds - static_cast<float>(clipSourceFrames(clip, clip.durationFrames) / rate.perSecond()));
+    bool changed = ImGui::SliderFloat("Starts at", &start, 0.0f, latestStart, "%.2f s in the footage", ImGuiSliderFlags_AlwaysClamp);
+    start = std::min(start, std::max(latestStart, static_cast<float>(clip.sourceIn.seconds())));
     changed |= ImGui::SliderFloat("Length", &length, static_cast<float>(1.0 / fps), std::min(maxLength, 30.0f), "%.2f s");
     if (changed) {
         const auto frames = std::max<std::int64_t>(1, std::llround(static_cast<double>(length) * fps));
@@ -1957,8 +1992,6 @@ void Editor::clipInspector(const Clip& clip) {
 
         ignoreAreasInspector(*source);
     }
-    bool locked = clip.locked;
-    if (ImGui::Checkbox("Lock (keep when the edit is regenerated)", &locked)) session_.setClipLocked(clip.id, locked);
 }
 
 void Editor::ignoreAreasInspector(const ProjectSource& source) {
@@ -2870,9 +2903,13 @@ void Editor::effectInspector(const SoundEffect& original) {
     }
     {
         // How it moves between the speakers.
-        const std::pair<SfxMotion, const char*> motions[] = {{SfxMotion::Auto, "Automatic"}, {SfxMotion::LeftToRight, "Left to right"}, {SfxMotion::RightToLeft, "Right to left"},
-                                                             {SfxMotion::Outward, "Opens outward"}, {SfxMotion::Center, "Stays in the middle"}};
-        const char* shown = "Automatic";
+        // A whoosh travels; an impact and a riser are wide by themselves, or stay in the middle.
+        const bool travels = effect.kind == SfxKind::Whoosh;
+        if (!travels && effect.motion != SfxMotion::Center && effect.motion != SfxMotion::Auto) effect.motion = SfxMotion::Auto, changed = true;
+        std::vector<std::pair<SfxMotion, const char*>> motions = {{SfxMotion::Auto, travels ? "Automatic" : "Wide"}};
+        if (travels) motions.insert(motions.end(), {{SfxMotion::LeftToRight, "Left to right"}, {SfxMotion::RightToLeft, "Right to left"}, {SfxMotion::Outward, "Opens outward"}});
+        motions.emplace_back(SfxMotion::Center, "Stays in the middle");
+        const char* shown = motions.front().second;
         for (const auto& [motion, label] : motions) {
             if (motion == effect.motion) shown = label;
         }
@@ -3090,6 +3127,11 @@ void Editor::exportBody() {
             ImGui::PushStyleColor(ImGuiCol_Text, job.state == ExportJob::State::Failed ? kErrorColor : kWarnColor);
             ImGui::TextWrapped("%s", job.message.c_str());
             ImGui::PopStyleColor();
+        } else if (!job.warning.empty() && job.state == ExportJob::State::Done) {
+            // Written, but not quite as made: say what was left out.
+            ImGui::PushStyleColor(ImGuiCol_Text, kWarnColor);
+            ImGui::TextWrapped("Note: %s", job.warning.c_str());
+            ImGui::PopStyleColor();
         }
     }
 }
@@ -3166,6 +3208,18 @@ void Editor::makePanel() {
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("It is made again by itself when the moves change.");
         } else {
             ImGui::TextDisabled("%d shots%s", static_cast<int>(cut.clips.size()), project.music.empty() ? "" : ", cut to the music");
+            if (!cutIsAutomatic()) {
+                // Shots changed by hand hold the edit: say so for as long as it is true.
+                const auto kept = std::count_if(cut.clips.begin(), cut.clips.end(), [](const Clip& clip) { return clip.locked; });
+                ImGui::PushStyleColor(ImGuiCol_Text, kWarnColor);
+                ImGui::TextWrapped("%s", kept > 0 ? std::format("{} shot{} changed by hand: settings wait for \"Make it again\".", kept, kept == 1 ? "" : "s").c_str()
+                                                  : "Shots were removed or moved by hand: settings wait for \"Make it again\".");
+                ImGui::PopStyleColor();
+                if (ImGui::Button("Make it again", ImVec2(-FLT_MIN, 0))) startAutoEdit(false);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Makes the edit again with the settings above. Shots you changed stay as they are.");
+                if (ImGui::Button("Let go of my changes", ImVec2(-FLT_MIN, 0)) && session_.releaseClips()) autoEditWanted_ = true;
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Hands every shot back to the automatic edit and makes it again. Edit > Undo brings your shots back.");
+            }
             if (ImGui::Button("Another version", ImVec2(-FLT_MIN, 0))) startAutoEdit(true);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Different shots, same rhythm. Edit > Undo brings the previous one back.");
         }
@@ -3294,6 +3348,7 @@ void Editor::startAutoEdit(bool newSeed) {
     autoEdit_.sourcesAtStart = session_.project().sources;
     autoEdit_.musicAtStart = session_.project().music;
     autoEdit_.clipsAtStart = session_.cut().clips;
+    autoEdit_.cutId = session_.cut().id;
     autoEdit_.modeAtStart = session_.project().mode;
     autoEdit_.spotlightAtStart = session_.project().spotlight;
     autoEdit_.devlogAtStart = session_.project().devlog;
@@ -3342,7 +3397,23 @@ void Editor::finishAutoEdit() {
     const editor::AutoEditJobResult& result = autoEdit_.result;
     if (!result.error.empty()) {
         if (result.error != "canceled") status(result.error, true);
+        // The other openings would be made from an edit that failed or was stopped.
+        openingsQueued_.clear();
+        openingsMaking_ = false;
         return;
+    }
+    if (session_.cut().id != autoEdit_.cutId) {
+        // Undo or redo brought another cut up meanwhile: the edit goes to the
+        // cut it was made for, which is shown again; if that cut is gone, nowhere.
+        const auto& cuts = session_.project().cuts;
+        const auto made = std::find_if(cuts.begin(), cuts.end(), [&](const Cut& cut) { return cut.id == autoEdit_.cutId; });
+        if (made == cuts.end()) {
+            openingsQueued_.clear();
+            openingsMaking_ = false;
+            status("The cut the edit was made for is no longer there, so it was not applied.", true);
+            return;
+        }
+        showCut(static_cast<std::size_t>(made - cuts.begin()));
     }
     // What the footage analysis skipped stays true even if the project changed meanwhile.
     for (const auto& [id, ranges] : result.skipped) skipped_[id] = ranges;
@@ -3368,15 +3439,16 @@ void Editor::finishAutoEdit() {
     if (hudHidden > 0) hudNote_ = "HUD hidden: " + autoEdit_.hud.describe() + ".";
     autoFoundBpm_ = result.bpm;
     autoDropFrame_ = result.dropFrame;
-    selectedClip_.clear();
-    selectedOverlay_.clear();
-    selectedEndCard_ = false;
+    clearSelection();
     frame_ = 0;
     if (session_.project().mode == ProjectMode::Spotlight) {
         status(std::format("Spotlight made: {} shots, {}", result.cut.clips.size(), timecode(result.cut.totalFrames(), session_.project().frameRate)));
     } else if (session_.project().mode == ProjectMode::DevLog) {
         status(std::format("Dev log made: {}, {} chapter{}", timecode(result.cut.totalFrames(), session_.project().frameRate), result.cut.chapters.size(),
                            result.cut.chapters.size() == 1 ? "" : "s"));
+    } else if (openingsMaking_ && openingsQueued_.empty()) {
+        openingsMaking_ = false;
+        status("Made openings B and C as cuts of their own. Choose between them in the cut list on the timeline.");
     } else {
         status("New edit made: " + std::to_string(result.cut.clips.size()) + " shots");
     }
@@ -3480,6 +3552,7 @@ void Editor::autoEditPanel() {
                     // This cut becomes opening A; B and C are made as cuts of their own.
                     autoOpening_ = 0;
                     openingsQueued_ = {1, 2};
+                    openingsMaking_ = true;
                 }
                 ImGui::EndDisabled();
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
@@ -3913,6 +3986,7 @@ void Editor::popups(bool& quit) {
         }
         ImGui::SameLine();
         if (ImGui::Button("Don't save")) {
+            session_.discardAutosave();
             std::exchange(afterDiscard_, {})();
             ImGui::CloseCurrentPopup();
         }
@@ -3944,6 +4018,7 @@ void Editor::popups(bool& quit) {
         ImGui::SameLine();
         if (ImGui::Button("Quit without saving")) {
             if (session_.file().empty()) dropUnsavedBackup();
+            else session_.discardAutosave();
             quit = true;
             confirmQuit_ = false;
             ImGui::CloseCurrentPopup();
@@ -3977,6 +4052,8 @@ void Editor::popups(bool& quit) {
         ImGui::SameLine();
         if (ImGui::Button("Open the saved file")) {
             const fs::path file = recoverFile_;
+            std::error_code backupError;
+            fs::remove(recoverAutosave_, backupError);  // declined: not to be offered at every start
             recoverFile_.clear();
             openProject(file, false);
             ImGui::CloseCurrentPopup();
@@ -4031,17 +4108,15 @@ void Editor::frame(const char* rendererName, bool& quit) {
         pause();
         if (session_.addCut(base + (opening == 1 ? " B" : " C"), true).empty()) {
             openingsQueued_.clear();
+            openingsMaking_ = false;
             status(std::format("A project can hold {} cuts at most.", kMaxCuts), true);
         } else {
             EditChoices choices = session_.project().edit;
             choices.opening = opening;
             session_.setEditChoices(choices, false);
-            selectedClip_.clear();
-            selectedOverlay_.clear();
-            selectedEndCard_ = false;
+            clearSelection();
             frame_ = 0;
             autoEditWanted_ = true;
-            if (openingsQueued_.empty()) status("Made openings B and C as cuts of their own. Choose between them in the cut list on the timeline.");
         }
     }
     if (autoEditWanted_ && !autoEdit_.running) {
@@ -4134,18 +4209,20 @@ void Editor::frame(const char* rendererName, bool& quit) {
     if (choicesRemake_ && !ImGui::IsAnyItemActive() && !autoEdit_.running && SDL_GetTicks() - choicesChangedTicks_ > 700) {
         choicesRemake_ = false;
         if (!session_.project().sources.empty() && cutIsAutomatic()) autoEditWanted_ = true;
-        else if (session_.cut().handEdited) status("You changed shots by hand, so the edit was not made again. Press Generate again to apply the setting; your shots are kept.");
+        else if (!session_.cut().clips.empty()) status(heldMessage());
     }
     // The words on the text cards are part of the edit: once the typing
     // stops, the automatic edit is made again with them.
     if (cardsRemake_ && !ImGui::IsAnyItemActive()) {
         cardsRemake_ = false;
         if (!session_.project().sources.empty() && cutIsAutomatic()) autoEditWanted_ = true;
+        else if (!session_.cut().clips.empty()) status(heldMessage());
     }
     // A change to the spotlight's moves or character: made again once the typing stops.
     if (spotlightRemake_ && !ImGui::IsAnyItemActive()) {
         spotlightRemake_ = false;
         if (!session_.project().sources.empty() && cutIsAutomatic() && spotlightReady()) autoEditWanted_ = true;
+        else if (!session_.cut().clips.empty() && !cutIsAutomatic()) status(heldMessage());
     }
     markerWindow();
     checksWindow();

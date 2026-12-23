@@ -95,7 +95,11 @@ Time clipSourceTime(Rate rate, const Clip& clip, std::int64_t upTo) {
 
 }  // namespace
 
-void aimCrops(Clip& clip, const analysis::FootageAnalysis& footage, Rate rate) {
+void aimCrops(Clip& aimed, const analysis::FootageAnalysis& footage, Rate rate) {
+    // The path is laid out along the shot as it plays without a freeze on a
+    // hit: the renderer holds the crop with the picture (pictureFrame).
+    Clip clip = aimed;
+    clip.impact = {};
     // Aim every non-landscape crop at the action, away from the very edge.
     // Each shape keeps a different share of the width, so each is aimed
     // on its own: the crop that holds the most of the action. (Captures
@@ -133,7 +137,7 @@ void aimCrops(Clip& clip, const analysis::FootageAnalysis& footage, Rate rate) {
         for (double& x : framing.follow) x = std::clamp(x, cropWidth / 2.0, 1.0 - cropWidth / 2.0);
         // The fixed position, used if following is turned off, is the middle of the path.
         if (!framing.follow.empty()) framing.centerX = sum / static_cast<double>(framing.follow.size());
-        clip.framing[shape] = framing;
+        aimed.framing[shape] = framing;
     }
 }
 
@@ -758,7 +762,7 @@ AutoEditResult autoEditOnce(const std::vector<AutoEditSource>& sources, const Au
         clip.durationFrames = slot.end - slot.start;
         clip.ramp = ramp;
         // The clip's own sound cannot follow a change of speed; the music carries it.
-        if (ramp.enabled) clip.gameAudioMuted = true;
+        if (ramp.enabled) clip.mutedForSpeed = !clip.gameAudioMuted, clip.gameAudioMuted = true;
         // Where the blow is heard: the shot was placed with its peak at `lead`.
         // Only when the capture's sound jumps there; a quiet peak has no blow to bring out.
         {

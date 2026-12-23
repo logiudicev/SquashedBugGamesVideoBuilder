@@ -50,6 +50,23 @@ TEST_CASE("exports run in the background, report progress and can be canceled", 
         CHECK(error.starts_with("Cannot export: moved.mp4 is missing."));
         CHECK(queue.addStill(moved, "main", *findOutputPreset("16x9-1080p"), 0, dir / "out") == error);
         CHECK(queue.jobs().empty());
+        // So is a voice-over or a picture: without it the video is not the one that was made.
+        Project voiced = project;
+        AudioClip voice;
+        voice.id = "voice";
+        voice.file = dir / "voice-over.wav";
+        voice.durationFrames = 10;
+        voiced.cuts[0].audioClips.push_back(voice);
+        CHECK(queue.add(voiced, "main", {*findOutputPreset("16x9-1080p")}, dir / "out", true).starts_with("Cannot export: voice-over.wav is missing."));
+        Project pictured = project;
+        Overlay mark;
+        mark.id = "mark";
+        mark.kind = OverlayKind::Picture;
+        mark.file = dir / "watermark.png";
+        mark.durationFrames = 10;
+        pictured.cuts[0].overlays.push_back(mark);
+        CHECK(queue.add(pictured, "main", {*findOutputPreset("16x9-1080p")}, dir / "out", true).starts_with("Cannot export: watermark.png is missing."));
+        CHECK(queue.jobs().empty());
     }
 
     const std::vector<OutputPreset> presets = {*findOutputPreset("16x9-1080p"), *findOutputPreset("9x16-1080p")};
@@ -58,6 +75,14 @@ TEST_CASE("exports run in the background, report progress and can be canceled", 
     // Names are distinct, versioned, and free of characters that trouble file systems.
     CHECK(queue.jobs()[0].output.filename() == "TBR_Queue-test-demo_main_16x9-1080p_60fps_v01.mp4");
     CHECK(queue.jobs()[1].output.filename() == "TBR_Queue-test-demo_main_9x16-1080p_60fps_v01.mp4");
+    // Exported again before the first is written: the next version, never the same file twice.
+    REQUIRE(queue.add(project, "main", {presets[0]}, dir / "out", false).empty());
+    REQUIRE(queue.jobs().size() == 3);
+    CHECK(queue.jobs()[2].output.filename() == "TBR_Queue-test-demo_main_16x9-1080p_60fps_v02.mp4");
+    REQUIRE(queue.addStill(project, "main", presets[0], 3, dir / "out").empty());
+    REQUIRE(queue.addStill(project, "main", presets[0], 3, dir / "out").empty());
+    CHECK(queue.jobs()[3].output.filename() == "TBR_Queue-test-demo_main_16x9-1080p_frame00003.png");
+    CHECK(queue.jobs()[4].output.filename() == "TBR_Queue-test-demo_main_16x9-1080p_frame00003_v02.png");
 
     bool sawProgress = false;
     for (int i = 0; i < 6000 && queue.busy(); ++i) {
@@ -68,6 +93,9 @@ TEST_CASE("exports run in the background, report progress and can be canceled", 
     for (const ExportJob& job : queue.jobs()) {
         INFO(job.label << ": " << job.message);
         REQUIRE(job.state == ExportJob::State::Done);
+        CHECK(fs::exists(job.output));
+        CHECK(job.warning.empty());
+        if (job.stillFrame >= 0) continue;  // a picture
         const media::ProbeResult probed = media::probe(job.output);
         REQUIRE(probed.ok());
         CHECK(probed.info->video->duration == rates::fps60.timeOf(30));
@@ -111,9 +139,9 @@ TEST_CASE("exports run in the background, report progress and can be canceled", 
         CHECK(still.height == 1920);
     }
 
-    // A second export of the same thing gets the next version number.
+    // Another export of the same thing gets the next version number (two are written by now).
     REQUIRE(queue.add(project, "main", {presets[0]}, dir / "out", true).empty());
-    CHECK(queue.jobs().back().output.filename() == "TBR_Queue-test-demo_main_16x9-1080p_60fps_v02.mp4");
+    CHECK(queue.jobs().back().output.filename() == "TBR_Queue-test-demo_main_16x9-1080p_60fps_v03.mp4");
     // Cancel it as soon as it is running: nothing may be left behind.
     for (int i = 0; i < 500 && queue.jobs().back().state == ExportJob::State::Waiting; ++i) {
         queue.update();

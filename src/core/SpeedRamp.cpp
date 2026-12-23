@@ -73,6 +73,13 @@ double clipSourceFrames(const Clip& clip, std::int64_t offset) {
     return total;
 }
 
+std::int64_t pictureFrame(const Clip& clip, std::int64_t offset) {
+    const ImpactTiming timing = impactTiming(clip);
+    if (timing.holds(offset)) return timing.at;
+    if (timing.catchesUp(offset)) return timing.at + 2 * (offset - timing.at - timing.hold);
+    return offset;
+}
+
 SpeedRamp defaultRamp(std::int64_t durationFrames) {
     SpeedRamp ramp;
     ramp.enabled = true;

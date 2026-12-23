@@ -32,8 +32,18 @@ std::string missingForCut(const Project& project, const std::string& cutId) {
         for (const Clip& clip : cut->clips) {
             if (const ProjectSource* source = project.findSource(clip.source)) note(source->file);
         }
+        // A voice-over or a picture left out would still give a file that
+        // says "done": the video without it is not the video that was made.
+        for (const AudioClip& clip : cut->audioClips) note(clip.file);
+        for (const Overlay& overlay : cut->overlays) {
+            if (!overlay.file.empty()) note(overlay.file);
+        }
     }
     if (!project.music.empty()) note(project.music);
+    for (const fs::path& song : project.moreMusic) note(song);
+    for (const ProjectSound& sound : project.sounds) {
+        if (!sound.file.empty()) note(sound.file);
+    }
     if (names.empty()) return {};
     std::string list;
     for (std::size_t i = 0; i < names.size() && i < 3; ++i) list += (i ? ", " : "") + names[i];
@@ -70,7 +80,7 @@ bool isChatter(const std::string& line) {
 }  // namespace
 
 fs::path exportFileName(const fs::path& folder, const Project& project, const std::string& cutId,
-                        const OutputPreset& preset, const std::string& prefix) {
+                        const OutputPreset& preset, const std::string& prefix, const std::vector<fs::path>& promised) {
     const int fps = static_cast<int>(std::lround(project.frameRate.perSecond()));
     const std::string stem = prefix + "_" + safeName(project.name) + "_" + safeName(cutId) + "_" + std::string(preset.id) +
                              "_" + std::to_string(fps) + "fps_v";
@@ -79,7 +89,8 @@ fs::path exportFileName(const fs::path& folder, const Project& project, const st
         fs::path candidate = folder / pathFromUtf8(stem + std::format("{:02}", version) + ".mp4");
         fs::path part = candidate;
         part += ".part";
-        if (!fs::exists(candidate, ec) && !fs::exists(part, ec)) return candidate;
+        const bool taken = std::find(promised.begin(), promised.end(), candidate) != promised.end();
+        if (!taken && !fs::exists(candidate, ec) && !fs::exists(part, ec)) return candidate;
     }
 }
 
@@ -132,7 +143,8 @@ std::string ExportQueue::addStill(const Project& project, const std::string& cut
     const std::string stem = filePrefix(project) + "_" + safeName(project.name) + "_" + safeName(cutId) + "_" + std::string(preset.id) + "_frame" +
                              std::format("{:05}", frame);
     job.output = folder / pathFromUtf8(stem + ".png");
-    for (int version = 2; fs::exists(job.output, ec); ++version) {
+    const std::vector<fs::path> promised = promisedFiles();
+    for (int version = 2; fs::exists(job.output, ec) || std::find(promised.begin(), promised.end(), job.output) != promised.end(); ++version) {
         job.output = folder / pathFromUtf8(stem + "_v" + std::format("{:02}", version) + ".png");
     }
     job.cutId = cutId;
@@ -153,6 +165,15 @@ std::string ExportQueue::filePrefix(const Project& project) const {
     BrandLoadResult brand = loadBrandConfig(brandFile_);
     if (brand.ok() && !project.brandOverrides.empty()) brand = applyBrandOverrides(*brand.config, project.brandOverrides);
     return brand.ok() ? exportPrefix(*brand.config) : std::string("video");
+}
+
+std::vector<fs::path> ExportQueue::promisedFiles() const {
+    // A file an export has yet to write is not on the disk, but its name is given away.
+    std::vector<fs::path> files;
+    for (const ExportJob& job : jobs_) {
+        if (job.state == ExportJob::State::Waiting || job.state == ExportJob::State::Running) files.push_back(job.output);
+    }
+    return files;
 }
 
 bool ExportQueue::busy() const {
@@ -182,7 +203,7 @@ std::string ExportQueue::add(const Project& project, const std::string& cutId, c
         job.presetId = std::string(preset.id);
         job.snapshot = snapshot;
         job.draft = draft;
-        job.output = exportFileName(folder, project, cutId, preset, filePrefix(project));
+        job.output = exportFileName(folder, project, cutId, preset, filePrefix(project), promisedFiles());
         job.cutId = cutId;
         jobs_.push_back(std::move(job));
     }
@@ -285,6 +306,11 @@ void ExportQueue::update() {
         } else if (line.rfind("Wrote ", 0) != 0 && line.find_first_not_of(" \t") != std::string::npos &&
                    line.find('%') == std::string::npos && line.rfind("  ", 0) != 0 && !isChatter(line)) {
             job.message = line;  // a warning, or the reason for a failure
+            // What a finished export left out is said with it, not only in its log.
+            if (line.rfind("warning: ", 0) == 0) {
+                if (job.warning.empty()) job.warning = line.substr(9);
+                else if (job.warning.find(line.substr(9)) == std::string::npos && job.warning.size() < 600) job.warning += "\n" + line.substr(9);
+            }
         }
     }
     int exitCode = 0;

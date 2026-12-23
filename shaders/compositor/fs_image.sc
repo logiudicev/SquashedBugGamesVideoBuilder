@@ -12,6 +12,15 @@ uniform vec4 u_imageSize;   // xy: texture size in pixels, zw: 1 / size
 uniform vec4 u_imageParams; // x: opacity, y: brightness, z: filter (0 smooth, 1 pixel-sharp), w: desaturate 0 to 1
 uniform vec4 u_imageTint;   // rgb: a display color, a: how far the picture becomes that color (0 to 1); alpha is kept
 uniform vec4 u_imageEffect; // xy: motion blur vector in texture coordinates, z: glitch amount 0 to 1 (negative: color split only), w: glitch seed
+uniform vec4 u_imageBounds; // xy: least, zw: greatest texture coordinate that may be read (the picture without its trimmed edges)
+
+// One reading of the picture, never from outside its usable part: a slide, a
+// blur or a filter that reaches past the edge repeats the edge, and so never
+// brings back a strip that was trimmed off (a game's HUD).
+vec4 pictureAt(vec2 uv)
+{
+	return texture2DLod(s_tex, clamp(uv, u_imageBounds.xy, u_imageBounds.zw), 0.0);
+}
 
 float hash11(float n)
 {
@@ -25,7 +34,7 @@ vec4 sampleMotion(vec2 uv)
 	for (int i = 0; i < 16; i++)
 	{
 		float t = (float(i) + 0.5) / 16.0 - 0.5;
-		sum += texture2DLod(s_tex, uv + u_imageEffect.xy * t, 0.0);
+		sum += pictureAt(uv + u_imageEffect.xy * t);
 	}
 	return sum / 16.0;
 }
@@ -38,9 +47,9 @@ vec4 sampleGlitch(vec2 uv)
 	float jump = (u_imageEffect.z > 0.0 && hash11(band) > 0.55) ? (hash11(band + 31.0) - 0.5) * 0.25 * amount : 0.0;
 	vec2 p = vec2(uv.x + jump, uv.y);
 	float split = (u_imageEffect.z > 0.0 ? 0.012 : 0.03) * amount;
-	vec4 center = texture2DLod(s_tex, p, 0.0);
-	float red  = texture2DLod(s_tex, p + vec2(split, 0.0), 0.0).r;
-	float blue = texture2DLod(s_tex, p - vec2(split, 0.0), 0.0).b;
+	vec4 center = pictureAt(p);
+	float red  = pictureAt(p + vec2(split, 0.0)).r;
+	float blue = pictureAt(p - vec2(split, 0.0)).b;
 	return vec4(red, center.g, blue, center.a);
 }
 
@@ -65,15 +74,15 @@ vec4 sampleCatmullRom(vec2 uv)
 	vec2 texPos12 = (texPos1 + offset12) * u_imageSize.zw;
 
 	vec4 result = vec4_splat(0.0);
-	result += texture2DLod(s_tex, vec2(texPos0.x,  texPos0.y),  0.0) * w0.x  * w0.y;
-	result += texture2DLod(s_tex, vec2(texPos12.x, texPos0.y),  0.0) * w12.x * w0.y;
-	result += texture2DLod(s_tex, vec2(texPos3.x,  texPos0.y),  0.0) * w3.x  * w0.y;
-	result += texture2DLod(s_tex, vec2(texPos0.x,  texPos12.y), 0.0) * w0.x  * w12.y;
-	result += texture2DLod(s_tex, vec2(texPos12.x, texPos12.y), 0.0) * w12.x * w12.y;
-	result += texture2DLod(s_tex, vec2(texPos3.x,  texPos12.y), 0.0) * w3.x  * w12.y;
-	result += texture2DLod(s_tex, vec2(texPos0.x,  texPos3.y),  0.0) * w0.x  * w3.y;
-	result += texture2DLod(s_tex, vec2(texPos12.x, texPos3.y),  0.0) * w12.x * w3.y;
-	result += texture2DLod(s_tex, vec2(texPos3.x,  texPos3.y),  0.0) * w3.x  * w3.y;
+	result += pictureAt(vec2(texPos0.x,  texPos0.y)) * w0.x  * w0.y;
+	result += pictureAt(vec2(texPos12.x, texPos0.y)) * w12.x * w0.y;
+	result += pictureAt(vec2(texPos3.x,  texPos0.y)) * w3.x  * w0.y;
+	result += pictureAt(vec2(texPos0.x,  texPos12.y)) * w0.x  * w12.y;
+	result += pictureAt(vec2(texPos12.x, texPos12.y)) * w12.x * w12.y;
+	result += pictureAt(vec2(texPos3.x,  texPos12.y)) * w3.x  * w12.y;
+	result += pictureAt(vec2(texPos0.x,  texPos3.y)) * w0.x  * w3.y;
+	result += pictureAt(vec2(texPos12.x, texPos3.y)) * w12.x * w3.y;
+	result += pictureAt(vec2(texPos3.x,  texPos3.y)) * w3.x  * w3.y;
 	return clamp(result, 0.0, 1.0);
 }
 
@@ -86,7 +95,7 @@ vec4 samplePixelSharp(vec2 uv)
 	vec2 seam = floor(px + 0.5);
 	vec2 perPixel = max(fwidth(px), vec2_splat(1.0e-5));
 	px = seam + clamp((px - seam) / perPixel, -0.5, 0.5);
-	return texture2DLod(s_tex, px * u_imageSize.zw, 0.0);
+	return pictureAt(px * u_imageSize.zw);
 }
 
 void main()

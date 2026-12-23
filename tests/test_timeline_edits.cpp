@@ -395,3 +395,204 @@ TEST_CASE("a shot at another speed is muted, and slow motion gives the sound bac
     REQUIRE(t.session.setClipRamp("auto2", SpeedRamp{}));
     CHECK_FALSE(t.session.cut().clips[1].gameAudioMuted);
 }
+
+TEST_CASE("a shot's blow and freeze follow a new start, and a freeze cut away is gone, not silent", "[edit][ripple][impact]") {
+    Edited t;
+    {
+        // The third shot's blow is where its freeze is: frame 20.
+        Cut cut = t.session.cut();
+        cut.clips[2].hitFrame = 20;
+        REQUIRE(t.session.applyAutoEdit(cut, Time{}, 1, {}));
+    }
+    const Rate rate = t.session.project().frameRate;
+    const auto third = [&]() -> const Clip& { return t.session.cut().clips[2]; };
+    const Cut asItWas = t.session.cut();
+    // Starting 10 frames later in the footage: the blow is 10 frames sooner in the shot, and so are freeze and boom.
+    REQUIRE(t.session.trimClip("auto3", Time::fromSeconds(20) + rate.timeOf(10), 50, true));
+    CHECK(third().hitFrame == 10);
+    CHECK(third().impact.atFrame == 10);
+    CHECK(t.effect("fx1") == 130);
+    // Back again in the same drag: as it was.
+    REQUIRE(t.session.trimClip("auto3", Time::fromSeconds(20), 60, true));
+    CHECK(third().hitFrame == 20);
+    CHECK(third().impact.atFrame == 20);
+    CHECK(t.effect("fx1") == 140);
+    CHECK(t.session.cut().soundEffects == asItWas.soundEffects);  // in the same order, too
+    CHECK(t.session.cut().overlays == asItWas.overlays);
+    t.session.endGesture();
+    // Started after the blow and let go, then started earlier again in another go: the blow is where it was.
+    REQUIRE(t.session.setClipImpact("auto3", ImpactFrame{}));
+    REQUIRE(t.session.trimClip("auto3", Time::fromSeconds(20) + rate.timeOf(30), 30));
+    CHECK(hitPlace(third().hitFrame) == -10);
+    {
+        const ProjectLoadResult saved = parseProject(projectToJson(t.session.project(), "/tmp"), "/tmp");
+        REQUIRE(saved.ok());
+        CHECK(saved.project->cuts[0].clips[2].hitFrame == third().hitFrame);
+    }
+    REQUIRE(t.session.trimClip("auto3", Time::fromSeconds(20) + rate.timeOf(5), 55));
+    CHECK(third().hitFrame == 15);
+    for (int i = 0; i < 3; ++i) t.session.undo();
+    REQUIRE(third().impact.enabled);
+    REQUIRE(third().hitFrame == 20);
+    // Cut short of the freeze and let go: no freeze and no boom, and making the shot longer later brings no silent freeze.
+    REQUIRE(t.session.trimClip("auto3", Time::fromSeconds(20), 15));
+    CHECK_FALSE(third().impact.enabled);
+    CHECK(t.effect("fx1") == -1);
+    CHECK(third().hitFrame >= third().durationFrames);  // the blow is past the end: the shot's sound stays low
+    REQUIRE(t.session.trimClip("auto3", Time::fromSeconds(20), 60));
+    CHECK_FALSE(third().impact.enabled);
+    CHECK(t.effect("fx1") == -1);
+    CHECK(validateProject(t.session.project()).empty());
+}
+
+TEST_CASE("what reaches past the shots keeps reaching past them, and a bar that ends with them still does", "[edit][ripple]") {
+    Edited t;
+    const std::int64_t total = t.session.cut().totalFrames(), body = t.session.cut().bodyFrames();
+    {
+        Cut cut = t.session.cut();
+        Overlay bar;
+        bar.id = "progress";
+        bar.kind = OverlayKind::ProgressBar;
+        bar.timelineFrame = 30;
+        bar.durationFrames = body - 30;  // from after the opening to the last shot's end
+        cut.overlays.push_back(bar);
+        REQUIRE(t.session.applyAutoEdit(cut, Time{}, 1, {}));
+    }
+    // A watermark over everything, the end card too.
+    Overlay mark;
+    mark.id = t.session.addPictureOverlay("/pictures/watermark.png", 0, total);
+    REQUIRE_FALSE(mark.id.empty());
+    const auto find = [&](const std::string& id) {
+        return *std::find_if(t.session.cut().overlays.begin(), t.session.cut().overlays.end(), [&](const Overlay& o) { return o.id == id; });
+    };
+    REQUIRE(t.session.trimClip("auto4", Time::fromSeconds(30), 100));  // 40 frames longer
+    CHECK(find(mark.id).durationFrames == total + 40);
+    CHECK(find("progress").endFrame() == t.session.cut().bodyFrames());
+    REQUIRE(t.session.trimClip("auto4", Time::fromSeconds(30), 30));   // and 30 shorter than it was
+    CHECK(find(mark.id).durationFrames == total - 30);
+    CHECK(find("progress").endFrame() == t.session.cut().bodyFrames());
+}
+
+TEST_CASE("a mute the user chose is kept; one the speed or slow motion caused goes with it", "[edit][sfx]") {
+    Edited t;
+    const auto clipAt = [&](std::size_t i) -> const Clip& { return t.session.cut().clips[i]; };
+    const auto reloaded = [&]() {
+        const ProjectLoadResult saved = parseProject(projectToJson(t.session.project(), "/tmp"), "/tmp");
+        REQUIRE(saved.ok());
+        return saved.project->cuts[0].clips;
+    };
+    // Muted by hand, then slow motion on and off: still muted.
+    REQUIRE(t.session.setClipAudio("auto1", -12.0, true));
+    REQUIRE(t.session.setClipRamp("auto1", defaultRamp(60)));
+    CHECK(reloaded() == t.session.cut().clips);
+    REQUIRE(t.session.setClipRamp("auto1", SpeedRamp{}));
+    CHECK(clipAt(0).gameAudioMuted);
+    // Not muted, slow motion on (muted for it) and off: heard again. Through a save, and a change of the slow motion, too.
+    REQUIRE(t.session.setClipRamp("auto2", defaultRamp(60)));
+    CHECK(clipAt(1).gameAudioMuted);
+    CHECK(reloaded() == t.session.cut().clips);
+    SpeedRamp tuned = clipAt(1).ramp;
+    tuned.slowSpeed = 0.3;
+    REQUIRE(t.session.setClipRamp("auto2", tuned, true));
+    REQUIRE(t.session.setClipRamp("auto2", SpeedRamp{}));
+    CHECK_FALSE(clipAt(1).gameAudioMuted);
+    // The Speed slider dragged away from 1x and back in one go: nothing changed.
+    REQUIRE(t.session.setClipSpeed("auto3", 1.2, true));
+    CHECK(clipAt(2).gameAudioMuted);
+    REQUIRE(t.session.setClipSpeed("auto3", 1.0, true));
+    CHECK_FALSE(clipAt(2).gameAudioMuted);
+    // Let go at another speed, and set back later: heard again too.
+    REQUIRE(t.session.setClipSpeed("auto3", 0.5));
+    t.session.endGesture();
+    CHECK(clipAt(2).gameAudioMuted);
+    CHECK(reloaded() == t.session.cut().clips);
+    REQUIRE(t.session.setClipSpeed("auto3", 1.0));
+    CHECK_FALSE(clipAt(2).gameAudioMuted);
+    // Slowed and in slow motion: heard only when both are gone.
+    REQUIRE(t.session.setClipSpeed("auto4", 0.5));
+    REQUIRE(t.session.setClipRamp("auto4", defaultRamp(60)));
+    REQUIRE(t.session.setClipSpeed("auto4", 1.0));
+    CHECK(clipAt(3).gameAudioMuted);
+    REQUIRE(t.session.setClipRamp("auto4", SpeedRamp{}));
+    CHECK_FALSE(clipAt(3).gameAudioMuted);
+    // Muted for its speed, then un-muted and muted again by hand: that mute is the user's, and stays.
+    REQUIRE(t.session.setClipSpeed("auto4", 0.5));
+    REQUIRE(t.session.setClipAudio("auto4", 0.0, false));
+    REQUIRE(t.session.setClipAudio("auto4", 0.0, true));
+    REQUIRE(t.session.setClipSpeed("auto4", 1.0));
+    CHECK(clipAt(3).gameAudioMuted);
+    // A dev log's picture is muted because the voice is a sound of its own: neither slow motion nor speed un-mutes it.
+    EditSession log;
+    const std::string id = log.addSource("/captures/talk.mp4");
+    REQUIRE(log.setMode(ProjectMode::DevLog));
+    const std::string shot = log.appendClip(id, Time{}, 120);
+    REQUIRE(log.setClipAudio(shot, -12.0, true));
+    REQUIRE(log.setClipRamp(shot, defaultRamp(120)));
+    REQUIRE(log.setClipRamp(shot, SpeedRamp{}));
+    CHECK(log.cut().clips[0].gameAudioMuted);
+    REQUIRE(log.setClipSpeed(shot, 0.5));
+    REQUIRE(log.setClipSpeed(shot, 1.0));
+    CHECK(log.cut().clips[0].gameAudioMuted);
+    // A project from before this was kept: a muted clip in slow motion was muted for it.
+    Project old = t.session.project();
+    old.cuts[0].clips[0].ramp = defaultRamp(60);
+    old.cuts[0].clips[0].gameAudioMuted = true;
+    std::string text = projectToJson(old, "/tmp");
+    const std::string key = "\"muted_for_speed\": false";
+    REQUIRE(text.find(key) != std::string::npos);
+    text.replace(text.find(key), key.size(), "\"was_muted_for_speed\": 0");
+    const ProjectLoadResult before = parseProject(text, "/tmp");
+    REQUIRE(before.ok());
+    CHECK(before.project->cuts[0].clips[0].mutedForSpeed);
+}
+
+TEST_CASE("a dev log's held card gets no voice when it is made longer", "[edit][ripple][devlog]") {
+    EditSession session;
+    const std::string id = session.addSource("/captures/talk.mp4");
+    REQUIRE(session.setMode(ProjectMode::DevLog));
+    DevLog log = session.project().devlog;
+    log.recording = id;
+    REQUIRE(session.setDevLog(log));
+    Cut cut = session.cut();
+    // A card held on one picture of the recording (a tenth of the speed, no voice), then a talking shot.
+    Clip card;
+    card.id = "auto1";
+    card.source = id;
+    card.sourceIn = Time::fromSeconds(9);
+    card.durationFrames = 30;
+    card.speed = 0.1;
+    card.gameAudioMuted = true;
+    Clip talk = card;
+    talk.id = "auto2";
+    talk.sourceIn = Time::fromSeconds(10);
+    talk.timelineFrame = 30;
+    talk.durationFrames = 120;
+    talk.speed = 1.0;
+    cut.clips = {card, talk};
+    AudioClip voice;
+    voice.id = "voice1";
+    voice.file = session.project().sources.front().file;
+    voice.sourceIn = talk.sourceIn;
+    voice.timelineFrame = 30;
+    voice.durationFrames = 120;
+    cut.audioClips = {voice};
+    REQUIRE(session.applyAutoEdit(cut, Time{}, 1, {}));
+    REQUIRE(session.trimClip("auto1", Time::fromSeconds(9), 200));
+    REQUIRE(session.cut().audioClips.size() == 1);
+    CHECK(session.cut().audioClips[0].timelineFrame == 200);  // it moved along, and nothing was put under the card
+    CHECK(session.cut().audioClips[0].durationFrames == 120);
+}
+
+TEST_CASE("the shots changed by hand can be handed back in one step", "[edit][keep]") {
+    Edited t;
+    REQUIRE(t.session.trimClip("auto2", Time::fromSeconds(11), 50));
+    REQUIRE(t.session.cut().handEdited);
+    REQUIRE(t.session.releaseClips());
+    CHECK_FALSE(t.session.cut().handEdited);
+    for (const Clip& clip : t.session.cut().clips) CHECK_FALSE(clip.locked);
+    CHECK(t.session.cut().clips[1].durationFrames == 50);  // the shots are as they are until the edit is made again
+    t.session.undo();
+    CHECK(t.session.cut().clips[1].locked);
+    REQUIRE(t.session.releaseClips());
+    CHECK_FALSE(t.session.releaseClips());  // nothing left to hand back
+}

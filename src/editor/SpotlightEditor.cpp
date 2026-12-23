@@ -163,7 +163,7 @@ SpotlightResult spotlightEdit(const Spotlight& spotlight, const std::vector<Auto
         clip.speed = std::clamp(length.seconds() / seconds, 0.1, 8.0);
         // The clip's own sound plays at normal speed from its start, so it
         // would drift away from a sped-up or slowed picture: the music carries it.
-        clip.gameAudioMuted = std::abs(clip.speed - 1.0) > 0.03;
+        clip.gameAudioMuted = clip.mutedForSpeed = std::abs(clip.speed - 1.0) > 0.03;
         if (const FootageAnalysis* footage = analysisOf(instance)) {
             // Keep slow motion inside the capture.
             const Time travel = Time::fromSecondsRounded(clip.speed * seconds);
@@ -308,7 +308,7 @@ SpotlightResult spotlightEdit(const Spotlight& spotlight, const std::vector<Auto
                 const double travel = last.speed * static_cast<double>(last.durationFrames);
                 last.durationFrames += gap;
                 last.speed = std::clamp(travel / static_cast<double>(last.durationFrames), 0.1, 8.0);
-                last.gameAudioMuted = std::abs(last.speed - 1.0) > 0.03;
+                last.gameAudioMuted = last.mutedForSpeed = std::abs(last.speed - 1.0) > 0.03;
             }
             beat = bar;
             frame = frameAt(beat);

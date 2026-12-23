@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <fstream>
 #include <map>
 #include <limits>
 #include <memory>
@@ -48,31 +49,74 @@ float decibelsToGain(double db) { return static_cast<float>(std::pow(10.0, db / 
 double songTrimDb(const std::filesystem::path& file) {
     static std::mutex mutex;
     static std::map<std::string, double> known;
+    static bool loaded = false;
+    // Remembered between runs, so a song is listened to once, not at every start.
     std::error_code ec;
+    static const std::filesystem::path remembered = std::filesystem::temp_directory_path(ec) / "tbr_trailer_studio_song_levels.txt";
     const auto size = std::filesystem::file_size(file, ec);
     const auto time = ec ? std::filesystem::file_time_type{} : std::filesystem::last_write_time(file, ec);
-    const std::string key = pathToUtf8(file) + "|" + std::to_string(static_cast<unsigned long long>(ec ? 0 : size)) + "|" + std::to_string(static_cast<long long>(time.time_since_epoch().count()));  // (128 bits wide on macOS)
+    // (A file time is 128 bits wide on macOS.)
+    const std::string key = pathToUtf8(file) + "|" + std::to_string(static_cast<unsigned long long>(ec ? 0 : size)) + "|" +
+                            std::to_string(static_cast<long long>(time.time_since_epoch().count()));
     {
         const std::lock_guard lock(mutex);
+        if (!loaded) {
+            loaded = true;
+            // (A list grown very long is started afresh.)
+            if (std::filesystem::file_size(remembered, ec) > 512 * 1024 && !ec) std::filesystem::remove(remembered, ec);
+            std::ifstream in(remembered, std::ios::binary);
+            for (std::string line; std::getline(in, line);) {
+                const std::size_t tab = line.rfind('\t');
+                if (tab == std::string::npos) continue;
+                try {
+                    const double value = std::stod(line.substr(tab + 1));
+                    if (value >= -12.0 && value <= 12.0) known[line.substr(0, tab)] = value;
+                } catch (...) {
+                    // A damaged line is a song to listen to again.
+                }
+            }
+        }
         if (const auto found = known.find(key); found != known.end()) return found->second;
     }
     double trim = 0.0;
+    bool measured = false;
     if (const media::ProbeResult probed = media::probe(file); probed.ok()) {
         std::string error;
         if (auto reader = media::AudioReader::open(*probed.info, error)) {
+            // A short song whole; of a long one, twelve stretches of four
+            // seconds spread evenly: within about a third of a decibel of
+            // the whole song's level, in a sixth of the time and memory.
+            constexpr std::int64_t kWhole = 48000 * 60, kStretch = 48000 * 4;
+            const std::int64_t total = kAudioRate.indexAt(probed.info->duration);
             std::vector<float> all, chunk(static_cast<std::size_t>(48000) * 2);
-            for (;;) {
-                const std::size_t got = reader->read(chunk.data(), 48000);
-                all.insert(all.end(), chunk.begin(), chunk.begin() + static_cast<std::ptrdiff_t>(got * 2));
-                if (got < 48000 || all.size() >= static_cast<std::size_t>(48000) * 2 * 600) break;
+            const auto take = [&](std::int64_t frames) {
+                while (frames > 0) {
+                    const auto want = static_cast<std::size_t>(std::min<std::int64_t>(frames, 48000));
+                    const std::size_t got = reader->read(chunk.data(), want);
+                    all.insert(all.end(), chunk.begin(), chunk.begin() + static_cast<std::ptrdiff_t>(got * 2));
+                    frames -= static_cast<std::int64_t>(got);
+                    if (got < want) return false;
+                }
+                return true;
+            };
+            if (total <= kWhole) {
+                (void)take(kWhole);
+            } else {
+                for (std::int64_t k = 0; k < 12; ++k) {
+                    if (!reader->seek(total * (2 * k + 1) / 24 - kStretch / 2) || !take(kStretch)) break;
+                }
             }
             double lufs = 0, peak = 0;
             constexpr double kSongLufs = -16.0;
-            if (audio::measureLoudness(all, lufs, peak)) trim = std::clamp(kSongLufs - lufs, -12.0, 12.0);
+            if (audio::measureLoudness(all, lufs, peak)) trim = std::clamp(kSongLufs - lufs, -12.0, 12.0), measured = true;
         }
     }
     const std::lock_guard lock(mutex);
     known[key] = trim;
+    if (measured && key.find_first_of("\t\r\n") == std::string::npos) {
+        std::ofstream out(remembered, std::ios::binary | std::ios::app);
+        out << key << '\t' << trim << '\n';
+    }
     return trim;
 }
 
@@ -362,7 +406,14 @@ public:
                     if (std::string error = drawClip(*clip, freeze->timelineFrame, 0.9f * gray, 1.0f - 0.25f * gray); !error.empty()) return error;
                 }
             } else if (const Clip* clip = cut_->clipAt(frame)) {
-                if (std::string error = drawClip(*clip, frame); !error.empty()) return error;
+                // Under a card that covers the whole frame the shot is not seen:
+                // its picture is only kept up to date. The frame has one blur,
+                // and the card needs it for its own background.
+                const bool covered = std::any_of(cut_->overlays.begin(), cut_->overlays.end(), [&](const Overlay& overlay) {
+                    return (overlay.kind == OverlayKind::StudioCard || overlay.kind == OverlayKind::Notice) && frame >= overlay.timelineFrame &&
+                           frame < overlay.endFrame();
+                });
+                if (std::string error = covered ? uploadClipFrame(*clip, frame) : drawClip(*clip, frame); !error.empty()) return error;
             }
             for (const Overlay& overlay : cut_->overlays) {
                 // Each output shape may give a text or picture its own place and size.
@@ -520,10 +571,11 @@ public:
                 // Around the shot's blow the sound opens up; the rest of it,
                 // which is mostly the game's own music, stays well under.
                 const ImpactTiming freeze = impactTiming(*clip);
-                const std::int64_t hitAt = freeze.hold > 0 ? freeze.at : clip->hitFrame;
+                const std::optional<std::int64_t> hitAt = freeze.hold > 0 ? std::optional<std::int64_t>(freeze.at) : hitPlace(clip->hitFrame);
                 // (Without a song there is nothing for the game's music to fight: the sound plays as recorded.)
-                const bool hitsOnly = project_.gameHitsOnly && music_ && hitAt >= 0 && hitAt < clip->durationFrames;
-                const std::int64_t hit = hitsOnly ? audioIndexOfFrame(clip->timelineFrame + hitAt) : 0;
+                // A shot whose blow was trimmed away, before its start or past its end, stays low throughout.
+                const bool hitsOnly = project_.gameHitsOnly && music_ && hitAt.has_value();
+                const std::int64_t hit = hitsOnly ? audioIndexOfFrame(clip->timelineFrame + *hitAt) : 0;
                 constexpr float kBed = 0.126f, kOpen = 2.5f;  // -18 dB, +8 dB
                 for (std::size_t i = 0; i < got; ++i) {
                     const std::int64_t at = begin + static_cast<std::int64_t>(i);
@@ -874,7 +926,8 @@ private:
 
         // A crop that follows its subject is somewhere else on every frame.
         Framing placed = clip.framingFor(options_.preset.aspect);
-        placed.centerX = placed.centerXAt(frame - clip.timelineFrame);
+        // (During a freeze on a hit the crop holds with the picture, and catches up with it.)
+        placed.centerX = placed.centerXAt(pictureFrame(clip, frame - clip.timelineFrame));
         const FramingResult framing = computeFraming(player.gpu.width, player.gpu.height, player.source->hudCrop, placed, width_, height_,
                                                      player.source->trim);
         const auto rect = [](const Box& b) {
@@ -882,8 +935,8 @@ private:
                          static_cast<float>(b.height)};
         };
         RectF source = rect(framing.source);
-        // Slide and zoom by moving the sampled area; the picture's own edge
-        // pixels fill whatever would otherwise be empty.
+        // Slide and zoom by moving the sampled area; the edge pixels of the
+        // usable picture fill whatever would otherwise be empty.
         const float cx = source.x + source.width / 2, cy = source.y + source.height / 2;
         source.width /= look.zoom;
         source.height /= look.zoom;
@@ -895,6 +948,9 @@ private:
         effect.glitch = look.glitch;
         effect.colorSplit = look.colorSplit;
         effect.glitchSeed = static_cast<float>(frame % 97);
+        // Whatever the slide, zoom or blur, nothing is read from the edges
+        // trimmed off the capture: a hidden HUD stays hidden in a whip pan.
+        effect.bounds = rect(usableSource(player.gpu.width, player.gpu.height, player.source->hudCrop, player.source->trim));
         // A spotlight's look grades every shot.
         float lookDesaturate = 0.0f, lookDarken = 1.0f;
         if (project_.mode == ProjectMode::Spotlight) {
@@ -1396,29 +1452,41 @@ private:
                               {&credit.artist, "small", 1.0, toRgba(brand_.secondary)},
                               {&credit.album, "small", 0.82, toRgba(brand_.text, 0.8f)}};
         // Measure first: the block is laid out from its bottom edge upwards.
-        float heights[3] = {0, 0, 0}, widths[3] = {0, 0, 0}, total = 0;
+        // A long title, artist or album is set smaller rather than run off
+        // the frame (a credit a license asks for must be readable whole).
+        const Box safe = safeArea();
+        const float barWidth = 8.0f * unit_, barGap = 18.0f * unit_, pad = 16.0f * unit_;
+        const float room = static_cast<float>(safe.width) - barWidth - barGap - pad * 1.5f;
+        float heights[3] = {0, 0, 0}, widths[3] = {0, 0, 0}, total = 0, fit = 1.0f;
         const float gap = 6.0f * unit_;
-        for (int i = 0; i < 3; ++i) {
-            if (lines[i].text->empty()) continue;
-            Style style = styleFor(lines[i].style, lines[i].scale);
+        const auto lineStyle = [&](int i) {
+            Style style = styleFor(lines[i].style, lines[i].scale * static_cast<double>(fit));
             style.text.align = graphics::TextAlign::Left;
             style.text.tracking = 20.0f;
-            if (const TextEntry* entry = text(*lines[i].text, style)) {
-                heights[i] = entry->metrics.blockHeight;
-                widths[i] = entry->metrics.blockWidth;
-                total += heights[i] + gap;
+            return style;
+        };
+        for (int pass = 0; pass < 2; ++pass) {
+            total = 0;
+            for (int i = 0; i < 3; ++i) {
+                heights[i] = widths[i] = 0;
+                if (lines[i].text->empty()) continue;
+                if (const TextEntry* entry = text(*lines[i].text, lineStyle(i))) {
+                    heights[i] = entry->metrics.blockHeight;
+                    widths[i] = entry->metrics.blockWidth;
+                    total += heights[i] + gap;
+                }
             }
+            const float widestLine = std::max({widths[0], widths[1], widths[2]});
+            if (pass > 0 || widestLine <= room || room <= 0.0f) break;
+            fit = room / widestLine;
         }
         if (total <= 0.0f) return;
         total -= gap;
-        const Box safe = safeArea();
-        const float barWidth = 8.0f * unit_, barGap = 18.0f * unit_;
         const float left = static_cast<float>(safe.x) - (1.0f - in) * 70.0f * unit_;
         const float bottom = static_cast<float>(safe.y + safe.height);
         const float top = bottom - total;
         // A dark plate behind the lines keeps them readable over any footage.
         const float widest = std::max({widths[0], widths[1], widths[2]});
-        const float pad = 16.0f * unit_;
         compositor_.drawFill({std::round(left), std::round(top - pad), std::round(barWidth + barGap + widest + pad * 1.5f), std::round(total + pad * 2)},
                              {0, 0, 0, 0.55f * opacity});
         // The bar grows from the middle as the text arrives.
@@ -1427,9 +1495,7 @@ private:
         float y = top;
         for (int i = 0; i < 3; ++i) {
             if (heights[i] <= 0.0f) continue;
-            Style style = styleFor(lines[i].style, lines[i].scale);
-            style.text.align = graphics::TextAlign::Left;
-            style.text.tracking = 20.0f;
+            Style style = lineStyle(i);
             style.fill = lines[i].fill;
             const float x = left + barWidth + barGap;
             drawTextBlock(*lines[i].text, style, x + widths[i] / 2.0f, y, opacity, false);
@@ -1457,6 +1523,13 @@ private:
 
     void drawOverlay(const Overlay& overlay, std::int64_t frame) {
         const float opacity = fadeFor(frame, overlay.timelineFrame, overlay.endFrame());
+        // What is there when the video starts (a watermark, a logo, a hook) is
+        // whole on its very first frame, the one a viewer and a thumbnail
+        // see: it does not fade in, unless an arrival was chosen for it by hand.
+        const bool fromTheStart = overlay.animation == TextAnimation::Auto && overlay.timelineFrame == 0;
+        const float shown = fromTheStart ? ease(static_cast<float>(overlay.endFrame() - frame) /
+                                                std::max(1.0f, static_cast<float>(project_.frameRate.perSecond()) * 0.15f))
+                                         : opacity;
         if (overlay.kind == OverlayKind::StudioCard) {
             drawStudioCard(overlay, frame);
             return;
@@ -1507,7 +1580,7 @@ private:
             const float fps = static_cast<float>(project_.frameRate.perSecond());
             const float local = static_cast<float>(frame - overlay.timelineFrame) + 1.0f;
             // Slam and Rise mean the same for a picture as for words; anything else fades.
-            float alpha = opacity;
+            float alpha = shown;
             if (overlay.animation == TextAnimation::Slam) alpha = std::min(1.0f, local / (fps * 0.07f)) * ease(static_cast<float>(overlay.endFrame() - frame) / std::max(1.0f, fps * 0.15f));
             drawLogo(picture, heightUnits, overlay.anchor, alpha);
             return;
@@ -1519,7 +1592,7 @@ private:
             // a corner it would be a postage stamp, so the name is used instead.
             if (logo.valid() && (!studio || studioLogoTransparent_)) {
                 animate(logo, secondsSince(overlay.timelineFrame, frame), true);
-                drawLogo(logo, 160.0 * overlay.scale, overlay.anchor, opacity);
+                drawLogo(logo, 160.0 * overlay.scale, overlay.anchor, shown);
                 return;
             }
             // No logo file yet: fall back to the name in the brand's type.
@@ -1555,7 +1628,8 @@ private:
         const bool thereFromTheStart = overlay.animation == TextAnimation::Auto && overlay.timelineFrame == 0;
         const float local = static_cast<float>(frame - overlay.timelineFrame) + 1.0f + (thereFromTheStart ? fps : 0.0f);
         const float leaving = ease(static_cast<float>(overlay.endFrame() - frame) / std::max(1.0f, fps * 0.15f));
-        float scale = 1.0f, offsetY = 0.0f, alpha = opacity;
+        // (Their fade in is skipped too; they still fade out.)
+        float scale = 1.0f, offsetY = 0.0f, alpha = thereFromTheStart ? leaving : opacity;
         if (animation == TextAnimation::Slam) {
             const float t = local / (fps * 0.18f);
             scale = 1.0f + 0.9f * (1.0f - easeOut(t));
@@ -2199,8 +2273,14 @@ private:
                                       {std::round(cx - shown / 2), std::round(cy - shown / 2), std::round(shown), std::round(shown)},
                                       ImageFilter::PixelSharp, alpha);
             }
-            drawTextBlock(upper(link->label.empty() ? shortAddress(link->url) : link->label), label, x + side / 2.0f,
-                          y + side + links.labelSize * 0.45f, alpha, false);
+            // A long label is set smaller rather than run into its neighbor's.
+            const std::string words = upper(link->label.empty() ? shortAddress(link->url) : link->label);
+            Style fitted = label;
+            std::string measureError;
+            const float wide = rasterizer_.measure(words, fitted.text, measureError);
+            const float labelRoom = links.codes.size() > 1 ? side + gap * 0.6f : std::max(side + gap * 0.6f, links.beside > 0.0f ? links.beside : links.columnWidth);
+            if (wide > labelRoom) fitted.text.size *= labelRoom / wide;
+            drawTextBlock(words, fitted, x + side / 2.0f, y + side + links.labelSize * 0.45f, alpha, false);
             x += side + gap;
         }
     }
