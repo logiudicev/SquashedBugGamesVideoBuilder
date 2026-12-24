@@ -228,8 +228,10 @@ void Compositor::setGrade(const CubeLut& lut, float strength) {
     lut_ = bgfx::createTexture2D(static_cast<std::uint16_t>(n * n), static_cast<std::uint16_t>(n), false, 1,
                                  bgfx::TextureFormat::RGBA16F, kClamp, memory);
     lutSize_ = n;
-    lutStrength_ = std::clamp(strength, 0.0f, 1.0f);
+    setGradeStrength(strength);
 }
+
+void Compositor::setGradeStrength(float strength) { lutStrength_ = std::clamp(strength, 0.0f, 2.0f); }
 
 void Compositor::clearGrade() {
     release(lut_);

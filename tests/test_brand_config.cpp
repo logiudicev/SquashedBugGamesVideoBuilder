@@ -244,3 +244,20 @@ TEST_CASE("a project's own brand values are named in words", "[project-brand]") 
     CHECK(names[2] == "game title");
     CHECK(names[3] == "studio name");
 }
+
+TEST_CASE("callouts have a font of their own, or the titles', and the grade a strength", "[brand]") {
+    BrandConfig config = *parseBrandConfig("{}", kRepo).config;
+    config.displayFont = kRepo / "assets/fonts/Anton/Anton-Regular.ttf";
+    CHECK(config.fontForCallouts() == config.displayFont);
+    CHECK(config.gradeStrength == 1.0);
+    BrandConfig edited = config;
+    edited.calloutFont = kRepo / "assets/fonts/RoadRage/RoadRage-Regular.ttf";
+    edited.gradeStrength = 1.5;
+    // Kept by a project as its own, and read back.
+    const BrandLoadResult back = applyBrandOverrides(config, brandOverridesBetween(config, edited));
+    INFO(back.error);
+    REQUIRE(back.ok());
+    CHECK(back.config->fontForCallouts() == edited.calloutFont);
+    CHECK(back.config->gradeStrength == 1.5);
+    CHECK_THAT(parseBrandConfig(R"({"grade_strength":3})", kRepo).error, ContainsSubstring("grade_strength"));
+}

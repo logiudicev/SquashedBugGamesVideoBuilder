@@ -71,9 +71,11 @@ public:
     void destroy(GpuImage& image);
 
     // --- color grade ---------------------------------------------------------
-    /// Applies `lut` to every following frame, blended by `strength` (0 to 1).
+    /// Applies `lut` to every following frame, blended by `strength`
+    /// (0 to 1; up to 2 goes past the table, for a stronger look).
     /// The grade acts on the finished picture, text and logos included.
     void setGrade(const CubeLut& lut, float strength = 1.0f);
+    void setGradeStrength(float strength);
     void clearGrade();
 
     // --- one output frame ---------------------------------------------------

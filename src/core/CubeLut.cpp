@@ -77,19 +77,54 @@ void CubeLut::apply(const float in[3], float out[3]) const {
     }
 }
 
+namespace {
+
+/// `lut` read as a table over the range `low` to `high`, made into one over 0 to 1.
+CubeLut overUnitRange(const CubeLut& lut, const double low[3], const double high[3]) {
+    CubeLut out = CubeLut::identity(std::max(lut.size, 33));
+    out.title = lut.title;
+    for (std::size_t i = 0; i + 2 < out.values.size(); i += 3) {
+        float in[3];
+        for (std::size_t c = 0; c < 3; ++c) in[c] = static_cast<float>((static_cast<double>(out.values[i + c]) - low[c]) / (high[c] - low[c]));
+        lut.apply(in, &out.values[i]);
+    }
+    return out;
+}
+
+/// A table with one curve for each channel, made into a 3D one.
+CubeLut fromCurves(const std::vector<float>& rows) {
+    CubeLut out = CubeLut::identity(33);
+    const std::size_t count = rows.size() / 3;
+    for (std::size_t i = 0; i < out.values.size(); ++i) {
+        const float position = out.values[i] * static_cast<float>(count - 1);
+        const std::size_t low = std::min(static_cast<std::size_t>(position), count - 2);
+        const float part = position - static_cast<float>(low);
+        const std::size_t channel = i % 3;
+        out.values[i] = rows[low * 3 + channel] * (1.0f - part) + rows[(low + 1) * 3 + channel] * part;
+    }
+    return out;
+}
+
+}  // namespace
+
 CubeLutResult parseCubeLut(std::string_view text) {
     CubeLutResult result;
     CubeLut lut;
+    bool curves = false;
+    double low[3] = {0.0, 0.0, 0.0}, high[3] = {1.0, 1.0, 1.0};
     std::size_t expected = 0;
     int lineNumber = 0;
     const auto fail = [&](const std::string& what) {
         result.error = "line " + std::to_string(lineNumber) + ": " + what;
         return result;
     };
+    if (text.starts_with("\xEF\xBB\xBF")) text.remove_prefix(3);  // some editors mark a file as UTF-8
     while (!text.empty()) {
-        const std::size_t end = std::min(text.find('\n'), text.size());
+        // Lines end in LF, CR LF, or (old Mac files) CR alone.
+        const std::size_t end = std::min(text.find_first_of("\r\n"), text.size());
         std::string_view line = trim(text.substr(0, end));
-        text.remove_prefix(std::min(end + 1, text.size()));
+        const bool pair = end + 1 < text.size() && text[end] == '\r' && text[end + 1] == '\n';
+        text.remove_prefix(std::min(end + (pair ? 2 : 1), text.size()));
         ++lineNumber;
         if (line.empty() || line.front() == '#') continue;
 
@@ -97,30 +132,34 @@ CubeLutResult parseCubeLut(std::string_view text) {
             line = trim(line.substr(5));
             if (line.size() >= 2 && line.front() == '"' && line.back() == '"') line = line.substr(1, line.size() - 2);
             lut.title = std::string(line);
-        } else if (line.starts_with("LUT_3D_SIZE")) {
+        } else if (line.starts_with("LUT_3D_SIZE") || line.starts_with("LUT_1D_SIZE")) {
+            const std::string name(line.substr(0, 11));
             double value[3];
-            if (readNumbers(line.substr(11), value) != 1 || value[0] != std::floor(value[0])) return fail("LUT_3D_SIZE needs one whole number");
-            if (value[0] < 2 || value[0] > 129) return fail("LUT_3D_SIZE must be between 2 and 129");
-            if (lut.size != 0) return fail("LUT_3D_SIZE appears twice");
+            if (readNumbers(line.substr(11), value) != 1 || value[0] != std::floor(value[0])) return fail(name + " needs one whole number");
+            if (lut.size != 0) return fail(name == "LUT_3D_SIZE" && !curves ? "LUT_3D_SIZE appears twice" : "one table to a file is supported");
+            curves = name == "LUT_1D_SIZE";
+            const int most = curves ? 65536 : 129;
+            if (value[0] < 2 || value[0] > most) return fail(name + " must be between 2 and " + std::to_string(most));
             lut.size = static_cast<int>(value[0]);
-            expected = static_cast<std::size_t>(lut.size) * lut.size * lut.size * 3;
+            expected = static_cast<std::size_t>(lut.size) * 3;
+            if (!curves) expected *= static_cast<std::size_t>(lut.size) * lut.size;
             lut.values.reserve(expected);
-        } else if (line.starts_with("LUT_1D_SIZE")) {
-            return fail("this is a 1D table; a 3D table (LUT_3D_SIZE) is needed");
         } else if (line.starts_with("DOMAIN_MIN") || line.starts_with("DOMAIN_MAX")) {
-            double value[3];
-            const bool isMin = line.starts_with("DOMAIN_MIN");
-            if (readNumbers(line.substr(10), value) != 3) return fail("DOMAIN_MIN and DOMAIN_MAX need three numbers");
-            for (const double v : value) {
-                if (v != (isMin ? 0.0 : 1.0)) return fail("only tables for the range 0 to 1 are supported");
+            if (readNumbers(line.substr(10), line.starts_with("DOMAIN_MIN") ? low : high) != 3) {
+                return fail("DOMAIN_MIN and DOMAIN_MAX need three numbers");
             }
-        } else if (line.starts_with("LUT_") || line.starts_with("DOMAIN_")) {
-            return fail("unsupported keyword: " + std::string(line.substr(0, line.find_first_of(" \t"))));
+        } else if (line.starts_with("LUT_3D_INPUT_RANGE") || line.starts_with("LUT_1D_INPUT_RANGE")) {
+            double value[3];
+            if (readNumbers(line.substr(18), value) != 2) return fail("an input range needs two numbers");
+            for (int c = 0; c < 3; ++c) low[c] = value[0], high[c] = value[1];
+        } else if ((line.front() >= 'A' && line.front() <= 'Z') || (line.front() >= 'a' && line.front() <= 'z')) {
+            // Programs add notes of their own ahead of the colors; they change nothing.
+            if (!lut.values.empty()) return fail("expected three numbers");
         } else {
             double value[3];
             if (readNumbers(line, value) != 3) return fail("expected three numbers");
             if (lut.size == 0) return fail("color values appear before LUT_3D_SIZE");
-            if (lut.values.size() >= expected) return fail("more color values than LUT_3D_SIZE allows");
+            if (lut.values.size() >= expected) return fail(std::string("more color values than ") + (curves ? "LUT_1D_SIZE" : "LUT_3D_SIZE") + " allows");
             for (const double v : value) lut.values.push_back(static_cast<float>(v));
         }
     }
@@ -133,7 +172,20 @@ CubeLutResult parseCubeLut(std::string_view text) {
                        ", found " + std::to_string(lut.values.size() / 3);
         return result;
     }
-    result.lut = std::move(lut);
+    if (curves) {
+        std::string title = std::move(lut.title);
+        lut = fromCurves(lut.values);
+        lut.title = std::move(title);
+    }
+    bool unit = true;
+    for (int c = 0; c < 3; ++c) {
+        if (!(high[c] > low[c])) {
+            result.error = "the range of the table is empty";
+            return result;
+        }
+        unit = unit && low[c] == 0.0 && high[c] == 1.0;
+    }
+    result.lut = unit ? std::move(lut) : overUnitRange(lut, low, high);
     return result;
 }
 

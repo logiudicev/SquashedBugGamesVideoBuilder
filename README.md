@@ -654,8 +654,8 @@ found after the program moves or updates. The program validates it on load and n
 is wrong.
 
 Everything in it can be changed in the editor's **Brand** tab, with no file
-editing: names, tagline, logo and key-art pictures, the four colors, the two
-fonts, a color grade (`.cube`), calls to action, feature callouts, platform
+editing: names, tagline, logo and key-art pictures, the four colors, the
+fonts (titles, callouts, text), a color grade (`.cube`) and its strength, calls to action, feature callouts, platform
 badges and their pictures, the legal line, and what exported file names start
 with. Press **Choose...** to import any file from anywhere on the computer.
 Changes show in the preview at once and are saved as you go.

@@ -1,5 +1,6 @@
 #include "app/Editor.hpp"
 
+#include "core/CubeLut.hpp"
 #include "core/FolderListing.hpp"
 
 #include "analysis/BeatTracker.hpp"
@@ -2421,28 +2422,41 @@ bool Editor::fileRow(const char* label, const BrandFileSlot& slot, PickKind kind
         ImGui::SetTooltip("A still picture, or a moving one (WebM or MOV with transparency, GIF):\n"
                           "a moving logo plays where it appears; on a card it plays once and stays.");
     }
-    if (kind == PickKind::Font) {
-        // The fonts that ship with the studio, one click away; "Choose..."
-        // still takes any font file from anywhere.
+    if (kind == PickKind::Font || kind == PickKind::ColorGrade) {
+        // The files that ship with the studio, one click away; "Choose..."
+        // still takes any file from anywhere.
+        const bool font = kind == PickKind::Font;
+        std::vector<fs::path>& bundled = font ? bundledFonts_ : bundledGrades_;
+        bool& listed = font ? bundledFontsListed_ : bundledGradesListed_;
         ImGui::SameLine();
         if (ImGui::Button("Bundled...")) {
-            if (!bundledFontsListed_) {
-                bundledFontsListed_ = true;
+            if (!listed) {
+                listed = true;
                 std::error_code scanError;
-                for (fs::recursive_directory_iterator it(options_.root / "assets" / "fonts", scanError), end; !scanError && it != end; it.increment(scanError)) {
+                for (fs::recursive_directory_iterator it(options_.root / "assets" / (font ? "fonts" : "luts"), scanError), end; !scanError && it != end; it.increment(scanError)) {
                     std::string extension = pathToUtf8(it->path().extension());
                     std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-                    if (extension == ".ttf" || extension == ".otf") bundledFonts_.push_back(it->path());
+                    if (font ? extension == ".ttf" || extension == ".otf" : extension == ".cube") bundled.push_back(it->path());
                 }
-                std::sort(bundledFonts_.begin(), bundledFonts_.end());
+                std::sort(bundled.begin(), bundled.end());
             }
-            ImGui::OpenPopup("bundled-fonts");
+            ImGui::OpenPopup("bundled-files");
         }
-        if (ImGui::BeginPopup("bundled-fonts")) {
-            if (bundledFonts_.empty()) ImGui::TextDisabled("No fonts found in assets/fonts.");
-            for (const fs::path& font : bundledFonts_) {
-                if (ImGui::Selectable(pathToUtf8(font.stem()).c_str(), font == file)) {
-                    file = font;
+        if (ImGui::BeginPopup("bundled-files")) {
+            if (bundled.empty()) ImGui::TextDisabled(font ? "No fonts found in assets/fonts." : "No color grades found in assets/luts.");
+            for (const fs::path& each : bundled) {
+                std::string name = pathToUtf8(each.stem());
+                if (!font) {
+                    // arcade_punch reads as Arcade Punch.
+                    bool start = true;
+                    for (char& c : name) {
+                        if (c == '_') c = ' ';
+                        else if (start) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+                        start = c == ' ';
+                    }
+                }
+                if (ImGui::Selectable(name.c_str(), each == file)) {
+                    file = each;
                     changed = true;
                 }
             }
@@ -2551,8 +2565,32 @@ void Editor::brandPanel() {
 
     ImGui::SeparatorText("Fonts and color grade");
     changed |= fileRow("Title font", [](BrandConfig& c) { return &c.displayFont; }, PickKind::Font);
+    ImGui::TextDisabled("The title card, character names and the box art.");
+    changed |= fileRow("Callout font", [](BrandConfig& c) { return &c.calloutFont; }, PickKind::Font);
+    ImGui::TextDisabled("Callouts and texts you add. None: the title font.");
     changed |= fileRow("Text font", [](BrandConfig& c) { return &c.bodyFont; }, PickKind::Font);
+    ImGui::TextDisabled("The end card's button, credits and small print.");
     changed |= fileRow("Color grade", [](BrandConfig& c) { return &c.defaultLut; }, PickKind::ColorGrade);
+    if (b.defaultLut.empty()) {
+        gradeChecked_.clear();
+        gradeError_.clear();
+    } else {
+        if (gradeChecked_ != b.defaultLut) {
+            gradeChecked_ = b.defaultLut;
+            gradeError_ = loadCubeLut(b.defaultLut).error;
+        }
+        if (!gradeError_.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, kErrorColor);
+            ImGui::TextWrapped("This color grade cannot be used. %s", gradeError_.c_str());
+            ImGui::PopStyleColor();
+        }
+        auto percent = static_cast<float>(b.gradeStrength * 100.0);
+        if (ImGui::SliderFloat("Strength", &percent, 0.0f, 200.0f, "%.0f %%", ImGuiSliderFlags_AlwaysClamp)) {
+            b.gradeStrength = std::round(static_cast<double>(percent)) / 100.0;
+            changed = true;
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("100 %%: the grade as it was made. More pushes it further.");
+    }
 
     ImGui::SeparatorText("Backgrounds");
     ImGui::TextDisabled("Your own pictures behind the cards. None: the built-in look.");

@@ -3,6 +3,7 @@
 #include <kiss_fftr.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 #include <numeric>
@@ -74,16 +75,110 @@ Tempo estimateTempo(const std::vector<float>& envelope, const BeatOptions& optio
     return tempo;
 }
 
+/// The beat's period at every frame of the envelope, for a song whose tempo
+/// changes; empty when the whole song keeps to `overall` (nearly all do, and
+/// one tempo for all of it is then the surer guide).
+std::vector<float> followTempo(const std::vector<float>& envelope, double overall, const BeatOptions& options) {
+    constexpr int kStep = kEnvelopeRate / 2, kReach = kEnvelopeRate * 3;  // judged every half second, over six
+    constexpr double kSpacing = 0.02;                                    // of the periods tried, as a ratio
+    constexpr double kDrift = 1.2, kJump = 0.9;                          // what a gradual and a sudden change cost
+    const auto size = static_cast<int>(envelope.size());
+    if (size < 4 * kReach) return {};
+    const double minLag = 60.0 * kEnvelopeRate / options.maxBpm, maxLag = 60.0 * kEnvelopeRate / options.minBpm;
+    std::vector<double> lags;
+    for (double lag = minLag; lag <= maxLag; lag *= 1.0 + kSpacing) lags.push_back(lag);
+    const std::size_t count = lags.size();
+    const auto longest = static_cast<int>(maxLag * 4.0) + 2;
+    std::vector<std::vector<float>> scores;
+    std::vector<float> correlation(static_cast<std::size_t>(longest));
+    for (int center = 0; center < size; center += kStep) {
+        // At the very start and end the window slides inside the song.
+        const int from = std::clamp(center - kReach, 0, size - 2 * kReach), to = from + 2 * kReach;
+        for (int lag = 0; lag < longest; ++lag) {
+            double sum = 0;
+            for (int i = from + lag; i < to; ++i) sum += static_cast<double>(envelope[static_cast<std::size_t>(i)]) * envelope[static_cast<std::size_t>(i - lag)];
+            correlation[static_cast<std::size_t>(lag)] = to - from > lag ? static_cast<float>(sum / (to - from - lag)) : 0.0f;
+        }
+        std::vector<float> row(count);
+        float top = 0;
+        for (std::size_t k = 0; k < count; ++k) {
+            double score = 0;
+            for (int multiple = 1; multiple <= 3; ++multiple) score += correlationAt(correlation, lags[k] * multiple) / multiple;
+            // The same preference for tempos near 120 BPM as for a whole song.
+            const double octaves = std::log2((60.0 * kEnvelopeRate / lags[k]) / 120.0);
+            score *= std::exp(-0.5 * octaves * octaves / (0.9 * 0.9));
+            row[k] = static_cast<float>(std::max(score, 0.0));
+            top = std::max(top, row[k]);
+        }
+        if (top > 0) {
+            for (float& v : row) v /= top;
+        }
+        scores.push_back(std::move(row));
+    }
+    // The most likely course of the tempo: it drifts, or it jumps and stays.
+    std::vector<float> best = scores.front();
+    std::vector<std::vector<std::uint16_t>> from(scores.size(), std::vector<std::uint16_t>(count, 0));
+    for (std::size_t t = 1; t < scores.size(); ++t) {
+        const auto leader = static_cast<std::size_t>(std::max_element(best.begin(), best.end()) - best.begin());
+        std::vector<float> next(count);
+        for (std::size_t k = 0; k < count; ++k) {
+            float top = best[leader] - static_cast<float>(kJump);
+            std::size_t source = leader;
+            for (std::size_t p = k >= 4 ? k - 4 : 0; p <= std::min(count - 1, k + 4); ++p) {
+                const double steps = std::fabs(static_cast<double>(k) - static_cast<double>(p));
+                const float value = best[p] - static_cast<float>(kDrift * steps * steps * kSpacing);
+                if (value > top) top = value, source = p;
+            }
+            next[k] = top + scores[t][k];
+            from[t][k] = static_cast<std::uint16_t>(source);
+        }
+        best = std::move(next);
+    }
+    std::vector<double> course(scores.size());
+    auto at = static_cast<std::size_t>(std::max_element(best.begin(), best.end()) - best.begin());
+    for (std::size_t t = scores.size(); t-- > 0;) {
+        course[t] = lags[at];
+        at = from[t][at];
+    }
+    // Double or half the song's tempo is a busier or calmer part at the same one.
+    // And three hits against two or four is syncopation, which steady songs are
+    // full of: a tempo in that proportion to the song's is not a change either.
+    for (double& lag : course) {
+        for (const double times : {0.5, 2.0, 2.0 / 3.0, 3.0 / 2.0, 3.0 / 4.0, 4.0 / 3.0, 3.0 / 8.0, 8.0 / 3.0, 1.0 / 3.0, 3.0}) {
+            if (std::fabs(lag * times / overall - 1.0) < 0.03) {
+                lag *= times;
+                break;
+            }
+        }
+        // A part at another tempo is counted in beats, not in half notes.
+        if (std::fabs(lag / overall - 1.0) > 0.05 && 60.0 * kEnvelopeRate / lag < 84.0 && lag * 0.5 >= minLag) lag *= 0.5;
+    }
+    // Steady after all? (A twentieth either way is the player, not a change.)
+    const auto changed = std::count_if(course.begin(), course.end(), [&](double lag) { return std::fabs(lag / overall - 1.0) > 0.05; });
+    if (changed * kStep < 6 * kEnvelopeRate) return {};
+    std::vector<float> periods(envelope.size());
+    for (int i = 0; i < size; ++i) {
+        // Steps between far tempi stay steps; small ones glide.
+        const auto a = std::min(static_cast<std::size_t>(i / kStep), course.size() - 1), b = std::min(a + 1, course.size() - 1);
+        const double part = static_cast<double>(i % kStep) / kStep;
+        const bool jump = std::fabs(course[b] / course[a] - 1.0) > 0.09;
+        periods[static_cast<std::size_t>(i)] = static_cast<float>(jump ? (part < 0.5 ? course[a] : course[b]) : course[a] * (1.0 - part) + course[b] * part);
+    }
+    return periods;
+}
+
 /// Dynamic-programming beat tracking (after Ellis, 2007): choose the sequence
-/// of beat times that lands on strong onsets while keeping a steady period.
-std::vector<double> trackWithPeriod(const std::vector<float>& envelope, double period) {
+/// of beat times that lands on strong onsets while keeping a steady period,
+/// or the one `periods` gives for the moment when the tempo changes.
+std::vector<double> trackWithPeriod(const std::vector<float>& envelope, double steady, const std::vector<float>& periods) {
     const auto size = static_cast<int>(envelope.size());
     const double tightness = 400.0;
     std::vector<float> score(envelope.size());
     std::vector<int> previous(envelope.size(), -1);
-    const int nearest = std::max(1, static_cast<int>(std::lround(period * 0.5)));
-    const int farthest = static_cast<int>(std::lround(period * 2.0));
     for (int t = 0; t < size; ++t) {
+        const double period = periods.empty() ? steady : periods[static_cast<std::size_t>(t)];
+        const int nearest = std::max(1, static_cast<int>(std::lround(period * 0.5)));
+        const int farthest = static_cast<int>(std::lround(period * 2.0));
         float bestScore = 0.0f;
         int bestIndex = -1;
         for (int back = nearest; back <= farthest && back <= t; ++back) {
@@ -99,7 +194,8 @@ std::vector<double> trackWithPeriod(const std::vector<float>& envelope, double p
     }
     // Start from the best score in the final beat period and walk backwards.
     int last = size - 1;
-    for (int t = std::max(0, size - static_cast<int>(period) - 1); t < size; ++t) {
+    const double lastPeriod = periods.empty() ? steady : periods.back();
+    for (int t = std::max(0, size - static_cast<int>(lastPeriod) - 1); t < size; ++t) {
         if (score[static_cast<std::size_t>(t)] > score[static_cast<std::size_t>(last)]) last = t;
     }
     std::vector<double> beats;
@@ -142,10 +238,52 @@ std::vector<float> levelAtBeats(std::span<const float> mono, const std::vector<T
     return levels;
 }
 
+/// How busy the drums are around each beat: how many of the sixteenth notes
+/// near it have a hit, in the kick's range and in the snare's.
+std::vector<float> busyAtBeats(const std::array<std::vector<float>, 2>& rises, const std::vector<Time>& beats) {
+    const std::size_t count = beats.size(), frames = rises[0].size();
+    std::vector<float> even(count, 0.5f);
+    if (count < 32) return even;
+    std::vector<float> hits(count, 0.0f);
+    for (const std::vector<float>& rise : rises) {
+        // The strongest rise at each sixteenth note, 30 ms either way.
+        std::vector<float> slots;
+        for (std::size_t beat = 0; beat + 1 < count; ++beat) {
+            const double at = (beats[beat].seconds() - kEnvelopeDelaySeconds) * kEnvelopeRate, span = (beats[beat + 1] - beats[beat]).seconds() * kEnvelopeRate;
+            for (int part = 0; part < 4; ++part) {
+                const auto center = static_cast<std::size_t>(std::max(0.0, at + span * part / 4.0));
+                float most = 0.0f;
+                for (std::size_t f = center >= 3 ? center - 3 : 0; f <= center + 3 && f < frames; ++f) most = std::max(most, rise[f]);
+                slots.push_back(most);
+            }
+        }
+        std::vector<float> sorted = slots;
+        std::sort(sorted.begin(), sorted.end());
+        const float enough = std::max(sorted[sorted.size() * 6 / 10], 1e-4f);
+        for (std::size_t s = 0; s < slots.size(); ++s) hits[s / 4] += slots[s] > enough ? 1.0f : 0.0f;
+    }
+    // Over two bars either way: a part, not a fill.
+    std::vector<float> rate(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const std::size_t from = i >= 8 ? i - 8 : 0, to = std::min(i + 8, count - 1);
+        rate[i] = std::accumulate(hits.begin() + static_cast<std::ptrdiff_t>(from), hits.begin() + static_cast<std::ptrdiff_t>(to), 0.0f) / static_cast<float>(to - from);
+    }
+    std::vector<float> sorted = rate;
+    std::sort(sorted.begin(), sorted.end());
+    const float calm = sorted[count / 10], busiest = sorted[count * 9 / 10], middle = sorted[count / 2];
+    if (middle <= 0.0f || busiest - calm < 0.25f * middle) return even;
+    for (float& v : rate) v = std::clamp((v - calm) / (busiest - calm), 0.0f, 1.0f);
+    return rate;
+}
+
 void finishGrid(BeatGrid& grid, std::span<const float> mono) {
     if (grid.beats.empty()) return;
     // Downbeat: the position in the bar (0 to 3) whose beats carry the most bass.
     const std::vector<float> bass = levelAtBeats(mono, grid.beats, 0.12, true);
+    // The bass alone is often a close call. Finished songs are nearly always
+    // exported from the start of a bar, so when the first beat is right at the
+    // start of the file, that beat has to be clearly beaten.
+    const bool fromBar = grid.beats.front().seconds() < 0.06;
     double bestSum = -1.0;
     for (int phase = 0; phase < 4; ++phase) {
         double sum = 0;
@@ -154,8 +292,9 @@ void finishGrid(BeatGrid& grid, std::span<const float> mono) {
             sum += bass[i];
             ++count;
         }
-        if (count > 0 && sum / count > bestSum) {
-            bestSum = sum / count;
+        const double weight = fromBar && phase == 0 ? 1.15 : 1.0;
+        if (count > 0 && weight * sum / count > bestSum) {
+            bestSum = weight * sum / count;
             grid.firstDownbeat = phase;
         }
     }
@@ -249,7 +388,10 @@ void findParts(BeatGrid& grid) {
     }
 }
 
-std::vector<float> onsetEnvelope(std::span<const float> mono) {
+namespace {
+
+/// onsetEnvelope(), and what of it is in the kick's range and in the snare's.
+std::vector<float> onsets(std::span<const float> mono, std::array<std::vector<float>, 2>* drums) {
     std::vector<float> envelope;
     if (mono.size() < static_cast<std::size_t>(kWindow)) return envelope;
     kiss_fftr_cfg fft = kiss_fftr_alloc(kWindow, 0, nullptr, nullptr);
@@ -271,12 +413,20 @@ std::vector<float> onsetEnvelope(std::span<const float> mono) {
         kiss_fftr(fft, frame.data(), spectrum.data());
         // Spectral flux on log-compressed magnitudes: how much louder each
         // frequency became since the previous frame, summed over frequencies.
-        float flux = 0.0f;
+        float flux = 0.0f, kick = 0.0f, snare = 0.0f;
         for (int b = 0; b < bins; ++b) {
             const auto index = static_cast<std::size_t>(b);
             magnitude[index] = std::log1p(100.0f * std::hypot(spectrum[index].r, spectrum[index].i) / (kWindow / 2));
             const float rise = magnitude[index] - previous[index];
-            if (rise > 0.0f) flux += rise;
+            if (rise <= 0.0f) continue;
+            flux += rise;
+            const double hz = static_cast<double>(b) * kSampleRate / kWindow;
+            if (hz >= 30.0 && hz < 150.0) kick += rise;
+            if (hz >= 1500.0 && hz < 5000.0) snare += rise;
+        }
+        if (drums) {
+            (*drums)[0].push_back(kick);
+            (*drums)[1].push_back(snare);
         }
         previous.swap(magnitude);
         envelope.push_back(flux);
@@ -313,9 +463,14 @@ std::vector<float> onsetEnvelope(std::span<const float> mono) {
     return flattened;
 }
 
+}  // namespace
+
+std::vector<float> onsetEnvelope(std::span<const float> mono) { return onsets(mono, nullptr); }
+
 BeatGrid trackBeats(std::span<const float> mono, const BeatOptions& options) {
     BeatGrid grid;
-    const std::vector<float> envelope = onsetEnvelope(mono);
+    std::array<std::vector<float>, 2> drums;
+    const std::vector<float> envelope = onsets(mono, &drums);
     if (envelope.empty()) return grid;
 
     Tempo tempo;
@@ -327,7 +482,9 @@ BeatGrid trackBeats(std::span<const float> mono, const BeatOptions& options) {
     }
     if (tempo.period <= 0.0) return grid;
 
-    const std::vector<double> positions = trackWithPeriod(envelope, tempo.period);
+    // A tempo typed by hand is taken at its word.
+    const std::vector<float> periods = options.forcedBpm > 0.0 ? std::vector<float>{} : followTempo(envelope, tempo.period, options);
+    const std::vector<double> positions = trackWithPeriod(envelope, tempo.period, periods);
     if (positions.size() < 2) return grid;
     for (const double position : positions) grid.beats.push_back(Time::fromSecondsRounded(envelopeTime(position)));
 
@@ -366,6 +523,7 @@ BeatGrid trackBeats(std::span<const float> mono, const BeatOptions& options) {
     grid.bpm = span > 0 ? 60.0 * static_cast<double>(grid.beats.size() - 1) / span : 60.0 * kEnvelopeRate / tempo.period;
     grid.confidence = tempo.confidence;
     finishGrid(grid, mono);
+    grid.busy = busyAtBeats(drums, grid.beats);
     return grid;
 }
 

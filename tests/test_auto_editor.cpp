@@ -1352,3 +1352,19 @@ TEST_CASE("fights only: running is left out and the edit is shorter instead", "[
     REQUIRE(again.ok());
     CHECK(again.project->edit.fightsOnly);
 }
+
+TEST_CASE("the cutting shifts gear with the drums, at one tempo and level", "[autoedit][busy]") {
+    Setup setup;
+    setup.options.musicFromStart = true;
+    std::fill(setup.options.beats.energy.begin(), setup.options.beats.energy.end(), 0.5f);
+    const auto shotsBefore = [&](float busy) {
+        setup.options.beats.busy.assign(setup.options.beats.beats.size(), busy);
+        const AutoEditResult result = autoEdit(setup.sources, setup.options);
+        INFO(result.error);
+        REQUIRE(result.error.empty());
+        return result.cut.clips.size();
+    };
+    const std::size_t calm = shotsBefore(0.0f), usual = shotsBefore(0.5f), wild = shotsBefore(1.0f);
+    CHECK(calm < usual);
+    CHECK(usual < wild);
+}

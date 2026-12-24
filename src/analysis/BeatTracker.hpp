@@ -31,6 +31,11 @@ struct BeatGrid {
     /// Loudness of each beat by itself, 0 to 1, not smoothed: tells the very
     /// beat on which the music kicks in. Same length as `beats`, or empty.
     std::vector<float> levels;
+    /// How busy the playing is around each beat, 0 (the calmest of this song)
+    /// to 1: a half-time stretch against one of double bass drums. Loudness
+    /// says little about it in a song mixed loud throughout, and nor does the
+    /// tempo. 0.5 all along when it hardly changes. Same length as `beats`, or empty.
+    std::vector<float> busy;
     /// How confident the tempo estimate is, 0 to 1. Below about 0.3 the
     /// interface should ask the user to check or tap the tempo.
     double confidence = 0.0;
