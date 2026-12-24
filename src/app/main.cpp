@@ -195,6 +195,8 @@ int main(int argc, char** argv) {
     autoCommand->add_option("--length", autoLength, "Length of the clips part in seconds (default: the profile's)");
     autoCommand->add_option("--bpm", autoBpm, "Use this tempo instead of detecting it");
     bool autoNoHook = false;
+    bool autoFights = false;
+    autoCommand->add_flag("--fights-only", autoFights, "Leave out running and standing about; the edit is shorter if there is not enough fighting");
     autoCommand->add_flag("--no-hook", autoNoHook, "Do not open a teaser or loop on the strongest moment of the footage");
     int autoOpening = -1;
     autoCommand->add_option("--opening", autoOpening, "Which moment a teaser or loop opens on: 0 the strongest, 1 the second, 2 the third")
@@ -561,6 +563,7 @@ int main(int argc, char** argv) {
             if (autoNoCard) choices.studioCard = false;
             if (autoNoNotice) choices.notice = false;
             if (autoNoHook) choices.hook = false;
+            if (autoFights) choices.fightsOnly = true;
             if (autoOpening >= 0) choices.opening = autoOpening;
             if (!autoHookText.empty()) choices.hookText = autoHookText;
             if (autoDrop >= 0.0) choices.drop = autoDrop;

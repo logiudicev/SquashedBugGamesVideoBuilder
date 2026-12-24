@@ -87,6 +87,9 @@ struct AutoEditOptions {
     /// The start of the fast montage (the edit's big moment) gets the boldest
     /// transition in the pool, whatever the amount (except none).
     bool transitionAtDrop = true;
+    /// Leave out everything but fights (and what is marked must-use); the edit
+    /// is made shorter when they do not fill it.
+    bool fightsOnly = false;
 };
 
 struct AutoEditResult {

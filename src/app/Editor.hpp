@@ -273,6 +273,7 @@ private:
     float autoTransitionLength_ = 1.0f;
     bool autoTransitionSounds_ = true;
     bool autoTransitionAtDrop_ = true;
+    bool autoFightsOnly_ = false;     // leave out running and standing about
     int autoImpacts_ = 1;             // impact frames: 0 none, 1 a few, 2 more
     bool autoHook_ = true;            // teasers and loops open on the strongest moment
     std::string autoHookText_;        // words over the first two seconds

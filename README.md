@@ -483,6 +483,8 @@ Adjusting by hand:
   setting around them; on the simple screen the button is **Make it again**, and
   **Let go of my changes** hands every shot back). These settings are saved with
   the project, so a new project starts from the defaults.
+- Too much running about? Tick **Fights only**. The video comes out shorter if there is not
+  enough fighting to fill it. On the command line: `autoedit --fights-only`.
 - If health bars or timers are being mistaken for action, set **Not action** in Auto Edit
   (bars or corners), or mark the exact spots: click a shot, press **Draw areas...** under
   **Areas that are not action**, and drag over the picture around each one (click one to remove it).

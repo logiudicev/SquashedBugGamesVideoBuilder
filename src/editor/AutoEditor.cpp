@@ -709,6 +709,15 @@ AutoEditResult autoEditOnce(const std::vector<AutoEditSource>& sources, const Au
             double sum = 0;
             for (std::size_t w = firstWindow; w <= lastWindow; ++w) sum += footage.windows[w].intensity;
             const double mean = sum / static_cast<double>(lastWindow - firstWindow + 1);
+            // A fight goes on: judged over the shot and half a second around it,
+            // not by one loud moment. Two thirds of what this footage's best
+            // looks like divides fights from running about.
+            if (options.fightsOnly && !marked) {
+                double around = 0;
+                const std::size_t from = firstWindow >= 2 ? firstWindow - 2 : 0, to = std::min(footage.windows.size() - 1, lastWindow + 2);
+                for (std::size_t w = from; w <= to; ++w) around += footage.windows[w].intensity;
+                if (around / static_cast<double>(to - from + 1) < 0.68 * topIntensity) return;
+            }
             const double atPeak = footage.windows[footage.windowAt(in + lead)].intensity;
             const double shotAction = (0.5 * mean + 0.5 * atPeak) / topIntensity;
             double score = shotAction;
@@ -1204,8 +1213,8 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
         AutoEditResult attempt = autoEditOnce(sources, shorter, still);
         if (!attempt.error.empty() || still > 0) continue;
         const double made = options.frameRate.timeOf(attempt.cut.bodyFrames()).seconds();
-        attempt.notes.insert(attempt.notes.begin(), "There is enough usable footage for about " + std::to_string(static_cast<int>(std::lround(made))) +
-                                                        " seconds, so the edit is that long instead of " + std::to_string(static_cast<int>(std::lround(asked))) + ". Add more footage for a longer one.");
+        attempt.notes.insert(attempt.notes.begin(), (options.fightsOnly ? "There is enough fighting for about " : "There is enough usable footage for about ") + std::to_string(static_cast<int>(std::lround(made))) +
+                                                        " seconds, so the edit is that long instead of " + std::to_string(static_cast<int>(std::lround(asked))) + (options.fightsOnly ? ". Add more fight footage, or untick Fights only, for a longer one." : ". Add more footage for a longer one."));
         return attempt;
     }
     if (result.dropFrame >= result.cut.bodyFrames()) result.dropFrame = -1;

@@ -3288,6 +3288,12 @@ void Editor::makePanel() {
 
 
 void Editor::hideHudCheckbox() {
+    if (session_.project().mode == ProjectMode::Trailer) {
+        ImGui::Checkbox("Fights only", &autoFightsOnly_);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Leaves out running and standing about. If there is not enough fighting for the\nwhole length, the video is made shorter. Parts you marked must-use still go in.");
+        }
+    }
     if (ImGui::Checkbox("Hide the game's HUD", &autoHideHud_)) {
         if (autoHideHud_) {
             // Look again, and show the result: the edit is made anew.
@@ -4113,7 +4119,7 @@ void Editor::popups(bool& quit) {
 EditChoices Editor::shownChoices() const {
     return {autoProfile_, static_cast<double>(autoLength_), autoMask_, static_cast<double>(autoBpm_), autoBarShift_, autoStudioCard_, autoHideHud_, autoNotice_,
             autoTransitions_, autoTransitionStyle_, autoTransitionPick_, static_cast<double>(autoTransitionLength_),
-            autoTransitionSounds_, autoTransitionAtDrop_, autoImpacts_, autoDrop_, autoHook_, autoHookText_, autoOpening_};
+            autoTransitionSounds_, autoTransitionAtDrop_, autoImpacts_, autoDrop_, autoHook_, autoHookText_, autoOpening_, autoFightsOnly_};
 }
 
 void Editor::frame(const char* rendererName, bool& quit) {
@@ -4140,6 +4146,7 @@ void Editor::frame(const char* rendererName, bool& quit) {
         autoHook_ = kept.hook;
         autoHookText_ = kept.hookText;
         autoOpening_ = kept.opening;
+        autoFightsOnly_ = kept.fightsOnly;
         choicesShown_ = shownChoices();
     }
     // Letting go of a control ends its undo step.

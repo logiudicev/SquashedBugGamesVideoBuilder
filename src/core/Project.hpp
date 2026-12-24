@@ -474,6 +474,9 @@ struct EditChoices {
     /// third. Each cut keeps its own (see CutTiming), so the same edit can
     /// be made with three openings and compared.
     int opening = 0;
+    /// Only shots of fights: running and standing about are left out, and the
+    /// edit is made shorter when there is not enough fighting for its length.
+    bool fightsOnly = false;
     bool operator==(const EditChoices&) const = default;
 };
 
