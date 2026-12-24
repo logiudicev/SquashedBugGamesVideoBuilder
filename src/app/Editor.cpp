@@ -1,4 +1,5 @@
 #include "app/Editor.hpp"
+#include "app/PrefilledText.hpp"
 
 #include "core/CubeLut.hpp"
 #include "core/FolderListing.hpp"
@@ -2728,7 +2729,7 @@ void Editor::brandPanel() {
     BrandConfig titleOnly;
     titleOnly.gameTitle = b.gameTitle;
     const std::string automaticPrefix = exportPrefix(titleOnly);
-    changed |= ImGui::InputTextWithHint("Names start with", automaticPrefix.c_str(), &b.filePrefix);
+    changed |= prefilledText("Names start with", automaticPrefix, b.filePrefix);
     ImGui::TextDisabled("For example %s_%s_main_16x9-1080p_60fps_v01.mp4", exportPrefix(b).c_str(), "My-Trailer");
 
     for (const std::string& warning : edited.warnings) {

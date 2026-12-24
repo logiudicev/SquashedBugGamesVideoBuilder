@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.8
+
+Fixed:
+- The names of the second and later songs could only be replaced, not edited: they were gray hints in empty boxes. They are now real text, as for the first song. Clearing a box brings the automatic name back. The same goes for **Names start with** in the Brand panel.
+
 ## 0.8.7
 
 Added:

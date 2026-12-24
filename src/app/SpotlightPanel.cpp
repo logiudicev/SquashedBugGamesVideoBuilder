@@ -2,6 +2,7 @@
 // clips, and the window where clips are marked in a capture with I and O.
 
 #include "app/Editor.hpp"
+#include "app/PrefilledText.hpp"
 
 #include "core/PathText.hpp"
 #include "core/SpotlightText.hpp"
@@ -883,10 +884,12 @@ void Editor::moreCreditsEditor() {
         MusicCredit credit = track <= project.moreCredits.size() ? project.moreCredits[track - 1] : MusicCredit{};
         ImGui::PushID(static_cast<int>(track + 4000));
         if (ImGui::TreeNode("song", "Song %d: %s", static_cast<int>(track + 1), shown.title.c_str())) {
-            bool changed = ImGui::InputTextWithHint("Song", shown.title.c_str(), &credit.title);
-            changed |= ImGui::InputTextWithHint("Artist", shown.artist.c_str(), &credit.artist);
-            changed |= ImGui::InputTextWithHint("Album", shown.album.c_str(), &credit.album);
-            ImGui::TextDisabled("Left blank: the file's name, and the first song's artist and album.");
+            bool changed = prefilledText("Song", shown.title, credit.title);
+            changed |= prefilledText("Artist", shown.artist, credit.artist);
+            changed |= prefilledText("Album", shown.album, credit.album);
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            ImGui::TextWrapped("Clear a box to go back to the file's name, or the first song's artist and album.");
+            ImGui::PopStyleColor();
             if (changed) session_.setSongCredit(track, credit, true);
             ImGui::TreePop();
         }
