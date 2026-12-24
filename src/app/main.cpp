@@ -196,6 +196,9 @@ int main(int argc, char** argv) {
     autoCommand->add_option("--bpm", autoBpm, "Use this tempo instead of detecting it");
     bool autoNoHook = false;
     bool autoFights = false;
+    double autoSongs = -2.0;
+    autoCommand->add_option("--song-seconds", autoSongs, "With several songs, how long each plays: -1 shares the video evenly (the default), 0 plays each to its end")
+        ->check(CLI::Range(-1.0, 600.0));
     autoCommand->add_flag("--fights-only", autoFights, "Leave out running and standing about; the edit is shorter if there is not enough fighting");
     autoCommand->add_flag("--no-hook", autoNoHook, "Do not open a teaser or loop on the strongest moment of the footage");
     int autoOpening = -1;
@@ -564,6 +567,7 @@ int main(int argc, char** argv) {
             if (autoNoNotice) choices.notice = false;
             if (autoNoHook) choices.hook = false;
             if (autoFights) choices.fightsOnly = true;
+            if (autoSongs >= -1.0) choices.songSeconds = autoSongs < 0.0 ? -1.0 : autoSongs;
             if (autoOpening >= 0) choices.opening = autoOpening;
             if (!autoHookText.empty()) choices.hookText = autoHookText;
             if (autoDrop >= 0.0) choices.drop = autoDrop;

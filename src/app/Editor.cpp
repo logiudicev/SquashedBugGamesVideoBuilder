@@ -972,13 +972,13 @@ void Editor::previewPanel() {
         }
         draw->AddRect(min, max, IM_COL32(255, 255, 255, 40));
         if (previewZoom_ > 1.0f) {
-            const std::string label = std::format("{:.0f} %  (double-click to see it all)", previewZoom_ * 100.0f);
+            const std::string label = std::format("Zoomed in to look closer: {:.0f} %. Exports show it all. Double-click to go back.", previewZoom_ * 100.0f);
             draw->AddText(ImVec2(min.x + 8, min.y + 6), IM_COL32(255, 255, 255, 200), label.c_str());
         }
         ImGui::SetCursorScreenPos(origin);
         ImGui::InvisibleButton("preview-picture", area, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
         const ImGuiIO& io = ImGui::GetIO();
-        if (ImGui::IsItemHovered() && io.MouseWheel != 0.0f) {
+        if (ImGui::IsItemHovered() && io.MouseWheel != 0.0f && io.KeyCtrl) {
             // The wheel zooms in on whatever is under the pointer.
             const float px = shown0.x + (io.MousePos.x - min.x) / (size.x * previewZoom_);
             const float py = shown0.y + (io.MousePos.y - min.y) / (size.y * previewZoom_);
@@ -3112,7 +3112,11 @@ void Editor::exportBody() {
                                         std::pair{"effects", muted.effects}, std::pair{"your sounds", muted.sounds}}) {
             if (on) parts += (parts.empty() ? "" : ", ") + std::string(label);
         }
-        ImGui::TextColored(kErrorColor, "Muted, and left out of the export: %s", parts.c_str());
+        ImGui::PushStyleColor(ImGuiCol_Text, kErrorColor);
+        ImGui::TextWrapped("Muted, and left out of the export: %s", parts.c_str());
+        ImGui::PopStyleColor();
+        if (ImGui::Button("Hear everything again")) session_.setMuted({});
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Takes off every Mute and Only this in the Inspector.");
     }
     if (ImGui::Button("Export", ImVec2(ImGui::GetFontSize() * 8, 0))) {
         std::vector<OutputPreset> chosen;
@@ -3746,7 +3750,7 @@ void Editor::shortcutsWindow() {
             {"Middle or right drag on the timeline", "Slide it sideways"},
             {"Drag a text on the timeline", "Move it; drag an end to change its length (Shift: no sticking to cuts)"},
             {"Drag the end of a shot", "Make it longer or shorter"},
-            {"Mouse wheel on the picture", "Zoom in on the picture; drag to move, double-click to see it all"},
+            {"Ctrl (Cmd) + mouse wheel on the picture", "Zoom in on the picture; drag to move, double-click to see it all"},
             {"Ctrl + / Ctrl - / Ctrl 0", "Larger, smaller or normal text everywhere"},
             {"I / O in a marking window", "Mark where a part starts / ends"},
             {"N / M / A in Mark footage", "The marked part is never used / must be used / allowed"},
@@ -4119,7 +4123,7 @@ void Editor::popups(bool& quit) {
 EditChoices Editor::shownChoices() const {
     return {autoProfile_, static_cast<double>(autoLength_), autoMask_, static_cast<double>(autoBpm_), autoBarShift_, autoStudioCard_, autoHideHud_, autoNotice_,
             autoTransitions_, autoTransitionStyle_, autoTransitionPick_, static_cast<double>(autoTransitionLength_),
-            autoTransitionSounds_, autoTransitionAtDrop_, autoImpacts_, autoDrop_, autoHook_, autoHookText_, autoOpening_, autoFightsOnly_};
+            autoTransitionSounds_, autoTransitionAtDrop_, autoImpacts_, autoDrop_, autoHook_, autoHookText_, autoOpening_, autoFightsOnly_, autoSongSeconds_};
 }
 
 void Editor::frame(const char* rendererName, bool& quit) {
@@ -4147,6 +4151,7 @@ void Editor::frame(const char* rendererName, bool& quit) {
         autoHookText_ = kept.hookText;
         autoOpening_ = kept.opening;
         autoFightsOnly_ = kept.fightsOnly;
+        autoSongSeconds_ = kept.songSeconds;
         choicesShown_ = shownChoices();
     }
     // Letting go of a control ends its undo step.

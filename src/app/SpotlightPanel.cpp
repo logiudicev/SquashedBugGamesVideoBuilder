@@ -888,7 +888,7 @@ void Editor::moreMusicEditor() {
         if (ImGui::SmallButton("Up")) raise = i;
         ImGui::EndDisabled();
         ImGui::SameLine();
-        ImGui::TextWrapped("then %s%s", pathToUtf8(songs[i].filename()).c_str(), i + 1 == songs.size() ? " (loops)" : "");
+        ImGui::TextWrapped("then %s%s", pathToUtf8(songs[i].filename()).c_str(), i + 1 == songs.size() && (project.mode != ProjectMode::Trailer || autoSongSeconds_ == 0.0) ? " (loops)" : "");
         ImGui::PopID();
     }
     if (remove) songs.erase(songs.begin() + static_cast<std::ptrdiff_t>(*remove));
@@ -907,6 +907,21 @@ void Editor::moreMusicEditor() {
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
         ImGui::SetTooltip("Songs join on bar lines, so the beat never stumbles.\nThe last one loops for as long as the video runs.");
+    }
+    if (!songs.empty() && project.mode == ProjectMode::Trailer) {
+        const std::pair<double, const char*> turns[] = {{-1.0, "Share the video evenly"}, {8.0, "Every 8 seconds"}, {15.0, "Every 15 seconds"}, {30.0, "Every 30 seconds"}, {60.0, "Every minute"}, {0.0, "When each song ends"}};
+        std::string shown = std::format("Every {:.0f} seconds", autoSongSeconds_);
+        for (const auto& [seconds, label] : turns) {
+            if (seconds == autoSongSeconds_) shown = label;
+        }
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.6f);
+        if (ImGui::BeginCombo("Change song", shown.c_str())) {
+            for (const auto& [seconds, label] : turns) {
+                if (ImGui::Selectable(label, seconds == autoSongSeconds_)) autoSongSeconds_ = seconds;
+            }
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("How long each song plays before the next one takes over, on a bar line.\nEach plays its strongest part, not its beginning.");
     }
     if (!songs.empty() || project.mode == ProjectMode::Spotlight) {
         float crossfade = static_cast<float>(project.musicCrossfadeSeconds);

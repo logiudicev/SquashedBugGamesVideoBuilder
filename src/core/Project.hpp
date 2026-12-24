@@ -477,6 +477,10 @@ struct EditChoices {
     /// Only shots of fights: running and standing about are left out, and the
     /// edit is made shorter when there is not enough fighting for its length.
     bool fightsOnly = false;
+    /// With several songs in a trailer, how long each plays before the next
+    /// takes over: -1 shares the video evenly between them, 0 plays each to
+    /// its end, more is that many seconds.
+    double songSeconds = -1.0;
     bool operator==(const EditChoices&) const = default;
 };
 

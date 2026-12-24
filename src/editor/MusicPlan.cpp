@@ -87,6 +87,81 @@ JoinedMusic joinMusic(const std::vector<SongBeats>& songs, Time crossfade, Time 
     return joined;
 }
 
+JoinedMusic mixMusic(const std::vector<SongBeats>& songs, Time crossfade, Time video, Time each) {
+    JoinedMusic joined;
+    if (songs.empty()) return joined;
+    joined.beats.bpm = songs.front().beats.bpm;
+    joined.beats.confidence = songs.front().beats.confidence;
+    const Time margin = Time::fromSeconds(6);  // the edit ends on a bar line, which may be a little late
+    const auto count = static_cast<std::int64_t>(songs.size());
+    const bool evenly = each <= Time{};
+    std::vector<std::vector<Time>> bars;
+    for (const SongBeats& song : songs) bars.push_back(barLines(song));
+    std::vector<std::vector<std::pair<Time, Time>>> heard(songs.size());
+    Time at{};
+    for (std::size_t turn = 0; at < video + Time::fromSeconds(3) && joined.pieces.size() < kMaxMusicPieces; ++turn) {
+        const std::size_t track = turn % songs.size();
+        const SongBeats& song = songs[track];
+        const std::vector<Time>& lines = bars[track];
+        // Shared evenly, each takes its part of what is left, so songs that
+        // cannot be cut at just the right moment do not add up to an error.
+        const auto turnsLeft = std::max<std::int64_t>(count - static_cast<std::int64_t>(turn), 1);
+        Time wanted = evenly ? Time{(video - at).ticks() / turnsLeft} : each;
+        // The song that is playing as the video ends plays on.
+        if (at + wanted + Time::fromSeconds(4) >= video) wanted = video + margin - at;
+        wanted = std::max(wanted, Time::fromSeconds(2));
+
+        const auto& beats = song.beats.beats;
+        const auto levelOver = [&](Time from, Time to) {
+            if (song.beats.energy.size() != beats.size()) return 0.5;
+            double sum = 0;
+            int n = 0;
+            for (auto i = static_cast<std::size_t>(std::lower_bound(beats.begin(), beats.end(), from) - beats.begin()); i < beats.size() && beats[i] < to; ++i) {
+                sum += song.beats.energy[i];
+                ++n;
+            }
+            return n ? sum / n : 0.0;
+        };
+        const auto kicksIn = [&](Time line) {
+            if (song.beats.parts.size() != beats.size()) return false;
+            const auto i = static_cast<std::size_t>(std::lower_bound(beats.begin(), beats.end(), line) - beats.begin());
+            return i > 0 && i < beats.size() && song.beats.parts[i] == analysis::MusicPart::Drop && song.beats.parts[i - 1] != analysis::MusicPart::Drop;
+        };
+        Time bestIn = lines.front(), bestOut = std::max(lines.back(), lines.front() + Time::fromSeconds(1));
+        double bestScore = -1e9;
+        for (std::size_t a = 0; a + 1 < lines.size(); ++a) {
+            // The bar line nearest the wanted length that leaves room for the fade.
+            std::size_t b = a + 1;
+            while (b + 1 < lines.size() && lines[b + 1] + crossfade <= song.length &&
+                   (lines[b + 1] - lines[a] - wanted).seconds() <= (wanted - (lines[b] - lines[a])).seconds()) {
+                ++b;
+            }
+            const double length = (lines[b] - lines[a]).seconds();
+            double score = levelOver(lines[a], lines[b]) + 0.5 * levelOver(lines[a], lines[std::min(a + 2, b)]) + (kicksIn(lines[a]) ? 0.4 : 0.0);
+            // Too short a stretch, or one that was heard already, only when there is no other.
+            score -= 3.0 * std::max(0.0, 1.0 - length / wanted.seconds() - 0.15);
+            for (const auto& [from, to] : heard[track]) {
+                const Time shared = std::min(to, lines[b]) - std::max(from, lines[a]);
+                if (shared > Time{}) score -= 2.0 * shared.seconds() / length;
+            }
+            if (score > bestScore + 1e-9) bestScore = score, bestIn = lines[a], bestOut = lines[b];
+        }
+        heard[track].emplace_back(bestIn, bestOut);
+        joined.pieces.push_back({track, bestIn, at, bestOut - bestIn});
+        for (std::size_t i = 0; i < beats.size(); ++i) {
+            if (beats[i] < bestIn || beats[i] >= bestOut) continue;
+            joined.beats.beats.push_back(at + (beats[i] - bestIn));
+            joined.beats.energy.push_back(i < song.beats.energy.size() ? song.beats.energy[i] : 0.5f);
+            joined.beats.levels.push_back(i < song.beats.levels.size() ? song.beats.levels[i] : 0.5f);
+            joined.beats.parts.push_back(i < song.beats.parts.size() ? song.beats.parts[i] : analysis::MusicPart::Steady);
+        }
+        at += bestOut - bestIn;
+    }
+    if (joined.beats.beats.size() < 8) joined.beats = songs.front().beats;
+    joined.length = at;
+    return joined;
+}
+
 void trimMusicPlan(std::vector<MusicPiece>& pieces, Time end) {
     std::erase_if(pieces, [&](const MusicPiece& piece) { return piece.at >= end && piece.at > Time{}; });
 }

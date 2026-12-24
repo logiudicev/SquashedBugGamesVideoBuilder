@@ -107,3 +107,47 @@ TEST_CASE("a song with no beat is joined in two-second steps", "[music]") {
     CHECK(joined.length >= Time::fromSeconds(30));
     CHECK(joinMusic({}, Time{}, Time::fromSeconds(10)).pieces.empty());
 }
+
+TEST_CASE("songs share a video evenly, each with its strongest stretch", "[music][mix]") {
+    // Four songs of three minutes at different tempi, quiet but for one loud half minute that kicks in at 60, 80, 100 and 120 s.
+    std::vector<SongBeats> songs;
+    const double bpms[] = {120, 90, 150, 100};
+    for (int k = 0; k < 4; ++k) {
+        SongBeats s = song(bpms[k], 180.0, k % 4, 0.2 * k);
+        const double loud = 60.0 + 20.0 * k;
+        for (std::size_t i = 0; i < s.beats.beats.size(); ++i) {
+            const double t = s.beats.beats[i].seconds();
+            const bool on = t >= loud && t < loud + 30.0;
+            s.beats.energy[i] = on ? 0.9f : 0.3f;
+            s.beats.parts.push_back(on ? analysis::MusicPart::Drop : analysis::MusicPart::Steady);
+        }
+        songs.push_back(std::move(s));
+    }
+    const Time fade = Time::fromSecondsRounded(0.5), video = Time::fromSeconds(64);
+    const JoinedMusic even = mixMusic(songs, fade, video, Time::fromSeconds(-1));
+    REQUIRE(even.pieces.size() == 4);  // every song once, and none comes back for the last moment
+    CHECK(even.length > video);
+    for (std::size_t k = 0; k < 4; ++k) {
+        INFO("song " << k);
+        const MusicPiece& piece = even.pieces[k];
+        CHECK(piece.track == k);
+        CHECK(std::fabs(secs(piece.at) - 16.0 * static_cast<double>(k)) < 2.6);
+        CHECK(secs(piece.sourceIn) > 58.0 + 20.0 * static_cast<double>(k));
+        CHECK(secs(piece.sourceIn + piece.length) < 93.0 + 20.0 * static_cast<double>(k));
+        if (k > 0) CHECK(piece.at == even.pieces[k - 1].end());
+    }
+    for (std::size_t i = 1; i < even.beats.beats.size(); ++i) CHECK(even.beats.beats[i] > even.beats.beats[i - 1]);
+    CHECK(even.beats.energy.size() == even.beats.beats.size());
+    CHECK(even.beats.parts.size() == even.beats.beats.size());
+    // Every eight seconds: round and round, each time with a stretch not heard yet.
+    const JoinedMusic quick = mixMusic(songs, fade, video, Time::fromSeconds(8));
+    REQUIRE(quick.pieces.size() >= 7);
+    CHECK(quick.pieces[4].track == 0);
+    const bool apart = quick.pieces[4].sourceIn >= quick.pieces[0].sourceIn + quick.pieces[0].length || quick.pieces[4].sourceIn + quick.pieces[4].length <= quick.pieces[0].sourceIn;
+    CHECK(apart);
+    // Songs too short for their share, or with no beat, still fill the video.
+    for (const JoinedMusic& odd : {mixMusic({song(120, 9.0), song(120, 7.0)}, fade, video, Time{}), mixMusic({SongBeats{{}, Time::fromSeconds(20)}, song(100, 60.0)}, fade, video, Time{})}) {
+        CHECK(odd.length >= video);
+        for (const MusicPiece& piece : odd.pieces) CHECK(piece.length > Time{});
+    }
+}

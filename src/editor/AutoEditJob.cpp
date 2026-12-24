@@ -256,10 +256,14 @@ AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
         if (const media::ProbeResult probed = media::probe(project.music); probed.ok()) tooShort = probed.info->duration.seconds() < body + edit.endCardSeconds + 4.0;
     }
     const bool joinSongs = !project.music.empty() && (!project.moreMusic.empty() || spotlight || devlog || tooShort);
+    // A trailer with several songs changes song as it goes.
+    const bool mixSongs = joinSongs && !spotlight && !devlog && !project.moreMusic.empty() && project.edit.songSeconds != 0.0;
+    const Time songFade = Time::fromSecondsRounded(project.musicCrossfadeSeconds), songTurn = Time::fromSecondsRounded(std::max(project.edit.songSeconds, 0.0));
+    const auto videoFor = [&](double body) { return Time::fromSecondsRounded(body + edit.endCardSeconds); };
+    std::vector<SongBeats> songs;
     JoinedMusic joined;
     // A dev log without its music bed has no music to listen to.
     if (!project.music.empty() && !(devlog && !project.devlog.musicBed)) {
-        std::vector<SongBeats> songs;
         const std::size_t songCount = 1 + (joinSongs ? project.moreMusic.size() : 0);
         for (std::size_t i = 0; i < songCount; ++i) {
             const fs::path& file = i == 0 ? project.music : project.moreMusic[i - 1];
@@ -284,7 +288,16 @@ AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
         } else if (first.confidence < 0.3 && options.forcedBpm <= 0.0) {
             result.notes.push_back("The tempo of the music is uncertain. If cuts feel off the beat, enter the tempo by hand.");
         }
-        if (joinSongs) {
+        if (mixSongs) {
+            joined = mixMusic(songs, songFade, videoFor(edit.bodySeconds > 0.0 ? edit.bodySeconds : profileSeconds(edit.profile)), songTurn);
+            edit.beats = joined.beats;
+            edit.musicFromStart = true;
+            if (edit.dropSeconds >= 0.0) {
+                edit.dropSeconds = -1.0;
+                result.notes.push_back("The big moment you set belongs to one song played through, so it is not used while the songs change.");
+            }
+            musicLength = joined.length;
+        } else if (joinSongs) {
             joined = joinMusic(songs, Time::fromSecondsRounded(project.musicCrossfadeSeconds), Time::fromSeconds(kLongestJoinedSeconds));
             edit.beats = joined.beats;
             musicLength = joined.length;
@@ -350,6 +363,32 @@ AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
         return result;
     }
     AutoEditResult edited = autoEdit(sources, edit);
+    if (mixSongs && edited.error.empty()) {
+        // Made shorter than asked for (not enough footage): the songs are
+        // shared out over the video there is, so that all of them are heard.
+        const double asked = edit.bodySeconds > 0.0 ? edit.bodySeconds : profileSeconds(edit.profile);
+        const double made = project.frameRate.timeOf(edited.cut.bodyFrames()).seconds();
+        if (made < asked * 0.9 && project.edit.songSeconds < 0.0) {
+            const JoinedMusic again = mixMusic(songs, songFade, videoFor(made), songTurn);
+            AutoEditOptions shorter = edit;
+            shorter.beats = again.beats;
+            shorter.bodySeconds = made;
+            AutoEditResult better = autoEdit(sources, shorter);
+            if (better.error.empty()) {
+                // One word about the length: the first try's, with the length it is now.
+                const auto aboutLength = [](const std::string& note) { return note.rfind("There is enough", 0) == 0; };
+                std::erase_if(better.notes, aboutLength);
+                if (const auto note = std::find_if(edited.notes.begin(), edited.notes.end(), aboutLength); note != edited.notes.end()) {
+                    std::string text = *note;
+                    const std::size_t from = text.find_first_of("0123456789"), to = text.find_first_not_of("0123456789", from);
+                    text.replace(from, to - from, std::to_string(std::lround(project.frameRate.timeOf(better.cut.bodyFrames()).seconds())));
+                    better.notes.insert(better.notes.begin(), std::move(text));
+                }
+                edited = std::move(better);
+                joined = again;
+            }
+        }
+    }
     if (!edited.error.empty()) {
         result.error = edited.error;
         return result;
