@@ -341,7 +341,12 @@ AutoEditResult autoEditOnce(const std::vector<AutoEditSource>& sources, const Au
     }
 
     // --- where the cuts go ---------------------------------------------------------
-    const double beatSeconds = (grid.beats[last] - grid.beats[first]).seconds() / static_cast<double>(last - first);
+    // How long a beat is around there: songs that follow one another, and
+    // songs that change tempo, each have their own.
+    const auto beatSecondsAt = [&](std::size_t beat) {
+        const std::size_t to = std::min(beat + 4, last), from = to - std::min<std::size_t>(to - first, 4);
+        return to > from ? (grid.beats[to] - grid.beats[from]).seconds() / static_cast<double>(to - from) : 0.5;
+    };
     // With a drop to follow, the edit's own clock is bent so that its montage
     // starts exactly there: everything before the drop is the build-up,
     // everything after it the montage.
@@ -361,7 +366,7 @@ AutoEditResult autoEditOnce(const std::vector<AutoEditSource>& sources, const Au
     for (std::size_t beat = first; beat < last;) {
         const double progress = paced(static_cast<double>(beatFrame(beat)) / static_cast<double>(bodyFrames));
         int length = beatsPerShot(options.profile, progress, energyAt(beat, std::min(beat + 4, last)),
-                                  grid.busy.size() == grid.beats.size() ? static_cast<double>(grid.busy[beat]) : 0.5, beatSeconds);
+                                  grid.busy.size() == grid.beats.size() ? static_cast<double>(grid.busy[beat]) : 0.5, beatSecondsAt(beat));
         // Long shots start and end on bar lines; never run past the end.
         const std::size_t inBar = (dropBeat && beat >= dropBeat ? beat - dropBeat : beat - first) % 4;
         if (length >= 4 && inBar != 0) length = static_cast<int>(4 - inBar);

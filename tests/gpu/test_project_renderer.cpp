@@ -744,3 +744,59 @@ TEST_CASE("a long song credit and long link labels are set smaller, not run off 
     INFO("labels span " << (end - first) << " columns, widest gap " << widestGap);
     CHECK(widestGap >= 18);  // wider than any space between letters or words
 }
+
+TEST_CASE("a later song is credited as it takes over, clear of a callout on screen with it", "[render][credit]") {
+    Fixture f;
+    f.project.music = fs::path(TBR_SOURCE_DIR) / "tests" / "data" / "stereo_then_mono_44k.mp3";
+    f.project.moreMusic = {f.project.music};
+    f.project.moreCredits = {{true, "Second Song", "Its Artist", ""}};
+    f.project.musicCredit = {true, "First Song", "The Artist", "The Album"};
+    Cut& cut = f.project.cuts.front();
+    cut.overlays.clear();
+    cut.clips.front().durationFrames = 600;
+    f.project.musicPlan = {{0, Time{}, Time{}, Time::fromSeconds(6)}, {1, Time{}, Time::fromSeconds(6), Time::fromSeconds(6)}};
+    cut.timing.musicPlan = f.project.musicPlan;
+    Project silent = f.project;
+    silent.musicCredit.show = false;
+    RenderReport report;
+    for (const char* preset : {"9x16-1080p", "16x9-1080p"}) {
+        INFO(preset);
+        const RenderOptions options = f.options(preset);
+        // The rows of the frame with lettering in `a` that `b` has not, as first and
+        // last. (Lettering is brighter than the picture; the plate behind it darkens.)
+        const auto rows = [&](const Project& a, const Project& b, std::int64_t frame) {
+            media::Image one, two;
+            REQUIRE(renderStill(a, f.brand, options, frame, one, report).empty());
+            REQUIRE(renderStill(b, f.brand, options, frame, two, report).empty());
+            std::pair<int, int> found{-1, -1};
+            for (int y = 0; y < one.height; ++y) {
+                int touched = 0;
+                for (int x = 0; x < one.width; ++x) touched += one.at(x, y)[1] - two.at(x, y)[1] > 90;
+                if (touched > 4) found = {found.first < 0 ? y : found.first, y};
+            }
+            return found;
+        };
+        const std::int64_t change = f.project.frameRate.indexAt(Time::fromSeconds(6));
+        CHECK(rows(f.project, silent, change - 5).first < 0);       // the first one's is over
+        const auto alone = rows(f.project, silent, change + 90);
+        REQUIRE(alone.first >= 0);
+        // With a callout on screen the credit is above it, and still whole.
+        Overlay callout;
+        callout.id = "callout1";
+        callout.text = "SWEET METAL";
+        callout.style = "callout";
+        callout.anchor = Anchor::Bottom;
+        callout.timelineFrame = change + 20;
+        callout.durationFrames = 120;
+        Project both = f.project, words = silent;
+        both.cuts.front().overlays.push_back(callout);
+        words.cuts.front().overlays.push_back(callout);
+        const auto wordRows = rows(words, silent, change + 90), lifted = rows(both, words, change + 90);
+        REQUIRE(wordRows.first >= 0);
+        REQUIRE(lifted.first >= 0);
+        CHECK(lifted.second < wordRows.first);
+        // No line of it is lost. (Over the gray parts of the picture lettering stands
+        // out a little less, hence the few rows; a line is about 30.)
+        CHECK(std::abs((lifted.second - lifted.first) - (alone.second - alone.first)) <= 14);
+    }
+}

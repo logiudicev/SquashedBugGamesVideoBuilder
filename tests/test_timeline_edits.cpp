@@ -868,3 +868,19 @@ TEST_CASE("the crop's path stays on the hero when a shot is given another start"
     CHECK(t.session.cut().clips[1].framing.at("1:1") == before);
     CHECK(validateProject(t.session.project()).empty());
 }
+
+TEST_CASE("a song keeps its credit when the list changes around it", "[edit][music][credit]") {
+    Edited t;
+    REQUIRE(t.session.setMusic("/music/one.wav", 0.0, Time{}));
+    REQUIRE(t.session.setMoreMusic({"/music/two.wav", "/music/three.wav"}));
+    REQUIRE(t.session.setSongCredit(2, {true, "Three", "Band", ""}));
+    CHECK_FALSE(t.session.setSongCredit(3, {true, "None", "", ""}));
+    REQUIRE(t.session.setMoreMusic({"/music/three.wav", "/music/two.wav", "/music/four.wav"}));
+    CHECK(creditFor(t.session.project(), 1).title == "Three");
+    CHECK(creditFor(t.session.project(), 2).title == songTitleFromFile("two.wav"));
+    REQUIRE(t.session.setMoreMusic({"/music/three.wav"}));
+    CHECK(creditFor(t.session.project(), 1).title == "Three");
+    t.session.undo();
+    t.session.undo();
+    CHECK(creditFor(t.session.project(), 2).title == "Three");
+}

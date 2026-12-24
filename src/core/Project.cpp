@@ -347,6 +347,7 @@ Project readProject(const Node& root, const fs::path& baseDir) {
         music.each("then", [&](const Node& item) {
             item.requireObject();
             project.moreMusic.push_back(resolvePath(item.string("file"), baseDir));
+            project.moreCredits.push_back({true, item.string("title", ""), item.string("artist", ""), item.string("album", "")});
         });
         project.musicCrossfadeSeconds = music.number("crossfade_seconds", 0.0, 4.0, 0.5);
         music.each("plan", [&](const Node& item) { project.musicPlan.push_back(readPiece(item)); });
@@ -736,6 +737,41 @@ std::optional<TransitionSound> transitionSound(TransitionType type) {
         case TransitionType::DipToWhite: return std::nullopt;
     }
     return std::nullopt;
+}
+
+MusicCredit creditFor(const Project& project, std::size_t track) {
+    if (track == 0 || track > project.moreMusic.size()) return project.musicCredit;
+    MusicCredit credit = track - 1 < project.moreCredits.size() ? project.moreCredits[track - 1] : MusicCredit{};
+    credit.show = project.musicCredit.show;
+    if (credit.title.empty()) credit.title = songTitleFromFile(project.moreMusic[track - 1]);
+    if (credit.artist.empty()) credit.artist = project.musicCredit.artist;
+    if (credit.album.empty()) credit.album = project.musicCredit.album;
+    return credit;
+}
+
+std::vector<CreditTime> creditTimes(const std::vector<MusicPiece>& plan, Time musicIn, Rate rate, std::int64_t openingEnd, std::int64_t bodyFrames) {
+    const double fps = rate.perSecond();
+    const auto framesOf = [&](double seconds) { return static_cast<std::int64_t>(std::llround(seconds * fps)); };
+    // Which song starts where. The one playing as the video starts comes first.
+    std::vector<CreditTime> times{{0, openingEnd > 0 ? openingEnd + framesOf(0.3) : framesOf(0.6), 0}};
+    for (const MusicPiece& piece : plan) {
+        if (piece.at <= musicIn) {
+            times.front().track = piece.track;
+            continue;
+        }
+        const bool known = std::any_of(times.begin(), times.end(), [&](const CreditTime& time) { return time.track == piece.track; });
+        if (!known) times.push_back({piece.track, rate.indexAt(piece.at - musicIn), 0});
+    }
+    const std::int64_t whole = framesOf(5.0), least = framesOf(2.5);
+    for (std::size_t i = 0; i < times.size(); ++i) {
+        if (i > 0) times[i].start = std::max(times[i].start, times[i - 1].start + times[i - 1].frames);
+        times[i].frames = whole;
+        if (i + 1 < times.size()) times[i].frames = std::clamp(times[i + 1].start - times[i].start, least, whole);
+        times[i].frames = std::min(times[i].frames, bodyFrames - times[i].start);
+    }
+    // One that would only blink before the end card is left out.
+    std::erase_if(times, [&](const CreditTime& time) { return time.frames < framesOf(1.0); });
+    return times;
 }
 
 std::string songTitleFromFile(const std::filesystem::path& file) {
@@ -1222,7 +1258,16 @@ std::string projectToJson(const Project& given, const fs::path& baseDir) {
                        {"album", project.musicCredit.album}}}};
     if (!project.moreMusic.empty()) {
         root["music"]["then"] = OrderedJson::array();
-        for (const auto& file : project.moreMusic) root["music"]["then"].push_back({{"file", relativeTo(file, baseDir)}});
+        for (std::size_t i = 0; i < project.moreMusic.size(); ++i) {
+            OrderedJson song = {{"file", relativeTo(project.moreMusic[i], baseDir)}};
+            if (i < project.moreCredits.size()) {
+                const MusicCredit& credit = project.moreCredits[i];
+                if (!credit.title.empty()) song["title"] = credit.title;
+                if (!credit.artist.empty()) song["artist"] = credit.artist;
+                if (!credit.album.empty()) song["album"] = credit.album;
+            }
+            root["music"]["then"].push_back(std::move(song));
+        }
     }
     if (!project.musicPlan.empty()) {
         root["music"]["plan"] = OrderedJson::array();

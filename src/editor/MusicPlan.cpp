@@ -20,14 +20,46 @@ std::vector<Time> barLines(const SongBeats& song) {
     return bars;
 }
 
+/// A song this slow is cut on its half beats too (the editor does the same
+/// for a song by itself).
+bool isSlow(const analysis::BeatGrid& beats) { return beats.bpm > 0.0 && beats.bpm < 110.0; }
+
+/// Whether slow and fast songs play together. The slow ones then get their
+/// half beats here: the editor would go by the first song for all of them.
+bool isMixed(const std::vector<SongBeats>& songs) {
+    const auto slow = std::count_if(songs.begin(), songs.end(), [](const SongBeats& song) { return isSlow(song.beats); });
+    return slow > 0 && slow < static_cast<std::ptrdiff_t>(songs.size());
+}
+
+/// Adds the beats of `song` between `from` and `to`, with `from` landing on `at`.
+void addBeats(analysis::BeatGrid& joined, const analysis::BeatGrid& song, Time from, Time to, Time at, bool halves) {
+    const auto& beats = song.beats;
+    for (std::size_t i = 0; i < beats.size(); ++i) {
+        if (beats[i] < from || beats[i] >= to) continue;
+        const auto add = [&](Time beat) {
+            joined.beats.push_back(at + (beat - from));
+            joined.energy.push_back(i < song.energy.size() ? song.energy[i] : 0.5f);
+            joined.levels.push_back(i < song.levels.size() ? song.levels[i] : 0.5f);
+            joined.busy.push_back(i < song.busy.size() ? song.busy[i] : 0.5f);
+            joined.parts.push_back(i < song.parts.size() ? song.parts[i] : analysis::MusicPart::Steady);
+        };
+        add(beats[i]);
+        if (!halves || beats.size() < 2) continue;
+        const Time next = i + 1 < beats.size() ? beats[i + 1] : beats[i] + (beats[i] - beats[i - 1]);
+        const Time half{(beats[i].ticks() + next.ticks()) / 2};
+        if (half < to) add(half);
+    }
+}
+
 }  // namespace
 
 JoinedMusic joinMusic(const std::vector<SongBeats>& songs, Time crossfade, Time atLeast) {
     JoinedMusic joined;
     if (songs.empty()) return joined;
-    joined.beats.bpm = songs.front().beats.bpm;
+    const bool mixed = isMixed(songs);
+    joined.beats.bpm = songs.front().beats.bpm * (mixed && isSlow(songs.front().beats) ? 2.0 : 1.0);
     joined.beats.confidence = songs.front().beats.confidence;
-    joined.beats.firstDownbeat = songs.front().beats.firstDownbeat;
+    joined.beats.firstDownbeat = songs.front().beats.firstDownbeat * (mixed && isSlow(songs.front().beats) ? 2 : 1);
     std::vector<std::vector<Time>> bars;
     for (const SongBeats& song : songs) bars.push_back(barLines(song));
 
@@ -67,15 +99,7 @@ JoinedMusic joinMusic(const std::vector<SongBeats>& songs, Time crossfade, Time 
         const bool last = at + (end - sourceIn) >= atLeast;
         if (last) end = std::max(end, std::min(song.length, sourceIn + (atLeast - at)));
         joined.pieces.push_back({track, sourceIn, at, end - sourceIn});
-        const auto& beats = song.beats.beats;
-        for (std::size_t i = 0; i < beats.size(); ++i) {
-            if (beats[i] < sourceIn || beats[i] >= end) continue;
-            joined.beats.beats.push_back(at + (beats[i] - sourceIn));
-            joined.beats.energy.push_back(i < song.beats.energy.size() ? song.beats.energy[i] : 0.5f);
-            joined.beats.levels.push_back(i < song.beats.levels.size() ? song.beats.levels[i] : 0.5f);
-            joined.beats.busy.push_back(i < song.beats.busy.size() ? song.beats.busy[i] : 0.5f);
-            joined.beats.parts.push_back(i < song.beats.parts.size() ? song.beats.parts[i] : analysis::MusicPart::Steady);
-        }
+        addBeats(joined.beats, song.beats, sourceIn, end, at, mixed && isSlow(song.beats));
         at += end - sourceIn;
         if (last) break;
         // The next song, or the last one again, from its first downbeat.
@@ -91,7 +115,8 @@ JoinedMusic joinMusic(const std::vector<SongBeats>& songs, Time crossfade, Time 
 JoinedMusic mixMusic(const std::vector<SongBeats>& songs, Time crossfade, Time video, Time each) {
     JoinedMusic joined;
     if (songs.empty()) return joined;
-    joined.beats.bpm = songs.front().beats.bpm;
+    const bool mixed = isMixed(songs);
+    joined.beats.bpm = songs.front().beats.bpm * (mixed && isSlow(songs.front().beats) ? 2.0 : 1.0);
     joined.beats.confidence = songs.front().beats.confidence;
     const Time margin = Time::fromSeconds(6);  // the edit ends on a bar line, which may be a little late
     const auto count = static_cast<std::int64_t>(songs.size());
@@ -149,14 +174,7 @@ JoinedMusic mixMusic(const std::vector<SongBeats>& songs, Time crossfade, Time v
         }
         heard[track].emplace_back(bestIn, bestOut);
         joined.pieces.push_back({track, bestIn, at, bestOut - bestIn});
-        for (std::size_t i = 0; i < beats.size(); ++i) {
-            if (beats[i] < bestIn || beats[i] >= bestOut) continue;
-            joined.beats.beats.push_back(at + (beats[i] - bestIn));
-            joined.beats.energy.push_back(i < song.beats.energy.size() ? song.beats.energy[i] : 0.5f);
-            joined.beats.levels.push_back(i < song.beats.levels.size() ? song.beats.levels[i] : 0.5f);
-            joined.beats.busy.push_back(i < song.beats.busy.size() ? song.beats.busy[i] : 0.5f);
-            joined.beats.parts.push_back(i < song.beats.parts.size() ? song.beats.parts[i] : analysis::MusicPart::Steady);
-        }
+        addBeats(joined.beats, song.beats, bestIn, bestOut, at, mixed && isSlow(song.beats));
         at += bestOut - bestIn;
     }
     if (joined.beats.beats.size() < 8) joined.beats = songs.front().beats;

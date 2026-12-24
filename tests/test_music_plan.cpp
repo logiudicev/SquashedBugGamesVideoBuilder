@@ -52,7 +52,9 @@ TEST_CASE("two songs join on a bar line of the first and a downbeat of the secon
     CHECK(std::fabs(secs(joined.beats.beats[119]) - 59.5) < 0.01);
     CHECK(std::fabs(secs(joined.beats.beats[120]) - 60.0) < 0.01);
     CHECK(joined.beats.isDownbeat(120));
-    CHECK(std::fabs(secs(joined.beats.beats[121]) - 60.6) < 0.01);
+    // At 100 BPM beside a faster song it has its half beats too.
+    CHECK(std::fabs(secs(joined.beats.beats[121]) - 60.3) < 0.01);
+    CHECK(std::fabs(secs(joined.beats.beats[122]) - 60.6) < 0.01);
     for (std::size_t i = 1; i < joined.beats.beats.size(); ++i) CHECK(joined.beats.beats[i] > joined.beats.beats[i - 1]);
     CHECK(joined.beats.energy.size() == joined.beats.beats.size());
 }
@@ -149,5 +151,30 @@ TEST_CASE("songs share a video evenly, each with its strongest stretch", "[music
     for (const JoinedMusic& odd : {mixMusic({song(120, 9.0), song(120, 7.0)}, fade, video, Time{}), mixMusic({SongBeats{{}, Time::fromSeconds(20)}, song(100, 60.0)}, fade, video, Time{})}) {
         CHECK(odd.length >= video);
         for (const MusicPiece& piece : odd.pieces) CHECK(piece.length > Time{});
+    }
+}
+
+TEST_CASE("slow and fast songs keep a pace of their own, whichever comes first", "[music][mix]") {
+    for (const bool slowFirst : {false, true}) {
+        const SongBeats slow = song(80, 120.0), fast = song(140, 120.0);
+        const std::vector<SongBeats> songs = slowFirst ? std::vector{slow, fast} : std::vector{fast, slow};
+        for (const JoinedMusic& joined : {mixMusic(songs, Time::fromSecondsRounded(0.5), Time::fromSeconds(60), Time{}),
+                                          joinMusic(songs, Time::fromSecondsRounded(0.5), Time::fromSeconds(200))}) {
+            INFO("slow first: " << slowFirst);
+            // The editor doubles a grid under 110 BPM as a whole: not this one.
+            CHECK(joined.beats.bpm >= 110.0);
+            REQUIRE(joined.beats.energy.size() == joined.beats.beats.size());
+            REQUIRE(joined.beats.busy.size() == joined.beats.beats.size());
+            REQUIRE(joined.beats.parts.size() == joined.beats.beats.size());
+            // The slow song is cut on its half beats (160), the fast one on its beats.
+            for (std::size_t i = 1; i < joined.beats.beats.size(); ++i) {
+                const Time before = joined.beats.beats[i - 1], beat = joined.beats.beats[i];
+                std::size_t piece = 0;
+                while (piece + 1 < joined.pieces.size() && joined.pieces[piece + 1].at <= before) ++piece;
+                const bool isSlowPiece = (joined.pieces[piece].track == 0) == slowFirst;
+                if (piece + 1 < joined.pieces.size() && beat >= joined.pieces[piece + 1].at) continue;  // across the change
+                CHECK(std::fabs(secs(beat - before) - (isSlowPiece ? 60.0 / 160.0 : 60.0 / 140.0)) < 0.002);
+            }
+        }
     }
 }

@@ -583,3 +583,45 @@ TEST_CASE("an impact frame is saved with its clip, left out when there is none, 
     project.cuts.front().clips[1].impact = ImpactFrame{true, 20, 8, 9.0};
     CHECK_THAT(validateProject(project), ContainsSubstring("impact.strength"));
 }
+
+TEST_CASE("every song is credited once, when it is first heard", "[project][music][credit]") {
+    const Rate rate = rates::fps60;
+    const auto at = [](std::size_t track, int from, int length) { return MusicPiece{track, Time{}, Time::fromSeconds(from), Time::fromSeconds(length)}; };
+    // One song, as it always was: 0.6 s in, or just after the opening cards, for 5 s.
+    CHECK(creditTimes({}, Time{}, rate, 0, 3600) == std::vector<CreditTime>{{0, 36, 300}});
+    CHECK(creditTimes({}, Time{}, rate, 240, 3600) == std::vector<CreditTime>{{0, 258, 300}});
+    // Three songs, the first of them coming back: no second credit for it.
+    CHECK(creditTimes({at(0, 0, 20), at(1, 20, 20), at(0, 40, 10), at(2, 50, 20)}, Time{}, rate, 0, 3600) ==
+          std::vector<CreditTime>{{0, 36, 300}, {1, 1200, 300}, {2, 3000, 300}});
+    // A video that starts in the second song credits that one, not the first.
+    CHECK(creditTimes({at(0, 0, 20), at(1, 20, 20), at(2, 40, 20)}, Time::fromSeconds(25), rate, 0, 3600) ==
+          std::vector<CreditTime>{{1, 36, 300}, {2, 900, 300}});
+    // Quick changes: each stays long enough to read, none over another, none is lost.
+    const auto quick = creditTimes({at(0, 0, 2), at(1, 2, 2), at(2, 4, 20)}, Time{}, rate, 0, 3600);
+    REQUIRE(quick.size() == 3);
+    for (std::size_t i = 0; i < quick.size(); ++i) {
+        CHECK(quick[i].frames >= 150);
+        if (i > 0) CHECK(quick[i].start >= quick[i - 1].start + quick[i - 1].frames);
+    }
+    // Nothing runs into the end card, and nothing only blinks before it.
+    CHECK(creditTimes({at(0, 0, 58), at(1, 58, 20)}, Time{}, rate, 0, 3600).back() == CreditTime{1, 3480, 120});
+    CHECK(creditTimes({at(0, 0, 59), at(1, 59, 20)}, Time{}, rate, 0, 3570).size() == 1);
+}
+
+TEST_CASE("later songs have credits of their own, filled in where blank", "[project][music][credit]") {
+    const fs::path dir = fs::temp_directory_path() / "tbr_credits";
+    Project project = sample(dir);
+    project.music = dir / "one.mp3";
+    project.moreMusic = {dir / "two.mp3", dir / "three.wav"};
+    project.moreCredits = {{}, {true, "Third", "Someone Else", ""}};
+    project.musicCredit = {true, "First", "The Band", "The Album"};
+    const ProjectLoadResult loaded = parseProject(projectToJson(project, dir), dir);
+    REQUIRE(loaded.project);
+    CHECK(loaded.project->moreCredits == project.moreCredits);
+    CHECK(creditFor(*loaded.project, 0) == project.musicCredit);
+    CHECK(creditFor(*loaded.project, 1) == MusicCredit{true, songTitleFromFile("two.mp3"), "The Band", "The Album"});
+    CHECK(creditFor(*loaded.project, 2) == MusicCredit{true, "Third", "Someone Else", "The Album"});
+    // One switch for all of them.
+    project.musicCredit.show = false;
+    CHECK_FALSE(creditFor(project, 2).visible());
+}

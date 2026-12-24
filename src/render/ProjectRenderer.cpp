@@ -1417,9 +1417,37 @@ private:
 
     /// The song credit in the bottom-left corner near the start: an accent
     /// bar, then title, artist and album, sliding in and fading out.
+    /// How far the credit moves up to stay clear of what else is at the bottom
+    /// of the frame while it shows. The same for all of its time: it never jumps.
+    float roomBelowCredit(std::int64_t from, std::int64_t to) {
+        const Box safe = safeArea();
+        float room = 0.0f;
+        for (const Overlay& each : cut_->overlays) {
+            if (each.timelineFrame >= to || each.endFrame() <= from) continue;
+            const Overlay overlay = each.placedFor(options_.preset.aspect);
+            if (static_cast<int>(overlay.anchor) / 3 != 2) continue;
+            float width = 0.0f, height = 0.0f;
+            if (overlay.kind == OverlayKind::Text || overlay.kind == OverlayKind::MoveName) {
+                const bool name = overlay.kind == OverlayKind::MoveName;
+                const std::string words = name ? upper(overlay.text) : overlay.text;
+                const TextEntry* entry = text(words, styleFor(name ? "callout" : overlay.style, overlay.scale));
+                if (!entry) continue;
+                width = std::min(entry->metrics.blockWidth, static_cast<float>(safe.width));
+                height = entry->metrics.blockHeight * width / std::max(entry->metrics.blockWidth, 1.0f);
+            } else if (overlay.kind == OverlayKind::StudioLogo || overlay.kind == OverlayKind::GameLogo || overlay.kind == OverlayKind::Picture) {
+                height = static_cast<float>((overlay.kind == OverlayKind::Picture ? 432.0 : 160.0) * overlay.scale) * unit_;
+            } else {
+                continue;
+            }
+            // Something small in the right corner is not in the way.
+            if (static_cast<int>(overlay.anchor) % 3 == 2 && width < static_cast<float>(safe.width) * 0.5f) continue;
+            room = std::max(room, height + 56.0f * unit_);
+        }
+        return std::min(room, static_cast<float>(safe.height) * 0.6f);
+    }
+
     void drawMusicCredit(std::int64_t frame) {
-        const MusicCredit& credit = project_.musicCredit;
-        if (!credit.visible() || project_.music.empty()) return;
+        if (!project_.musicCredit.show || project_.music.empty()) return;
         const float fps = static_cast<float>(project_.frameRate.perSecond());
         // After the opening cards (content notice, studio card), if the
         // edit opens with them.
@@ -1434,10 +1462,13 @@ private:
                 }
             }
         }
-        const float start = openingEnd > 0 ? static_cast<float>(openingEnd) + fps * 0.3f : fps * 0.6f;
-        const float length = fps * 5.0f;
-        const float local = static_cast<float>(frame) - start;
-        if (local < 0.0f || local >= length || frame >= cut_->bodyFrames()) return;
+        const std::vector<CreditTime> times = creditTimes(timing_.musicPlan, timing_.musicIn, project_.frameRate, openingEnd, cut_->bodyFrames());
+        const auto now = std::find_if(times.begin(), times.end(), [&](const CreditTime& time) { return frame >= time.start && frame < time.start + time.frames; });
+        if (now == times.end()) return;
+        const MusicCredit credit = creditFor(project_, now->track);
+        if (!credit.visible()) return;
+        const float length = static_cast<float>(now->frames);
+        const float local = static_cast<float>(frame - now->start);
         const float in = easeOut(local / (fps * 0.4f));
         const float out = ease((length - local) / (fps * 0.4f));
         const float opacity = std::min(in, 1.0f) * out;
@@ -1486,7 +1517,7 @@ private:
         if (total <= 0.0f) return;
         total -= gap;
         const float left = static_cast<float>(safe.x) - (1.0f - in) * 70.0f * unit_;
-        const float bottom = static_cast<float>(safe.y + safe.height);
+        const float bottom = static_cast<float>(safe.y + safe.height) - roomBelowCredit(now->start, now->start + now->frames);
         const float top = bottom - total;
         // A dark plate behind the lines keeps them readable over any footage.
         const float widest = std::max({widths[0], widths[1], widths[2]});
