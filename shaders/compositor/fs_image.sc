@@ -194,25 +194,37 @@ vec4 sampleWarped(vec2 q, vec2 pixel)
 {
 	float split = 0.03 * abs(u_imageEffect.z) + 0.006 * u_warpBreak.y;
 	bool blurred = abs(u_imageEffect.x) + abs(u_imageEffect.y) + abs(u_warp.y) + abs(u_warp.z) > 0.0;
+	// (One way out, at the end: the Windows shader compiler takes an early
+	// return for a value that was never set.)
+	vec4 sum = vec4_splat(0.0);
 	if (!blurred && split <= 0.0)
 	{
-		vec2 uv = atEdge(warped(q, 0.0));
-		return u_imageParams.z > 0.5 && u_warpBreak.x <= 0.0 && u_warpBreak.z <= 0.0 ? samplePixelSharp(uv) : sampleCatmullRom(uv);
+		vec2 still = atEdge(warped(q, 0.0));
+		if (u_imageParams.z > 0.5 && u_warpBreak.x <= 0.0 && u_warpBreak.z <= 0.0)
+		{
+			sum = samplePixelSharp(still);
+		}
+		else
+		{
+			sum = sampleCatmullRom(still);
+		}
 	}
-	vec4 sum = vec4_splat(0.0);
-	// Each pixel starts at a place of its own along the blur: a long streak
-	// is then smooth, instead of twenty faint copies.
-	float start = hash11(dot(floor(pixel), vec2(0.0671, 0.00584)));
-	for (int i = 0; i < 20; i++)
+	else
 	{
-		float t = blurred ? (float(i) + start) / 20.0 - 0.5 : 0.0;
-		vec2 uv = warped(q, t) + u_imageEffect.xy * t;
-		vec4 middle = pictureAt(atEdge(uv));
-		middle.r = pictureAt(atEdge(uv + vec2(split, 0.0))).r;
-		middle.b = pictureAt(atEdge(uv - vec2(split, 0.0))).b;
-		sum += middle;
+		// Each pixel starts at a place of its own along the blur: a long streak
+		// is then smooth, instead of twenty faint copies.
+		float start = hash11(dot(floor(pixel), vec2(0.0671, 0.00584)));
+		for (int i = 0; i < 20; i++)
+		{
+			float t = blurred ? (float(i) + start) / 20.0 - 0.5 : 0.0;
+			vec2 uv = warped(q, t) + u_imageEffect.xy * t;
+			vec4 middle = pictureAt(atEdge(uv));
+			middle.r = pictureAt(atEdge(uv + vec2(split, 0.0))).r;
+			middle.b = pictureAt(atEdge(uv - vec2(split, 0.0))).b;
+			sum += middle / 20.0;
+		}
 	}
-	return sum / 20.0;
+	return sum;
 }
 
 void main()
