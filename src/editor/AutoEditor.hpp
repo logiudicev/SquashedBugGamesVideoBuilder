@@ -92,6 +92,12 @@ struct AutoEditOptions {
     bool fightsOnly = false;
     /// The music was put together for this edit: it plays from its first bar.
     bool musicFromStart = false;
+    /// `bodySeconds` is all the footage there is: coming out shorter is no surprise to report.
+    bool allFootage = false;
+    /// Camera moves around the hero: 0 none, 1 some shots, 2 most of them.
+    int cameraAmount = 0;
+    /// Effects over shots: 0 none, 1 a few of the hard hits, 2 more, of every kind.
+    int effectAmount = 0;
 };
 
 struct AutoEditResult {
@@ -108,6 +114,10 @@ struct AutoEditResult {
 /// following the hero through the shot where the capture has one. The clip's
 /// source, in-point, length, speed and ramp must already be set.
 void aimCrops(Clip& clip, const analysis::FootageAnalysis& footage, Rate rate);
+
+/// About how many seconds of footage an edit can use: what is neither still
+/// nor dark nor marked never-use, or only the fights.
+[[nodiscard]] double footageSeconds(const std::vector<AutoEditSource>& sources, bool fightsOnly);
 
 [[nodiscard]] AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEditOptions& options);
 

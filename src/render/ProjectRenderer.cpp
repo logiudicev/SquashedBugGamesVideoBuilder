@@ -5,6 +5,7 @@
 
 #include "audio/Mastering.hpp"
 #include "audio/SfxSynth.hpp"
+#include "core/CameraMoves.hpp"
 #include "core/Captions.hpp"
 #include "core/CubeLut.hpp"
 #include "core/FramingMath.hpp"
@@ -929,12 +930,24 @@ private:
             look.brightness *= 1.0f + 4.0f * look.flash;
             look.flash *= solid * solid * (3.0f - 2.0f * solid);
         }
-        const FramingResult framing = computeFraming(player.gpu.width, player.gpu.height, player.source->hudCrop, placed, width_, height_,
+        FramingResult framing = computeFraming(player.gpu.width, player.gpu.height, player.source->hudCrop, placed, width_, height_,
                                                      player.source->trim);
         const auto rect = [](const Box& b) {
             return RectF{static_cast<float>(b.x), static_cast<float>(b.y), static_cast<float>(b.width),
                          static_cast<float>(b.height)};
         };
+        // The camera moves inside what the framing shows.
+        const std::int64_t shown = pictureFrame(clip, frame - clip.timelineFrame);
+        const CameraView camera = cameraView(clip, shown, project_.frameRate.perSecond());
+        const Box usable = usableSource(player.gpu.width, player.gpu.height, player.source->hudCrop, player.source->trim);
+        framing.source = cameraCrop(framing.source, usable, camera, cameraFocus(clip, options_.preset.aspect, shown));
+        look.warp.roll += static_cast<float>(camera.roll);
+        addShotLook(clip, frame, look);
+        if (look.squash > 0.0f) {
+            // The picture closes to a line across the middle.
+            const double open = std::max(1.0 - static_cast<double>(look.squash), 0.004);
+            framing.target = {framing.target.x, framing.target.y + framing.target.height * (1.0 - open) / 2.0, framing.target.width, framing.target.height * open};
+        }
         RectF source = rect(framing.source);
         // Slide and zoom by moving the sampled area; the edge pixels of the
         // usable picture fill whatever would otherwise be empty.
@@ -951,7 +964,11 @@ private:
         effect.glitchSeed = static_cast<float>(frame % 97);
         // Whatever the slide, zoom or blur, nothing is read from the edges
         // trimmed off the capture: a hidden HUD stays hidden in a whip pan.
-        effect.bounds = rect(usableSource(player.gpu.width, player.gpu.height, player.source->hudCrop, player.source->trim));
+        effect.bounds = rect(usable);
+        effect.warp = look.warp;
+        effect.warp.kept[0] = toRgba(brand_.primary).r;
+        effect.warp.kept[1] = toRgba(brand_.primary).g;
+        effect.warp.kept[2] = toRgba(brand_.primary).b;
         // A spotlight's look grades every shot.
         float lookDesaturate = 0.0f, lookDarken = 1.0f;
         if (project_.mode == ProjectMode::Spotlight) {
@@ -962,11 +979,22 @@ private:
         darken *= lookDarken;
 
         if (framing.background) {
-            compositor_.drawBlurredBackground(player.gpu, rect(framing.backgroundSource), 0.35f * look.brightness * darken);
+            compositor_.drawBlurredBackground(player.gpu, rect(framing.backgroundSource), 0.35f * look.brightness * darken * (1.0f - look.squash));
         }
         compositor_.drawImage(player.gpu, source, rect(framing.target),
                               player.source->pixelArt ? ImageFilter::PixelSharp : ImageFilter::Smooth, 1.0f,
                               look.brightness * darken, effect);
+        const RgbaF accent = toRgba(brand_.primary);
+        const auto pattern = static_cast<float>(frame / 2 % 61);  // drawn lines change every other frame, as if by hand
+        if (look.rage > 0.0f) compositor_.drawOverlay(FrameOverlay::Edges, look.rage, 0.0f, accent);
+        if (look.speedLines > 0.0f) compositor_.drawOverlay(FrameOverlay::SpeedLines, look.speedLines, pattern, {1, 1, 1, 1});
+        if (look.leak > 0.0f) compositor_.drawOverlay(FrameOverlay::LightLeak, look.leak, look.leakAt, {1, 1, 1, 1});
+        if (look.splatter > 0.0f) compositor_.drawOverlay(FrameOverlay::Splatter, look.splatter, static_cast<float>(look.cutFrame % 89), accent);
+        if (look.squash > 0.5f) {
+            const float line = std::max(2.0f, 5.0f * unit_), glow = std::min(1.0f, (look.squash - 0.5f) * 2.5f);
+            const float wide = static_cast<float>(width_) * (1.0f - 0.7f * std::max(0.0f, look.squash - 0.9f) / 0.1f);
+            compositor_.drawFill({(static_cast<float>(width_) - wide) / 2, (static_cast<float>(height_) - line) / 2, wide, line}, {1, 1, 1, glow});
+        }
         if (look.flash > 0.0f) {
             const RgbaF color = look.accentFlash ? toRgba(brand_.primary, look.flash) : RgbaF{1, 1, 1, look.flash};
             compositor_.drawFill({0, 0, static_cast<float>(width_), static_cast<float>(height_)}, color);
@@ -1025,6 +1053,12 @@ private:
         float slash = -1.0f;           ///< Where a slash wipe's band is, 0 to 1 across the frame; negative: none.
         bool accentFlash = false;      ///< The flash is in the brand's accent color, not white.
         float shutter = 0;             ///< How far black bars have closed from above and below, 0 to 1.
+        ImageWarp warp;                ///< The picture bent, turned or broken up.
+        float leak = 0, leakAt = 0;    ///< Warm light over the frame, and how far it has crossed.
+        float splatter = 0;            ///< How much of the frame drops in the accent color cover, 0 to 1.
+        float squash = 0;              ///< How far the picture has closed to a line, 0 to 1.
+        float speedLines = 0, rage = 0;
+        std::int64_t cutFrame = 0;     ///< Of the transition that is playing.
         float blinds = 0;              ///< How far the accent-colored bands have closed, 0 to 1.
     };
 
@@ -1053,6 +1087,7 @@ private:
         }
         TransitionLook look;
         if (!transition) return look;
+        look.cutFrame = cutFrame;
         const float p = std::clamp(transitionProgress(*transition, cutFrame, frame), 0.0f, 1.0f);
         const bool outgoing = frame < cutFrame;
         // 0 far from the cut, 1 at the cut, on either side.
@@ -1150,9 +1185,107 @@ private:
                     look.flash = frame == cutFrame ? 1.0f : nearCut * nearCut * nearCut * nearCut * 0.8f;
                 }
                 break;
+            case TransitionType::Spin: {
+                // One turn of the wrist: the roll carries on across the cut.
+                const float way = cutFrame % 2 == 0 ? 1.0f : -1.0f;
+                look.warp.roll = way * (outgoing ? 1.3f : -1.3f) * eased;
+                look.warp.rollBlur = 0.55f * nearCut;
+                look.warp.mirror = true;
+                look.zoom = 1.0f + 0.45f * eased;
+                break;
+            }
+            case TransitionType::WarpSpeed:
+                look.warp.zoomBlur = 0.95f * nearCut;
+                look.zoom = outgoing ? 1.0f + 0.9f * eased : 1.0f + 0.5f * eased;
+                look.warp.mirror = true;
+                look.flash = 0.25f * eased * eased;
+                break;
+            case TransitionType::Pixelate:
+                // From fine to coarse in steps, as the old machines did it.
+                look.warp.mosaic = std::round(150.0f * std::pow(0.045f, std::round(nearCut * 7.0f) / 7.0f));
+                break;
+            case TransitionType::Shockwave:
+                if (outgoing) {
+                    look.zoom = 1.0f + 0.10f * eased;
+                } else {
+                    const float t = std::clamp((p - 0.5f) * 2.0f, 0.0f, 1.0f);
+                    look.warp.ringRadius = 1.25f * t;
+                    look.warp.ringStrength = 0.13f * (1.0f - t);
+                    look.warp.mirror = true;
+                    look.colorSplit = 0.5f * (1.0f - t) * (1.0f - t);
+                    look.flash = frame == cutFrame ? 0.9f : 0.0f;
+                }
+                break;
+            case TransitionType::TapeGlitch:
+                look.warp.tape = nearCut;
+                look.colorSplit = 0.5f * eased;
+                look.slideY = 0.25f * eased * nearCut * (outgoing ? 1.0f : -1.0f);
+                look.warp.mirror = true;
+                break;
+            case TransitionType::Swirl:
+                look.warp.swirl = (outgoing ? 5.0f : -5.0f) * eased;
+                look.warp.rollBlur = 0.25f * nearCut;
+                look.warp.mirror = true;
+                look.zoom = 1.0f + 0.25f * eased;
+                break;
+            case TransitionType::SeamlessSlide: {
+                look.slideX = 1.0f * eased * (outgoing ? 1.0f : -1.0f);
+                look.blurX = 0.45f * nearCut;
+                look.warp.mirror = true;
+                break;
+            }
+            case TransitionType::LightLeak:
+                look.leak = std::sin(p * 3.14159265f);
+                look.leakAt = p;
+                // Bright enough at the cut to hide it.
+                look.brightness = 1.0f + 1.2f * eased;
+                look.flash = 0.45f * eased * eased;
+                look.fade = true;
+                break;
+            case TransitionType::Shatter:
+                look.warp.shatter = outgoing ? eased : 0.8f * eased;
+                look.warp.mirror = true;
+                look.flash = 0.35f * eased * eased;
+                break;
+            case TransitionType::Splatter: look.splatter = outgoing ? nearCut * nearCut : nearCut; break;
+            case TransitionType::TvOff: {
+                const float shut = std::clamp(nearCut * 1.12f, 0.0f, 1.0f);
+                look.squash = shut * shut * (3.0f - 2.0f * shut);
+                look.brightness = 1.0f + 1.5f * look.squash;
+                break;
+            }
             case TransitionType::Cut: break;
         }
         return look;
+    }
+
+    /// Adds the effect laid over the whole shot.
+    void addShotLook(const Clip& clip, std::int64_t frame, TransitionLook& look) const {
+        if (clip.look.effect == ShotEffect::None) return;
+        const auto strength = static_cast<float>(std::clamp(clip.look.strength, 0.25, 2.0));
+        const auto fps = static_cast<float>(project_.frameRate.perSecond());
+        const auto seconds = static_cast<float>(frame - clip.timelineFrame) / fps;
+        const float full = std::min(strength, 1.0f);
+        const float sinceBlow = static_cast<float>(frame - clip.timelineFrame - momentOf(clip)) / fps;
+        switch (clip.look.effect) {
+            case ShotEffect::None: break;
+            case ShotEffect::SpeedLines: look.speedLines = std::min(1.0f, 0.7f * strength); break;
+            case ShotEffect::RageEdges:
+                // A heartbeat: two knocks and a rest.
+                look.rage = std::min(1.0f, strength * (0.38f + 0.35f * std::exp(-6.0f * std::fmod(seconds, 0.8f)) + 0.25f * std::exp(-6.0f * std::fmod(seconds + 0.55f, 0.8f))));
+                break;
+            case ShotEffect::Shockwave: {
+                const float t = sinceBlow / 0.55f;
+                if (t < 0.0f || t >= 1.0f) break;
+                look.warp.ringRadius = 1.3f * t;
+                look.warp.ringStrength = 0.10f * strength * (1.0f - t);
+                look.warp.mirror = true;
+                break;
+            }
+            case ShotEffect::OldTape: look.warp.tape = std::max(look.warp.tape, 0.45f * full); break;
+            case ShotEffect::Comic: look.warp.comic = full; break;
+            case ShotEffect::OneColor: look.warp.oneColor = full; break;
+        }
     }
 
     /// Adds a clip's impact frame to its look: at the hit the picture punches
@@ -2687,7 +2820,10 @@ std::string renderCut(const Project& project, const BrandConfig& brand, const st
     for (std::int64_t frame = first; frame < last; ++frame) {
         if (error = renderer.mixAudio(frame, audio); !error.empty()) return error;
         offsets.push_back(mixed.size());
+        // All the room at once: growing bit by bit, an hour of sound would need twice its size.
+        if (frame == first) mixed.reserve((audio.size() + 2) * static_cast<std::size_t>(last - first));
         mixed.insert(mixed.end(), audio.begin(), audio.end());
+        if (options.progress && (frame - first) % 600 == 599 && !options.progress(0.0)) return "canceled";
     }
     offsets.push_back(mixed.size());
     const audio::LoudnessReport loudness = audio::master(mixed);

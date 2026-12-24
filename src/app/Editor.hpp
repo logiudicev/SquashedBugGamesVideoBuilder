@@ -259,7 +259,7 @@ private:
     AutoEditState autoEdit_;
     SoundPictures soundPictures_;  // waveforms and beats for the timeline
     int autoProfile_ = 1;       // Trailer
-    float autoLength_ = 0.0f;   // 0 = the profile's own length
+    float autoLength_ = 0.0f;   // 0 = the profile's own length, kNoLimit = no limit
     int autoMask_ = 0;
     float autoBpm_ = 0.0f;
     int autoBarShift_ = 0;            // 0 to 3 beats
@@ -275,6 +275,8 @@ private:
     bool autoTransitionAtDrop_ = true;
     double autoSongSeconds_ = -1.0;   // several songs: -1 share the video evenly, 0 each to its end, else seconds each
     bool autoFightsOnly_ = false;     // leave out running and standing about
+    int autoCamera_ = 1;              // camera moves: 0 none, 1 some, 2 most shots
+    int autoEffects_ = 1;             // shot effects: 0 none, 1 a few, 2 more
     int autoImpacts_ = 1;             // impact frames: 0 none, 1 a few, 2 more
     bool autoHook_ = true;            // teasers and loops open on the strongest moment
     std::string autoHookText_;        // words over the first two seconds
@@ -349,6 +351,8 @@ private:
     bool cardsRemake_ = false; // a card change the automatic edit has to be made again for
     void cardsWindow();
     void hideHudCheckbox();
+    void lengthControls();
+    void cameraControls(bool full);  // camera moves and shot effects
     void transitionControls(bool full);  // how many effects between shots, and which
     void saveBrandWhenChanged();
     /// Reads the brand profile file again and remakes what the project uses.

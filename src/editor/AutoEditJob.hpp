@@ -26,7 +26,7 @@ struct AutoEditJobOptions {
     std::filesystem::path cacheDir;       ///< Where footage analyses are stored.
     PacingProfile profile = PacingProfile::Trailer;
     std::uint64_t seed = 1;
-    double bodySeconds = 0.0;
+    double bodySeconds = 0.0;             ///< 0: the usual for the profile; kNoLimit: as long as the footage lasts.
     double forcedBpm = 0.0;               ///< Above zero: use this tempo instead of detecting it.
     int downbeatShift = 0;                ///< 0 to 3: start the bars this many beats later.
     std::vector<std::string> callouts;

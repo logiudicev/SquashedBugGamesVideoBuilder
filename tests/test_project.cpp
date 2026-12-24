@@ -435,7 +435,7 @@ TEST_CASE("each cut's own timing is checked and read", "[project][cuts]") {
         return std::string(R"({"schema_version":2,"cuts":[{"id":"main"},{"id":"loop","timing":)") + timing + "}]}";
     };
     CHECK_THAT(parseProject(withLoop(R"({"kind":3})"), "/").error, ContainsSubstring("kind"));
-    CHECK_THAT(parseProject(withLoop(R"({"seconds":-1})"), "/").error, ContainsSubstring("seconds"));
+    CHECK_THAT(parseProject(withLoop(R"({"seconds":-2})"), "/").error, ContainsSubstring("seconds"));
     CHECK_THAT(parseProject(withLoop(R"({"seed":-1})"), "/").error, ContainsSubstring("seed"));
     CHECK_THAT(parseProject(withLoop(R"({"music_plan":[{"at_ticks":0,"length_ticks":10}]})"), "/").error, ContainsSubstring("music.file"));
     CHECK_THAT(parseProject(withLoop(R"(5)"), "/").error, ContainsSubstring("timing"));

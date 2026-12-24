@@ -118,7 +118,8 @@ std::string Compositor::init() {
     copyProgram_ = program(shaders::vs_quad(type), shaders::fs_copy(type));
     textProgram_ = program(shaders::vs_quad(type), shaders::fs_text(type));
     outputProgram_ = program(shaders::vs_quad(type), shaders::fs_output(type));
-    if (!bgfx::isValid(imageProgram_) || !bgfx::isValid(blurProgram_) || !bgfx::isValid(copyProgram_) ||
+    overlayProgram_ = program(shaders::vs_quad(type), shaders::fs_overlay(type));
+    if (!bgfx::isValid(overlayProgram_) || !bgfx::isValid(imageProgram_) || !bgfx::isValid(blurProgram_) || !bgfx::isValid(copyProgram_) ||
         !bgfx::isValid(textProgram_) || !bgfx::isValid(outputProgram_)) {
         shutdown();
         return std::string("the compositor's shaders are not available for the ") + bgfx::getRendererName(type) +
@@ -130,6 +131,14 @@ std::string Compositor::init() {
     imageEffect_ = bgfx::createUniform("u_imageEffect", bgfx::UniformType::Vec4);
     imageTint_ = bgfx::createUniform("u_imageTint", bgfx::UniformType::Vec4);
     imageBounds_ = bgfx::createUniform("u_imageBounds", bgfx::UniformType::Vec4);
+    warpFrame_ = bgfx::createUniform("u_warpFrame", bgfx::UniformType::Vec4);
+    warp_ = bgfx::createUniform("u_warp", bgfx::UniformType::Vec4);
+    warpBreak_ = bgfx::createUniform("u_warpBreak", bgfx::UniformType::Vec4);
+    warpRing_ = bgfx::createUniform("u_warpRing", bgfx::UniformType::Vec4);
+    warpLook_ = bgfx::createUniform("u_warpLook", bgfx::UniformType::Vec4);
+    warpColor_ = bgfx::createUniform("u_warpColor", bgfx::UniformType::Vec4);
+    overlay_ = bgfx::createUniform("u_overlay", bgfx::UniformType::Vec4);
+    overlayColor_ = bgfx::createUniform("u_overlayColor", bgfx::UniformType::Vec4);
     blurStep_ = bgfx::createUniform("u_blurStep", bgfx::UniformType::Vec4);
     textFill_ = bgfx::createUniform("u_textFill", bgfx::UniformType::Vec4);
     textOutline_ = bgfx::createUniform("u_textOutline", bgfx::UniformType::Vec4);
@@ -164,12 +173,21 @@ void Compositor::shutdown() {
     release(copyProgram_);
     release(textProgram_);
     release(outputProgram_);
+    release(overlayProgram_);
     release(sampler_);
     release(imageSize_);
     release(imageParams_);
     release(imageEffect_);
     release(imageTint_);
     release(imageBounds_);
+    release(warpFrame_);
+    release(warp_);
+    release(warpBreak_);
+    release(warpRing_);
+    release(warpLook_);
+    release(warpColor_);
+    release(overlay_);
+    release(overlayColor_);
     release(blurStep_);
     release(textFill_);
     release(textOutline_);
@@ -311,6 +329,32 @@ void Compositor::begin(int width, int height) {
     bgfx::touch(view(kViewScene));
 }
 
+void Compositor::setWarp(const ImageWarp& warp, RectF shown, float aspect, float seed) {
+    const float frame[4] = {shown.x, shown.y, shown.width, shown.height};
+    const float turn[4] = {warp.roll, warp.rollBlur, warp.zoomBlur, warp.swirl};
+    const float broken[4] = {warp.mosaic > 0.0f ? std::max(1.0f, std::round(warp.mosaic)) : 0.0f, warp.tape, warp.shatter, warp.mirror ? 1.0f : 0.0f};
+    const float ring[4] = {warp.ringRadius, warp.ringStrength, warp.any() ? aspect : 0.0f, seed};
+    const float look[4] = {warp.comic, warp.oneColor, 0.0f, 0.0f};
+    const float kept[4] = {warp.kept[0], warp.kept[1], warp.kept[2], 1.0f};
+    bgfx::setUniform(warpFrame_, frame);
+    bgfx::setUniform(warp_, turn);
+    bgfx::setUniform(warpBreak_, broken);
+    bgfx::setUniform(warpRing_, ring);
+    bgfx::setUniform(warpLook_, look);
+    bgfx::setUniform(warpColor_, kept);
+}
+
+void Compositor::drawOverlay(FrameOverlay kind, float amount, float seed, RgbaF color) {
+    if (amount <= 0.0f || width_ <= 0 || height_ <= 0) return;
+    const auto w = static_cast<float>(width_), h = static_cast<float>(height_);
+    quad({0, 0, w, h}, 0.0f, 0.0f, 1.0f, 1.0f);
+    const float values[4] = {static_cast<float>(kind), std::min(amount, 1.0f), seed, w / h};
+    bgfx::setUniform(overlay_, values);
+    bgfx::setUniform(overlayColor_, &color.r);
+    bgfx::setState(kBlendOver);
+    bgfx::submit(view(kViewScene), overlayProgram_);
+}
+
 void Compositor::drawImage(const GpuImage& image, RectF source, RectF target, ImageFilter filter, float opacity,
                            float brightness, const ImageEffect& effect) {
     if (!image.valid() || target.width <= 0 || target.height <= 0) return;
@@ -329,6 +373,7 @@ void Compositor::drawImage(const GpuImage& image, RectF source, RectF target, Im
     bgfx::setUniform(imageEffect_, effects);
     bgfx::setUniform(imageTint_, &effect.tint.r);
     bgfx::setUniform(imageBounds_, bounds);
+    setWarp(effect.warp, {source.x / iw, source.y / ih, source.width / iw, source.height / ih}, target.width / target.height, effect.glitchSeed);
     bgfx::setTexture(0, sampler_, image.texture, kClamp);  // bilinear; the shader builds the filter from it
     bgfx::setState(kBlendOver);
     bgfx::submit(view(kViewScene), imageProgram_);
@@ -358,6 +403,7 @@ void Compositor::drawBlurredBackground(const GpuImage& image, RectF source, floa
         bgfx::setUniform(imageEffect_, noEffect);
         bgfx::setUniform(imageTint_, noEffect);
         bgfx::setUniform(imageBounds_, bounds);
+        setWarp({}, {0, 0, 1, 1}, 1.0f, 0.0f);
         bgfx::setTexture(0, sampler_, image.texture, kClamp);
         bgfx::setState(kBlendReplace);
         bgfx::submit(pass, imageProgram_);

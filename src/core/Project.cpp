@@ -58,8 +58,23 @@ constexpr Name<TransitionType> kTransitions[] = {
     {TransitionType::SlashWipe, "slash_wipe"}, {TransitionType::Shake, "shake"},       {TransitionType::RgbSplit, "rgb_split"},
     {TransitionType::HitStop, "hit_stop"}, {TransitionType::ZoomThrough, "zoom_through"}, {TransitionType::ColorFlash, "color_flash"},
     {TransitionType::DipToWhite, "dip_to_white"}, {TransitionType::Strobe, "strobe"}, {TransitionType::Shutter, "shutter"},
-    {TransitionType::Blinds, "blinds"}, {TransitionType::DropIn, "drop_in"}, {TransitionType::Impact, "impact"}};
+    {TransitionType::Blinds, "blinds"}, {TransitionType::DropIn, "drop_in"}, {TransitionType::Impact, "impact"},
+    {TransitionType::Spin, "spin"},
+    {TransitionType::WarpSpeed, "warp_speed"},
+    {TransitionType::Pixelate, "pixelate"},
+    {TransitionType::Shockwave, "shockwave"},
+    {TransitionType::TapeGlitch, "tape_glitch"},
+    {TransitionType::Swirl, "swirl"},
+    {TransitionType::SeamlessSlide, "seamless_slide"},
+    {TransitionType::LightLeak, "light_leak"},
+    {TransitionType::Shatter, "shatter"},
+    {TransitionType::Splatter, "splatter"},
+    {TransitionType::TvOff, "tv_off"}};
 static_assert(std::size(kTransitions) == kTransitionTypeCount, "every transition needs a name in the file");
+constexpr Name<CameraMove> kCameraMoves[] = {{CameraMove::Still, "still"}, {CameraMove::Follow, "follow"}, {CameraMove::PushIn, "push_in"}, {CameraMove::PullOut, "pull_out"}, {CameraMove::SnapZoom, "snap_zoom"}, {CameraMove::StepZoom, "step_zoom"}, {CameraMove::SweepIn, "sweep_in"}, {CameraMove::Tilt, "tilt"}, {CameraMove::Handheld, "handheld"}};
+static_assert(std::size(kCameraMoves) == kCameraMoveCount);
+constexpr Name<ShotEffect> kShotEffects[] = {{ShotEffect::None, "none"}, {ShotEffect::SpeedLines, "speed_lines"}, {ShotEffect::RageEdges, "rage_edges"}, {ShotEffect::Shockwave, "shockwave"}, {ShotEffect::OldTape, "old_tape"}, {ShotEffect::Comic, "comic"}, {ShotEffect::OneColor, "one_color"}};
+static_assert(std::size(kShotEffects) == kShotEffectCount);
 constexpr Name<TransitionStyle> kTransitionStyles[] = {{TransitionStyle::Mixed, "mixed"},     {TransitionStyle::Punchy, "punchy"},
                                                        {TransitionStyle::Smooth, "smooth"},   {TransitionStyle::Glitchy, "glitchy"},
                                                        {TransitionStyle::Custom, "custom"}};
@@ -179,6 +194,16 @@ Clip readClip(const Node& node, bool speedMutes) {
         clip.impact.holdFrames = impact.integer("hold_frames", 1, 120, 8);
         clip.impact.strength = impact.number("strength", 0.25, 2.0, 1.0);
     }
+    if (node.has("camera")) {
+        const Node camera = node.at("camera");
+        camera.requireObject();
+        clip.camera = {readEnum(camera, "move", kCameraMoves, CameraMove::Still), camera.number("strength", 0.25, 2.0, 1.0)};
+    }
+    if (node.has("look")) {
+        const Node look = node.at("look");
+        look.requireObject();
+        clip.look = {readEnum(look, "effect", kShotEffects, ShotEffect::None), look.number("strength", 0.25, 2.0, 1.0)};
+    }
     node.members("framing", [&](const std::string& key, const Node& value) {
         if (std::find(std::begin(kAspectKeys), std::end(kAspectKeys), key) == std::end(kAspectKeys)) {
             value.fail("is not an output shape; expected one of: 16:9, 9:16, 1:1, 4:5");
@@ -247,7 +272,7 @@ Cut readCut(const Node& node, const fs::path& baseDir, const CutTiming& timing, 
             cut.timing.seed = seed.raw().get<std::uint64_t>();
         }
         cut.timing.kind = static_cast<int>(own.integer("kind", 0, 2, timing.kind));
-        cut.timing.seconds = own.number("seconds", 0.0, 600.0, timing.seconds);
+        cut.timing.seconds = own.number("seconds", kNoLimit, kLongestEdit, timing.seconds);
         cut.timing.opening = static_cast<int>(own.integer("opening", 0, 2, timing.opening));
         if (own.has("music_plan")) {
             cut.timing.musicPlan.clear();
@@ -364,9 +389,10 @@ Project readProject(const Node& root, const fs::path& baseDir) {
         const Node edit = root.at("auto_edit");
         edit.requireObject();
         project.edit.kind = static_cast<int>(edit.integer("kind", 0, 2, 1));
-        project.edit.seconds = edit.number("seconds", 0.0, 600.0, 0.0);
+        project.edit.seconds = edit.number("seconds", kNoLimit, kLongestEdit, 0.0);
+        if (project.edit.seconds < 0.0) project.edit.seconds = kNoLimit;
         project.edit.fightsOnly = edit.boolean("fights_only", false);
-        project.edit.songSeconds = edit.number("song_seconds", -1.0, 600.0, -1.0);
+        project.edit.songSeconds = edit.number("song_seconds", -1.0, kLongestEdit, -1.0);
         if (project.edit.songSeconds < 0.0) project.edit.songSeconds = -1.0;
         project.edit.ignoreHud = static_cast<int>(edit.integer("ignore_hud", 0, 2, 0));
         project.edit.bpm = edit.number("bpm", 0.0, 400.0, 0.0);
@@ -376,6 +402,8 @@ Project readProject(const Node& root, const fs::path& baseDir) {
         project.edit.notice = edit.boolean("notice", true);
         project.edit.drop = edit.number("drop", -1.0, 36000.0, -1.0);
         project.edit.impacts = static_cast<int>(edit.integer("impacts", 0, 2, 1));
+        project.edit.camera = static_cast<int>(edit.integer("camera", 0, 2, 1));
+        project.edit.effects = static_cast<int>(edit.integer("effects", 0, 2, 1));
         project.edit.hook = edit.boolean("hook", true);
         project.edit.hookText = edit.string("hook_text", "");
         project.edit.opening = static_cast<int>(edit.integer("opening", 0, 2, 0));
@@ -593,6 +621,17 @@ double defaultTransitionSeconds(TransitionType type) {
         case TransitionType::Blinds: return 0.40;
         case TransitionType::DropIn: return 0.40;
         case TransitionType::Impact: return 0.35;
+        case TransitionType::Spin: return 0.35;
+        case TransitionType::WarpSpeed: return 0.35;
+        case TransitionType::Pixelate: return 0.40;
+        case TransitionType::Shockwave: return 0.50;
+        case TransitionType::TapeGlitch: return 0.35;
+        case TransitionType::Swirl: return 0.40;
+        case TransitionType::SeamlessSlide: return 0.35;
+        case TransitionType::LightLeak: return 0.60;
+        case TransitionType::Shatter: return 0.40;
+        case TransitionType::Splatter: return 0.45;
+        case TransitionType::TvOff: return 0.40;
     }
     return 0.0;
 }
@@ -643,6 +682,17 @@ const char* transitionLabel(TransitionType type) {
         case TransitionType::Blinds: return "Blinds";
         case TransitionType::DropIn: return "Drop in";
         case TransitionType::Impact: return "Impact";
+        case TransitionType::Spin: return "Spin";
+        case TransitionType::WarpSpeed: return "Warp speed";
+        case TransitionType::Pixelate: return "Pixelate";
+        case TransitionType::Shockwave: return "Shockwave";
+        case TransitionType::TapeGlitch: return "Tape glitch";
+        case TransitionType::Swirl: return "Swirl";
+        case TransitionType::SeamlessSlide: return "Seamless slide";
+        case TransitionType::LightLeak: return "Light leak";
+        case TransitionType::Shatter: return "Shatter";
+        case TransitionType::Splatter: return "Splatter";
+        case TransitionType::TvOff: return "TV off";
     }
     return "?";
 }
@@ -670,6 +720,73 @@ const char* transitionHint(TransitionType type) {
         case TransitionType::Blinds: return "Bands in the accent color sweep shut and open again.";
         case TransitionType::DropIn: return "The new shot drops in from above and bounces to rest.";
         case TransitionType::Impact: return "A hit: a white flash, split colors and a shake.";
+        case TransitionType::Spin: return "The camera rolls over, out of one shot and into the next.";
+        case TransitionType::WarpSpeed: return "The picture streaks outward, as if at light speed.";
+        case TransitionType::Pixelate: return "Breaks up into big square pixels and back, like an old console.";
+        case TransitionType::Shockwave: return "The new shot lands with a ring that bends the picture as it spreads.";
+        case TransitionType::TapeGlitch: return "A worn video tape: torn lines, bleeding colors, a rolling band.";
+        case TransitionType::Swirl: return "The picture twists into a whirl and out of it again.";
+        case TransitionType::SeamlessSlide: return "Slides sideways through mirrored copies, with no edge in sight.";
+        case TransitionType::LightLeak: return "Warm light sweeps across, as on old film.";
+        case TransitionType::Shatter: return "The old shot breaks into shards that fly apart; the new one snaps together.";
+        case TransitionType::Splatter: return "Drops in the accent color burst over the picture and clear again.";
+        case TransitionType::TvOff: return "The picture collapses to a bright line, as an old TV does, and opens on the new shot.";
+    }
+    return "";
+}
+
+const char* cameraMoveLabel(CameraMove value) {
+    switch (value) {
+        case CameraMove::Still: return "Still";
+        case CameraMove::Follow: return "Follow the hero, close";
+        case CameraMove::PushIn: return "Push in on the hero";
+        case CameraMove::PullOut: return "Pull out from the hero";
+        case CameraMove::SnapZoom: return "Snap zoom on the hit";
+        case CameraMove::StepZoom: return "Step zoom";
+        case CameraMove::SweepIn: return "Sweep onto the hero";
+        case CameraMove::Tilt: return "Tilt";
+        case CameraMove::Handheld: return "Handheld";
+    }
+    return "";
+}
+
+const char* cameraMoveHint(CameraMove value) {
+    switch (value) {
+        case CameraMove::Still: return "The whole framing, as it is.";
+        case CameraMove::Follow: return "Stays close and glides along with the hero.";
+        case CameraMove::PushIn: return "Closes in slowly, all through the shot.";
+        case CameraMove::PullOut: return "Starts close on the hero and opens up to show the scene.";
+        case CameraMove::SnapZoom: return "Snaps in as the blow lands (or a third of the way in, where no blow is known).";
+        case CameraMove::StepZoom: return "Closer in three quick steps.";
+        case CameraMove::SweepIn: return "Starts beside the hero and sweeps onto them.";
+        case CameraMove::Tilt: return "Leans slowly to one side while closing in.";
+        case CameraMove::Handheld: return "Close, with the small sway of a camera held by hand.";
+    }
+    return "";
+}
+
+const char* shotEffectLabel(ShotEffect value) {
+    switch (value) {
+        case ShotEffect::None: return "None";
+        case ShotEffect::SpeedLines: return "Speed lines";
+        case ShotEffect::RageEdges: return "Rage edges";
+        case ShotEffect::Shockwave: return "Shockwave on the hit";
+        case ShotEffect::OldTape: return "Old tape";
+        case ShotEffect::Comic: return "Comic print";
+        case ShotEffect::OneColor: return "One color";
+    }
+    return "";
+}
+
+const char* shotEffectHint(ShotEffect value) {
+    switch (value) {
+        case ShotEffect::None: return "The picture as it is.";
+        case ShotEffect::SpeedLines: return "Comic-book lines rushing in from the edges.";
+        case ShotEffect::RageEdges: return "The edges pulse in the brand's accent color.";
+        case ShotEffect::Shockwave: return "A ring bends the picture where the blow lands.";
+        case ShotEffect::OldTape: return "A worn video tape: lines, noise and bleeding colors.";
+        case ShotEffect::Comic: return "Printed dots and flat colors.";
+        case ShotEffect::OneColor: return "Black and white, except for what is close to the brand's accent color.";
     }
     return "";
 }
@@ -689,11 +806,13 @@ std::vector<TransitionType> transitionPool(TransitionStyle style, std::uint32_t 
     using T = TransitionType;
     switch (style) {
         case TransitionStyle::Mixed:
-            return {T::WhipLeft, T::WhipRight, T::ZoomPunch, T::Flash, T::Glitch, T::ZoomThrough, T::ColorFlash, T::Shutter, T::DropIn, T::Impact};
+            return {T::WhipLeft, T::WhipRight, T::ZoomPunch, T::Flash, T::Glitch, T::ZoomThrough, T::ColorFlash, T::Shutter, T::DropIn, T::Impact,
+                    T::Spin, T::WarpSpeed, T::Shockwave, T::SeamlessSlide, T::Shatter, T::Splatter};
         case TransitionStyle::Punchy:
-            return {T::WhipLeft, T::WhipRight, T::WhipUp, T::WhipDown, T::ZoomPunch, T::ZoomThrough, T::SlashWipe, T::Shake, T::HitStop, T::DropIn, T::Impact};
-        case TransitionStyle::Smooth: return {T::DipToBlack, T::DipToWhite, T::ColorFlash, T::Shutter, T::Blinds};
-        case TransitionStyle::Glitchy: return {T::Glitch, T::RgbSplit, T::Strobe, T::Flash, T::Impact};
+            return {T::WhipLeft, T::WhipRight, T::WhipUp, T::WhipDown, T::ZoomPunch, T::ZoomThrough, T::SlashWipe, T::Shake, T::HitStop, T::DropIn, T::Impact,
+                    T::Spin, T::WarpSpeed, T::Shockwave, T::Swirl, T::SeamlessSlide, T::Shatter, T::Splatter};
+        case TransitionStyle::Smooth: return {T::DipToBlack, T::DipToWhite, T::ColorFlash, T::Shutter, T::Blinds, T::LightLeak};
+        case TransitionStyle::Glitchy: return {T::Glitch, T::RgbSplit, T::Strobe, T::Flash, T::Impact, T::Pixelate, T::TapeGlitch, T::TvOff};
         case TransitionStyle::Custom: {
             std::vector<TransitionType> chosen;
             for (int i = 1; i < kTransitionTypeCount; ++i) {  // never Cut
@@ -714,23 +833,34 @@ std::uint32_t defaultTransitionPick() {
 std::optional<TransitionSound> transitionSound(TransitionType type) {
     switch (type) {
         // The sound travels the way the picture does.
+        case TransitionType::SeamlessSlide:
         case TransitionType::WhipLeft: return TransitionSound{SfxKind::Whoosh, -4.0, SfxMotion::RightToLeft};
         case TransitionType::WhipRight: return TransitionSound{SfxKind::Whoosh, -4.0, SfxMotion::LeftToRight};
         case TransitionType::ZoomPunch:
+        case TransitionType::WarpSpeed:
         case TransitionType::ZoomThrough: return TransitionSound{SfxKind::Whoosh, -4.0, SfxMotion::Outward};
         case TransitionType::WhipUp:
         case TransitionType::WhipDown:
+        case TransitionType::Spin:
+        case TransitionType::Swirl:
         case TransitionType::SlashWipe: return TransitionSound{SfxKind::Whoosh, -4.0};
+        case TransitionType::LightLeak:
         case TransitionType::Shutter: return TransitionSound{SfxKind::Whoosh, -6.0};
         case TransitionType::RgbSplit:
         case TransitionType::Blinds: return TransitionSound{SfxKind::Whoosh, -8.0};
         case TransitionType::Flash:
         case TransitionType::Glitch:
         case TransitionType::Shake:
+        case TransitionType::Splatter:
+        case TransitionType::TapeGlitch:
         case TransitionType::DropIn: return TransitionSound{SfxKind::Impact, -6.0};
         case TransitionType::ColorFlash:
+        case TransitionType::Pixelate:
+        case TransitionType::TvOff:
         case TransitionType::Strobe: return TransitionSound{SfxKind::Impact, -8.0};
         case TransitionType::HitStop:
+        case TransitionType::Shockwave:
+        case TransitionType::Shatter:
         case TransitionType::Impact: return TransitionSound{SfxKind::Impact, -3.0};
         case TransitionType::Cut:
         case TransitionType::DipToBlack:
@@ -1072,7 +1202,7 @@ std::string validateProject(const Project& project) {
         if (project.cuts.size() > 1) {
             const CutTiming& own = cut.timing;
             if (own.kind < 0 || own.kind > 2) return cutWhere + ".timing.kind must be 0, 1 or 2";
-            if (!(own.seconds >= 0.0 && own.seconds <= 600.0)) return cutWhere + ".timing.seconds must be between 0 and 600";
+            if (!validEditSeconds(own.seconds)) return cutWhere + ".timing.seconds must be -1 (no limit), or between 0 and 82800";
             if (own.musicIn < Time{}) return cutWhere + ".timing.music_in_ticks must not be negative";
             if (const std::string problem = planProblem(project, own.musicPlan, cutWhere + ".timing.music_plan"); !problem.empty()) return problem;
         }
@@ -1118,6 +1248,8 @@ std::string validateProject(const Project& project) {
                 if (!(clip.ramp.slowSpeed >= 0.1 && clip.ramp.slowSpeed <= 1.0)) return where + ".ramp.slow_speed must be between 0.1 and 1";
                 if (!(clip.ramp.leadSpeed >= 1.0 && clip.ramp.leadSpeed <= 4.0)) return where + ".ramp.lead_speed must be between 1 and 4";
             }
+            if (!(clip.camera.strength >= 0.25 && clip.camera.strength <= 2.0)) return where + ".camera.strength must be between 0.25 and 2";
+            if (!(clip.look.strength >= 0.25 && clip.look.strength <= 2.0)) return where + ".look.strength must be between 0.25 and 2";
             if (clip.impact.enabled) {
                 // Where it is and how long it holds are fitted to the clip when it plays;
                 // only values no clip could have are refused.
@@ -1285,6 +1417,8 @@ std::string projectToJson(const Project& given, const fs::path& baseDir) {
         const EditChoices usual;
         const EditChoices& e = project.edit;
         if (e.drop >= 0.0) root["auto_edit"]["drop"] = e.drop;
+        if (e.camera != usual.camera) root["auto_edit"]["camera"] = e.camera;
+        if (e.effects != usual.effects) root["auto_edit"]["effects"] = e.effects;
         if (e.impacts != usual.impacts) root["auto_edit"]["impacts"] = e.impacts;
         if (e.hook != usual.hook) root["auto_edit"]["hook"] = e.hook;
         if (!e.hookText.empty()) root["auto_edit"]["hook_text"] = e.hookText;
@@ -1371,6 +1505,8 @@ std::string projectToJson(const Project& given, const fs::path& baseDir) {
                                   {"slow_speed", clip.ramp.slowSpeed},
                                   {"lead_speed", clip.ramp.leadSpeed}}}};
             if (clip.hitFrame != -1) item["hit_frame"] = clip.hitFrame;
+            if (clip.camera.move != CameraMove::Still) item["camera"] = {{"move", toText(kCameraMoves, clip.camera.move)}, {"strength", clip.camera.strength}};
+            if (clip.look.effect != ShotEffect::None) item["look"] = {{"effect", toText(kShotEffects, clip.look.effect)}, {"strength", clip.look.strength}};
             if (clip.impact.enabled) {
                 item["impact"] = {{"at_frame", clip.impact.atFrame}, {"hold_frames", clip.impact.holdFrames}, {"strength", clip.impact.strength}};
             }

@@ -132,8 +132,20 @@ enum class TransitionType {
     Blinds,       ///< Bands in the accent color sweep shut and open again.
     DropIn,       ///< The new shot drops in from above and bounces to rest.
     Impact,       ///< A hit: white flash, the colors split and the picture shakes.
+    Spin,  ///< The camera rolls over, out of one shot and into the next.
+    WarpSpeed,  ///< The picture streaks outward, as if at light speed.
+    Pixelate,  ///< Breaks up into big square pixels and back, like an old console.
+    Shockwave,  ///< The new shot lands with a ring that bends the picture as it spreads.
+    TapeGlitch,  ///< A worn video tape: torn lines, bleeding colors, a rolling band.
+    Swirl,  ///< The picture twists into a whirl and out of it again.
+    SeamlessSlide,  ///< Slides sideways through mirrored copies, with no edge in sight.
+    LightLeak,  ///< Warm light sweeps across, as on old film.
+    Shatter,  ///< The old shot breaks into shards that fly apart; the new one snaps together.
+    Splatter,  ///< Drops in the accent color burst over the picture and clear again.
+    TvOff,  ///< The picture collapses to a bright line, as an old TV does, and opens on the new shot.
 };
-inline constexpr int kTransitionTypeCount = static_cast<int>(TransitionType::Impact) + 1;
+inline constexpr int kTransitionTypeCount = static_cast<int>(TransitionType::TvOff) + 1;
+static_assert(kTransitionTypeCount <= 32, "a set of transitions is kept in 32 bits");
 
 struct Transition {
     TransitionType type = TransitionType::Cut;
@@ -186,6 +198,48 @@ struct ImpactFrame {
     bool operator==(const ImpactFrame&) const = default;
 };
 
+/// What the camera does during a shot, on top of its framing. The program's
+/// own camera moves inside the captured picture, around the hero (where the
+/// shot is known to have one), in every output shape: widescreen too.
+enum class CameraMove {
+    Still,
+    Follow,    ///< Stays close and glides along with the hero.
+    PushIn,    ///< Closes in on the hero, slowly, all through the shot.
+    PullOut,   ///< Starts close on the hero and opens up.
+    SnapZoom,  ///< Snaps in on the hero as the blow lands.
+    StepZoom,  ///< Closer in three quick steps.
+    SweepIn,   ///< Starts beside the hero and sweeps onto them.
+    Tilt,      ///< Leans slowly to one side while closing in.
+    Handheld,  ///< Close, with the small sway of a camera held by hand.
+};
+inline constexpr int kCameraMoveCount = static_cast<int>(CameraMove::Handheld) + 1;
+[[nodiscard]] const char* cameraMoveLabel(CameraMove move);
+[[nodiscard]] const char* cameraMoveHint(CameraMove move);
+struct Camera {
+    CameraMove move = CameraMove::Still;
+    double strength = 1.0;  ///< How far it goes, 0.25 to 2.
+    bool operator==(const Camera&) const = default;
+};
+
+/// A look laid over one shot.
+enum class ShotEffect {
+    None,
+    SpeedLines,  ///< Comic-book lines rushing toward the middle.
+    RageEdges,   ///< The edges pulse in the accent color.
+    Shockwave,   ///< A ring bends the picture where the blow lands.
+    OldTape,     ///< A worn video tape.
+    Comic,       ///< Printed dots and flat colors.
+    OneColor,    ///< Black and white, but for what is near the accent color.
+};
+inline constexpr int kShotEffectCount = static_cast<int>(ShotEffect::OneColor) + 1;
+[[nodiscard]] const char* shotEffectLabel(ShotEffect effect);
+[[nodiscard]] const char* shotEffectHint(ShotEffect effect);
+struct ShotLook {
+    ShotEffect effect = ShotEffect::None;
+    double strength = 1.0;  ///< 0.25 to 2.
+    bool operator==(const ShotLook&) const = default;
+};
+
 struct Clip {
     std::string id;
     std::string source;              ///< A ProjectSource id.
@@ -203,6 +257,8 @@ struct Clip {
     Transition transition;           ///< How this clip arrives from the one before.
     SpeedRamp ramp;                  ///< Optional slow motion inside the clip.
     ImpactFrame impact;              ///< Optional freeze on a hit inside the clip.
+    Camera camera;                   ///< Optional camera move around the hero.
+    ShotLook look;                   ///< Optional effect over the shot.
     /// Where the blow of this shot is heard, in frames from its start; -1
     /// when not known. With Project::gameHitsOnly the capture's own sound
     /// opens up around it and stays low elsewhere. It may lie past the
@@ -395,7 +451,7 @@ struct MusicPiece {
     bool operator==(const MusicPiece&) const = default;
 };
 inline constexpr std::size_t kMaxMoreMusic = 16;
-inline constexpr std::size_t kMaxMusicPieces = 256;
+inline constexpr std::size_t kMaxMusicPieces = 16384;
 
 /// What each cut of a project has its own of, so a 60 s trailer and a 15 s
 /// loop of the same footage can each start the music where it suits them:
@@ -437,11 +493,17 @@ struct Cut {
     bool operator==(const Cut&) const = default;
 };
 
+/// As a length: no limit. The edit runs for as long as there is footage to show.
+inline constexpr double kNoLimit = -1.0;
+/// The longest length that can be asked for, in seconds: a project holds a day.
+inline constexpr double kLongestEdit = 23.0 * 3600.0;
+[[nodiscard]] constexpr bool validEditSeconds(double seconds) { return seconds == kNoLimit || (seconds >= 0.0 && seconds <= kLongestEdit); }
+
 /// How the automatic edit is made for this project. Kept in the project, so
 /// a tempo set for one song never follows the user into the next project.
 struct EditChoices {
     int kind = 1;            ///< 0 teaser, 1 trailer, 2 loop.
-    double seconds = 0.0;    ///< Length of the edit; 0 = the usual for its kind.
+    double seconds = 0.0;    ///< Length of the edit; 0 = the usual for its kind, kNoLimit = as long as the footage lasts.
     int ignoreHud = 0;       ///< 0 nothing, 1 bars at top and bottom, 2 the four corners.
     double bpm = 0.0;        ///< 0 = found from the music.
     int barShift = 0;        ///< Bars start this many beats later (0 to 3).
@@ -481,6 +543,8 @@ struct EditChoices {
     /// takes over: -1 shares the video evenly between them, 0 plays each to
     /// its end, more is that many seconds.
     double songSeconds = -1.0;
+    int camera = 1;   ///< Camera moves around the hero: 0 none, 1 some, 2 most shots.
+    int effects = 1;  ///< Effects over shots: 0 none, 1 a few, on hard hits, 2 more, of every kind.
     bool operator==(const EditChoices&) const = default;
 };
 

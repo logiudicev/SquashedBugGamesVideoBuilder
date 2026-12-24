@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iterator>
+#include <map>
 
 namespace tbr::editor {
 namespace {
@@ -77,12 +78,65 @@ double wantedIntensity(PacingProfile profile, double progress, double energy) {
     return std::clamp(0.75 * curve + 0.25 * energy, 0.0, 1.0);
 }
 
-bool overlaps(const std::vector<UsedRange>& used, std::size_t source, Time start, Time end) {
-    for (const UsedRange& range : used) {
-        if (range.source == source && start < range.end && range.start < end) return true;
+/// The footage already taken, found quickly however long the edit is: for
+/// each capture, stretches that neither touch nor overlap, by their start.
+class TakenFootage {
+public:
+    explicit TakenFootage(std::size_t sources) : taken_(sources) {}
+    void add(const UsedRange& range) {
+        if (range.end <= range.start) return;
+        std::map<Time, Time>& all = taken_[range.source];
+        Time start = range.start, end = range.end;
+        auto at = all.upper_bound(end);
+        while (at != all.begin()) {
+            const auto before = std::prev(at);
+            if (before->second < start) break;
+            start = std::min(start, before->first);
+            end = std::max(end, before->second);
+            at = all.erase(before);
+        }
+        all.emplace(start, end);
     }
-    return false;
+    [[nodiscard]] bool overlaps(std::size_t source, Time start, Time end) const {
+        const auto after = taken_[source].lower_bound(end);
+        return after != taken_[source].begin() && std::prev(after)->second > start;
+    }
+    /// Where the last stretch that ends by `at` ends; zero if there is none.
+    [[nodiscard]] Time lastEnd(std::size_t source, Time at) const {
+        for (auto next = taken_[source].upper_bound(at); next != taken_[source].begin();) {
+            --next;
+            if (next->second <= at) return next->second;
+        }
+        return Time{};
+    }
+    /// Where the first stretch from `at` on starts; `otherwise` if there is none.
+    [[nodiscard]] Time nextStart(std::size_t source, Time at, Time otherwise) const {
+        const auto next = taken_[source].lower_bound(at);
+        return next == taken_[source].end() ? otherwise : std::min(next->first, otherwise);
+    }
+
+private:
+    std::vector<std::map<Time, Time>> taken_;
+};
+
+/// What the action in this footage looks like: the level only its busiest
+/// tenth exceeds. Below zero when nothing is usable.
+double topLevel(const std::vector<AutoEditSource>& sources) {
+    std::vector<float> levels;
+    for (const AutoEditSource& source : sources) {
+        if (!source.analysis) continue;
+        for (const analysis::FootageWindow& window : source.analysis->windows) {
+            if (window.usable) levels.push_back(window.intensity);
+        }
+    }
+    if (levels.empty()) return -1.0;
+    const auto tenth = levels.begin() + static_cast<std::ptrdiff_t>((levels.size() - 1) * 9 / 10);
+    std::nth_element(levels.begin(), tenth, levels.end());
+    return *tenth;
 }
+
+/// A fight, and not running about: at least this much of the footage's top level.
+constexpr double kFightLevel = 0.68;
 
 /// The footage a clip of `frames` consumes, as a time, given its ramp.
 Time sourceSpan(Rate rate, std::int64_t frames, const SpeedRamp& ramp, std::int64_t upTo) {
@@ -104,6 +158,11 @@ void aimCrops(Clip& aimed, const analysis::FootageAnalysis& footage, Rate rate) 
     // hit: the renderer holds the crop with the picture (pictureFrame).
     Clip clip = aimed;
     clip.impact = {};
+    // How high in the picture the shot's action is. These crops keep the whole
+    // height, so it shows only when the camera (or the user) closes in.
+    double actionX = 0.5, actionY = 0.5;
+    footage.centerOver(clip.sourceIn, clipSourceTime(rate, clip, clip.durationFrames), actionX, actionY);
+    actionY = std::round(std::clamp(actionY, 0.40, 0.68) * 1000.0) / 1000.0;
     // Aim every non-landscape crop at the action, away from the very edge.
     // Each shape keeps a different share of the width, so each is aimed
     // on its own: the crop that holds the most of the action. (Captures
@@ -121,7 +180,7 @@ void aimCrops(Clip& aimed, const analysis::FootageAnalysis& footage, Rate rate) 
         framing.mode = tall ? FramingMode::BlurFit : FramingMode::Fill;
         framing.zoom = tall ? kTallZoom : 1.0;
         framing.centerX = std::clamp(footage.heroCropCenterOver(clip.sourceIn, clipSourceTime(rate, clip, clip.durationFrames), cropWidth), cropWidth / 2.0, 1.0 - cropWidth / 2.0);
-        framing.centerY = 0.5;
+        framing.centerY = actionY;
         // Follow the hero through the shot where the capture has one to follow.
         const std::int64_t shotFrames = clip.durationFrames;
         double sum = 0;
@@ -165,7 +224,9 @@ double profileSeconds(PacingProfile profile) {
 
 namespace {
 
-AutoEditResult autoEditOnce(const std::vector<AutoEditSource>& sources, const AutoEditOptions& options, int& missing) {
+/// `packed`: footage is tight, so the longest shots choose first, and it gives up
+/// at the first shot without footage, since only a full edit is of use.
+AutoEditResult autoEditOnce(const std::vector<AutoEditSource>& sources, const AutoEditOptions& options, int& missing, bool packed = false) {
     missing = 0;
     AutoEditResult result;
     const Rate rate = options.frameRate;
@@ -339,6 +400,12 @@ AutoEditResult autoEditOnce(const std::vector<AutoEditSource>& sources, const Au
         result.error = "the music is too short to edit to";
         return result;
     }
+    // The shape of a trailer, stretched over many minutes, would be a long
+    // crawl and then minutes of flicker. A long video builds up again and
+    // again instead, about every minute and a quarter.
+    const double bodySeconds = rate.timeOf(bodyFrames).seconds();
+    const double builds = bodySeconds > 150.0 ? std::round(bodySeconds / 75.0) : 1.0;
+    if (builds > 1.0 && !dropByHand) dropBeat = 0;
 
     // --- where the cuts go ---------------------------------------------------------
     // How long a beat is around there: songs that follow one another, and
@@ -358,6 +425,7 @@ AutoEditResult autoEditOnce(const std::vector<AutoEditSource>& sources, const Au
     const bool earlyDrop = dropBeat && dropAt < 0.5;
     const double burstEnd = earlyDrop ? static_cast<double>(beatFrame(std::min(dropBeat + 4 * barBeats, last))) / static_cast<double>(bodyFrames) : 0.0;
     const auto paced = [&](double progress) {
+        if (builds > 1.0 && !dropBeat) return progress * builds - std::floor(progress * builds);
         if (!dropBeat || dropAt <= 0.0 || dropAt >= 1.0) return progress;
         if (earlyDrop) return progress >= dropAt && progress < burstEnd ? montageAt : progress;
         return progress < dropAt ? progress / dropAt * montageAt : montageAt + (progress - dropAt) / (1.0 - dropAt) * (1.0 - montageAt);
@@ -448,24 +516,9 @@ AutoEditResult autoEditOnce(const std::vector<AutoEditSource>& sources, const Au
     // looks like: the level only its busiest tenth exceeds (one bright flash
     // must not set the bar for everything else).
     std::vector<UsedRange> used;
-    bool anyUsable = false;
-    double topIntensity = 0;
-    {
-        std::vector<float> levels;
-        for (const AutoEditSource& source : sources) {
-            if (!source.analysis) continue;
-            for (const analysis::FootageWindow& window : source.analysis->windows) {
-                if (window.usable) levels.push_back(window.intensity);
-            }
-        }
-        anyUsable = !levels.empty();
-        if (anyUsable) {
-            const auto tenth = levels.begin() + static_cast<std::ptrdiff_t>((levels.size() - 1) * 9 / 10);
-            std::nth_element(levels.begin(), tenth, levels.end());
-            topIntensity = *tenth;
-        }
-    }
-    if (!anyUsable) {
+    TakenFootage taken(sources.size());
+    double topIntensity = topLevel(sources);
+    if (topIntensity < 0.0) {
         result.error = sources.empty() ? "add some footage first"
                                        : "no usable footage was found: everything looks like a still screen or is black";
         return result;
@@ -479,6 +532,7 @@ AutoEditResult autoEditOnce(const std::vector<AutoEditSource>& sources, const Au
                 if (sources[s].id != clip.source) continue;
                 const Time length = Time{static_cast<Ticks>(std::llround(clipSourceFrames(clip, clip.durationFrames) * static_cast<double>(rate.period().ticks())))};
                 used.push_back({s, clip.sourceIn, clip.sourceIn + length});
+                taken.add(used.back());
             }
         }
     }
@@ -588,7 +642,15 @@ AutoEditResult autoEditOnce(const std::vector<AutoEditSource>& sources, const Au
         want[i] = wantedIntensity(options.profile, slots[i].progress, slots[i].energy);
         if (slots[i].locked < 0) order.push_back(i);
     }
-    std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return want[a] > want[b]; });
+    std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+        if (packed) {
+            // To use all there is, the longest shots choose first: chosen last, they
+            // would find only scraps, with half of the footage still unseen.
+            const std::int64_t longA = slots[a].end - slots[a].start, longB = slots[b].end - slots[b].start;
+            if (longA != longB) return longA > longB;
+        }
+        return want[a] > want[b];
+    });
 
     // Speed ramps: a few of the longer, more intense shots run fast into
     // their moment, slow through it and recover. Far enough apart to stay special.
@@ -662,18 +724,10 @@ AutoEditResult autoEditOnce(const std::vector<AutoEditSource>& sources, const Au
     int unfilled = 0;
     // Footage left free before `at` and from `at` on, up to what is taken or the capture's end.
     const auto gapBefore = [&](std::size_t s, Time at) {
-        Time edge{};
-        for (const UsedRange& range : used) {
-            if (range.source == s && range.end <= at) edge = std::max(edge, range.end);
-        }
-        return at - edge;
+        return at - taken.lastEnd(s, at);
     };
     const auto gapAfter = [&](std::size_t s, Time at) {
-        Time edge = sources[s].analysis->duration();
-        for (const UsedRange& range : used) {
-            if (range.source == s && range.start >= at) edge = std::min(edge, range.start);
-        }
-        return edge - at;
+        return taken.nextStart(s, at, sources[s].analysis->duration()) - at;
     };
     // Shorter than most of the shots: of no use to them.
     Time scrap = Time::fromSecondsRounded(0.5);
@@ -713,7 +767,7 @@ AutoEditResult autoEditOnce(const std::vector<AutoEditSource>& sources, const Au
         const auto consider = [&](std::size_t s, Time in, double onMust) {
             const bool marked = onMust >= 0.5 && !hidden;
             const FootageAnalysis& footage = *sources[s].analysis;
-            if (neverUse(s, in, in + length) || overlaps(used, s, in, in + length)) return;
+            if (taken.overlaps(s, in, in + length) || neverUse(s, in, in + length)) return;
             // A must-use part goes in even where the footage looks unusable (calm, a menu).
             if (!marked && !footage.usableOver(in, length) && !allowedOver(s, in, length)) return;
             // Other shots leave a must-use part alone until it is shown whole by its own shot.
@@ -733,7 +787,7 @@ AutoEditResult autoEditOnce(const std::vector<AutoEditSource>& sources, const Au
                 double around = 0;
                 const std::size_t from = firstWindow >= 2 ? firstWindow - 2 : 0, to = std::min(footage.windows.size() - 1, lastWindow + 2);
                 for (std::size_t w = from; w <= to; ++w) around += footage.windows[w].intensity;
-                if (around / static_cast<double>(to - from + 1) < 0.68 * topIntensity) return;
+                if (around / static_cast<double>(to - from + 1) < kFightLevel * topIntensity) return;
             }
             const double atPeak = footage.windows[footage.windowAt(in + lead)].intensity;
             const double shotAction = (0.5 * mean + 0.5 * atPeak) / topIntensity;
@@ -777,8 +831,7 @@ AutoEditResult autoEditOnce(const std::vector<AutoEditSource>& sources, const Au
                 consider(s, in, onMust);
             }
             // Snug against the footage already taken, not just on the window grid.
-            const std::vector<UsedRange> taken = used;
-            for (const UsedRange& range : taken) {
+            for (const UsedRange& range : used) {
                 if (range.source != s) continue;
                 for (const Time in : {range.end, range.start - length}) {
                     if (in < Time{} || in + length > footage.duration()) continue;
@@ -821,9 +874,14 @@ AutoEditResult autoEditOnce(const std::vector<AutoEditSource>& sources, const Au
         }
         if (bestSource == sources.size()) {
             ++unfilled;
+            if (packed) {
+                missing = unfilled;
+                return result;
+            }
             continue;
         }
         used.push_back({bestSource, bestIn, bestIn + length});
+        taken.add(used.back());
         markShown(bestSource, bestIn, bestIn + length);
         slotSource[index] = static_cast<int>(bestSource);
         action[index] = bestAction;
@@ -901,7 +959,8 @@ AutoEditResult autoEditOnce(const std::vector<AutoEditSource>& sources, const Au
         const auto chosen = std::count_if(action.begin(), action.end(), [](double a) { return a >= 0.0; });
         if (quiet > 0) {
             result.notes.push_back(std::to_string(quiet) + " of the " + std::to_string(chosen) +
-                                   " shots are quieter moments: the footage ran out of action. Add more fight footage, or make a shorter edit.");
+                                   " shots are quieter moments: the footage ran out of action. " +
+                                   (options.allFootage && options.fightsOnly ? "Add more fight footage for more." : options.allFootage ? "Tick Fights only to leave them out." : "Add more fight footage, or make a shorter edit."));
         }
     }
 
@@ -1074,6 +1133,82 @@ AutoEditResult autoEditOnce(const std::vector<AutoEditSource>& sources, const Au
         std::sort(impactFrames.begin(), impactFrames.end());
     }
 
+    // --- the camera, and effects over shots ------------------------------------------------
+    // Their own chance, so that switching them on or off changes no shot.
+    {
+        const double fps = rate.perSecond();
+        Random chance(options.seed ^ 0x9E3779B97F4A7C15ull);
+        std::vector<Clip>& clips = result.cut.clips;
+        const auto draw = [&](auto& bag, const auto& all, auto previous) {
+            if (bag.empty()) {
+                bag = all;
+                if (bag.size() > 1) std::erase(bag, previous);
+            }
+            const std::size_t pick = chance.below(bag.size());
+            const auto chosen = bag[pick];
+            bag.erase(bag.begin() + static_cast<std::ptrdiff_t>(pick));
+            return chosen;
+        };
+        const int amount = std::clamp(options.cameraAmount, 0, 2);
+        const std::vector<CameraMove> calm{CameraMove::PushIn, CameraMove::Follow, CameraMove::PullOut, CameraMove::PushIn};
+        const std::vector<CameraMove> lively{CameraMove::PushIn, CameraMove::Follow,  CameraMove::PullOut, CameraMove::StepZoom,
+                                             CameraMove::SweepIn, CameraMove::Tilt};  // Handheld is only ever chosen by hand: it can look like a mistake
+        std::vector<CameraMove> moves;
+        CameraMove previousMove = CameraMove::Still;
+        for (std::size_t i = 0; i < clips.size() && amount > 0; ++i) {
+            Clip& clip = clips[i];
+            if (clip.locked) {
+                previousMove = clip.camera.move;
+                continue;
+            }
+            clip.camera = {};
+            const double seconds = static_cast<double>(clip.durationFrames) / fps;
+            // Under the opening cards nobody sees it, and a blink of a shot is
+            // movement enough. With "some", a shot that moves is followed by one that rests.
+            if (clip.timelineFrame < coveredUntil || seconds < (amount == 1 ? 0.8 : 0.45) || (amount == 1 && previousMove != CameraMove::Still)) {
+                previousMove = CameraMove::Still;
+                continue;
+            }
+            const std::optional<std::int64_t> blow = hitPlace(clip.hitFrame);
+            const bool hits = clip.impact.enabled || (blow && *blow > static_cast<std::int64_t>(fps * 0.12) && *blow < clip.durationFrames * 3 / 4);
+            CameraMove move;
+            if (hits && previousMove != CameraMove::SnapZoom && chance.below(2) == 0) {
+                move = CameraMove::SnapZoom;
+            } else {
+                move = draw(moves, amount == 1 ? calm : lively, previousMove);
+                // Three steps need the time to be seen.
+                if (move == CameraMove::StepZoom && seconds < 1.1) move = CameraMove::PushIn;
+            }
+            clip.camera = {move, amount == 1 ? 0.85 : 1.0};
+            previousMove = move;
+        }
+        const int effects = std::clamp(options.effectAmount, 0, 2);
+        const std::vector<ShotEffect> onHits{ShotEffect::Shockwave, ShotEffect::SpeedLines, ShotEffect::RageEdges};
+        const std::vector<ShotEffect> every{ShotEffect::Shockwave, ShotEffect::SpeedLines, ShotEffect::RageEdges, ShotEffect::OldTape, ShotEffect::Comic, ShotEffect::OneColor};
+        std::vector<ShotEffect> looks;
+        ShotEffect previousLook = ShotEffect::None;
+        const auto apart = static_cast<std::int64_t>(fps * (effects == 1 ? 8.0 : 4.0));
+        std::int64_t lastLook = -apart;
+        for (Clip& clip : clips) {
+            if (effects == 0) break;
+            if (clip.locked) {
+                if (clip.look.effect != ShotEffect::None) lastLook = clip.timelineFrame, previousLook = clip.look.effect;
+                continue;
+            }
+            clip.look = {};
+            const double seconds = static_cast<double>(clip.durationFrames) / fps;
+            const std::optional<std::int64_t> blow = hitPlace(clip.hitFrame);
+            const bool hits = clip.impact.enabled || (blow && *blow >= 0 && *blow < clip.durationFrames);
+            if (clip.timelineFrame < coveredUntil || clip.timelineFrame - lastLook < apart || seconds < 0.4 || seconds > 2.6) continue;
+            if (effects == 1 ? !clip.impact.enabled : !hits && chance.below(2) == 0) continue;
+            ShotEffect look = draw(looks, effects == 1 ? onHits : every, previousLook);
+            if (look == ShotEffect::Shockwave && !hits) look = ShotEffect::SpeedLines;  // it needs a blow to come from
+            clip.look = {look, 1.0};
+            previousLook = look;
+            lastLook = clip.timelineFrame;
+        }
+    }
+
     // --- sound effects: a whoosh on each moving transition, an impact on each flash and on
     //     the end card, a riser into the final montage and into the end card ---------------
     {
@@ -1209,10 +1344,45 @@ AutoEditResult autoEditOnce(const std::vector<AutoEditSource>& sources, const Au
 
 }  // namespace
 
+double footageSeconds(const std::vector<AutoEditSource>& sources, bool fightsOnly) {
+    const double top = topLevel(sources);
+    if (top < 0.0) return 0.0;
+    double seconds = 0.0;
+    for (const AutoEditSource& source : sources) {
+        if (!source.analysis) continue;
+        const FootageAnalysis& footage = *source.analysis;
+        const auto count = footage.windows.size();
+        for (std::size_t w = 0; w < count; ++w) {
+            const Time middle = footage.windowLength * static_cast<std::int64_t>(w) + Time{footage.windowLength.ticks() / 2};
+            bool never = false, wanted = false;
+            for (const SourceMark& mark : source.marks) {
+                if (middle < mark.in || middle >= mark.out) continue;
+                never = never || mark.kind == MarkKind::Never;
+                wanted = wanted || mark.kind != MarkKind::Never;
+            }
+            if (never || (!footage.windows[w].usable && !wanted)) continue;
+            if (fightsOnly && !wanted) {
+                double around = 0.0;
+                const std::size_t from = w >= 2 ? w - 2 : 0, to = std::min(count - 1, w + 2);
+                for (std::size_t k = from; k <= to; ++k) around += footage.windows[k].intensity;
+                if (around / static_cast<double>(to - from + 1) < kFightLevel * top) continue;
+            }
+            seconds += footage.windowLength.seconds();
+        }
+    }
+    return seconds;
+}
+
 AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEditOptions& options) {
     int missing = 0;
     AutoEditResult result = autoEditOnce(sources, options, missing);
     if (!result.error.empty() || missing == 0) return result;
+    // The best moments chose first and left scraps: packed closer, it may still all fit.
+    {
+        int holes = 0;
+        AutoEditResult closer = autoEditOnce(sources, options, holes, true);
+        if (closer.error.empty() && holes == 0) return closer;
+    }
     // Not enough footage for this length. An edit with holes would slip
     // against the music and lose its shape, so a shorter one is planned from
     // the start: its own passage, drop and pace. Locked clips set the least length.
@@ -1227,10 +1397,23 @@ AutoEditResult autoEdit(const std::vector<AutoEditSource>& sources, const AutoEd
     for (double seconds = asked * 0.92; seconds >= least; seconds *= 0.92) {
         shorter.bodySeconds = seconds;
         int still = 0;
-        AutoEditResult attempt = autoEditOnce(sources, shorter, still);
+        AutoEditResult attempt = autoEditOnce(sources, shorter, still, true);
         if (!attempt.error.empty() || still > 0) continue;
+        // Come closer to the length that just failed.
+        double works = seconds, fails = seconds / 0.92;
+        for (int step = 0; step < 3; ++step) {
+            shorter.bodySeconds = (works + fails) / 2.0;
+            int holes = 0;
+            AutoEditResult longer = autoEditOnce(sources, shorter, holes, true);
+            if (longer.error.empty() && holes == 0) {
+                works = shorter.bodySeconds;
+                if (longer.cut.bodyFrames() > attempt.cut.bodyFrames()) attempt = std::move(longer);
+            } else {
+                fails = shorter.bodySeconds;
+            }
+        }
         const double made = options.frameRate.timeOf(attempt.cut.bodyFrames()).seconds();
-        attempt.notes.insert(attempt.notes.begin(), (options.fightsOnly ? "There is enough fighting for about " : "There is enough usable footage for about ") + std::to_string(static_cast<int>(std::lround(made))) +
+        if (!options.allFootage) attempt.notes.insert(attempt.notes.begin(), (options.fightsOnly ? "There is enough fighting for about " : "There is enough usable footage for about ") + std::to_string(static_cast<int>(std::lround(made))) +
                                                         " seconds, so the edit is that long instead of " + std::to_string(static_cast<int>(std::lround(asked))) + (options.fightsOnly ? ". Add more fight footage, or untick Fights only, for a longer one." : ". Add more footage for a longer one."));
         return attempt;
     }

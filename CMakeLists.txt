@@ -49,7 +49,7 @@ if(NOT DEFINED VCPKG_INSTALLED_DIR)
 endif()
 
 project(TBRTrailerStudio
-  VERSION 0.8.8
+  VERSION 0.9.0
   DESCRIPTION "Automated promo and trailer studio for Titans: Blood Rage"
   LANGUAGES C CXX)
 
@@ -146,6 +146,7 @@ add_library(tbr_core STATIC
   src/core/SafeFile.cpp
   src/core/CrashLog.cpp
   src/core/Relink.cpp
+  src/core/CameraMoves.cpp
   src/core/TimelineView.cpp
   src/core/Relink.hpp
   src/core/SafeZones.cpp
@@ -243,6 +244,7 @@ tbr_embed_shaders(tbr_render
     shaders/compositor/fs_copy.sc
     shaders/compositor/fs_image.sc
     shaders/compositor/fs_output.sc
+    shaders/compositor/fs_overlay.sc
     shaders/compositor/fs_text.sc
   INCLUDES shaders/compositor/common.sh)
 
@@ -376,6 +378,7 @@ if(TBR_BUILD_TESTS)
   add_executable(tbr_tests
     tests/test_audio_output.cpp
     tests/test_auto_editor.cpp
+    tests/test_camera_moves.cpp
     tests/test_safe_file.cpp
     tests/test_timeline_edits.cpp
     tests/test_beat_tracker.cpp

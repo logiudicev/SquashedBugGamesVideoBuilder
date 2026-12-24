@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.0
+
+New:
+- **Eleven more transitions:** spin, warp speed, pixelate, shockwave, tape glitch, swirl, seamless slide, light leak, shatter, splatter and TV off. The automatic edit uses them in the styles they suit.
+- **Camera moves**, in every shape, widescreen too: push in, pull out, follow the hero up close, snap zoom onto the hit, step zoom, sweep in, tilt and handheld. The automatic edit gives them to some shots, most or none; any shot's own can be set in the Inspector. Handheld is never chosen automatically.
+- **Shot effects:** speed lines, glowing edges, shockwave, old tape, comic print, and black and white with one color. A few land on the hardest hits by themselves; any shot can have one.
+- **No limit on length.** Tick it and the video runs for as long as there is footage worth showing (or fights, with **Fights only**). A length can also be typed, up to 23 hours; the slider goes to 30 minutes. Videos of more than two and a half minutes build up again and again, instead of crawling and then flickering for minutes.
+
+Changed:
+- Square and tall crops of a shot whose camera closes in aim at the height of the action, not the middle of the picture.
+
 ## 0.8.8
 
 Fixed:

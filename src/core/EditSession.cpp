@@ -755,6 +755,24 @@ bool EditSession::setClipRamp(const std::string& clipId, const SpeedRamp& ramp, 
     return commit();
 }
 
+bool EditSession::setClipCamera(const std::string& clipId, const Camera& camera, bool coalesce) {
+    if (!findClip(clipId) || !(camera.strength >= 0.25 && camera.strength <= 2.0)) return false;
+    begin("Change camera move", coalesce, clipId);
+    Clip& clip = *findClip(clipId);
+    clip.camera = camera;
+    keepAsOwn(clip);
+    return commit();
+}
+
+bool EditSession::setClipLook(const std::string& clipId, const ShotLook& look, bool coalesce) {
+    if (!findClip(clipId) || !(look.strength >= 0.25 && look.strength <= 2.0)) return false;
+    begin("Change shot effect", coalesce, clipId);
+    Clip& clip = *findClip(clipId);
+    clip.look = look;
+    keepAsOwn(clip);
+    return commit();
+}
+
 bool EditSession::setClipImpact(const std::string& clipId, const ImpactFrame& impact, bool coalesce) {
     if (!findClip(clipId)) return false;
     if (impact.enabled && (impact.atFrame < 0 || impact.holdFrames < 1 || impact.holdFrames > 120 || !(impact.strength >= 0.25 && impact.strength <= 2.0))) {
@@ -1193,7 +1211,7 @@ bool EditSession::clearHudFix() {
 bool EditSession::setEditChoices(const EditChoices& choices, bool coalesce) {
     if (project_.edit == choices) return true;
     if (choices.kind < 0 || choices.kind > 2 || choices.ignoreHud < 0 || choices.ignoreHud > 2 || choices.barShift < 0 ||
-        choices.barShift > 3 || !(choices.seconds >= 0.0 && choices.seconds <= 600.0) || !(choices.bpm >= 0.0 && choices.bpm <= 400.0) ||
+        choices.barShift > 3 || !validEditSeconds(choices.seconds) || choices.camera < 0 || choices.camera > 2 || choices.effects < 0 || choices.effects > 2 || !(choices.bpm >= 0.0 && choices.bpm <= 400.0) ||
         !(choices.drop <= 36000.0) || choices.impacts < 0 || choices.impacts > 2 ||
         choices.opening < 0 || choices.opening > 2 || choices.hookText.size() > 200) {
         return false;

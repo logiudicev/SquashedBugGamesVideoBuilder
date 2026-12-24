@@ -19,7 +19,7 @@ editor: **drop in captures and a music track and get a beat-synced
 cut**, built and played without pressing anything, whose shots shorten as the music builds, with the most intense moments at the
 peak, menus and black frames left out, and vertical crops aimed at the action.
 
-It also places transitions (20 kinds: whip pans, zoom punches and zoom-throughs,
+It also places transitions (31 kinds: whip pans, zoom punches and zoom-throughs,
 flashes in white or your accent color, glitches, strobes, shutters, blinds, drop-ins,
 impacts and more). How many (none, a few, some or lots), which style (mixed, punchy,
 smooth, glitchy, or ones you tick), how fast, and whether each gets a sound are
