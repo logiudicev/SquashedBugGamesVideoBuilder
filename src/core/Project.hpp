@@ -633,6 +633,9 @@ struct Project {
     /// as the video needs. Empty: the one song (which also loops if the
     /// video is longer).
     std::vector<std::filesystem::path> moreMusic;
+    /// What is said about each of `moreMusic`, in the same order. What is left
+    /// blank is filled in by creditFor(); `show` is musicCredit's for all.
+    std::vector<MusicCredit> moreCredits;
     double musicCrossfadeSeconds = 0.5;  ///< Where songs join, 0 to 4.
     /// How the songs are joined, made by the automatic editor. Empty: the
     /// first song plays from its start, as it is.
@@ -697,5 +700,24 @@ struct ProjectLoadResult {
 /// A song title guessed from a music file's name: the name without its
 /// extension, up to the first " - " ("Song - Rev2 - v2.mp3" gives "Song").
 [[nodiscard]] std::string songTitleFromFile(const std::filesystem::path& file);
+
+/// The credit of song `track` (0 is Project::music). A later song without a
+/// title is called by its file name; without an artist or album it has the first song's.
+[[nodiscard]] MusicCredit creditFor(const Project& project, std::size_t track);
+
+/// When a song's credit is on screen, in frames of the video.
+struct CreditTime {
+    std::size_t track = 0;
+    std::int64_t start = 0;
+    std::int64_t frames = 0;
+    bool operator==(const CreditTime&) const = default;
+};
+
+/// Every song is credited once, when it is first heard: the one the video
+/// starts with after the opening cards (`openingEnd`), the others as they take
+/// over. Songs that change quickly wait for one another, so that each credit
+/// can be read. Nothing runs past `bodyFrames`.
+[[nodiscard]] std::vector<CreditTime> creditTimes(const std::vector<MusicPiece>& plan, Time musicIn, Rate rate, std::int64_t openingEnd,
+                                                  std::int64_t bodyFrames);
 
 }  // namespace tbr

@@ -165,6 +165,8 @@ public:
     /// Which parts of the sound track are silenced.
     bool setMuted(const MixMutes& muted);
     bool setMusicCredit(const MusicCredit& credit, bool coalesce = false);
+    /// The credit of song `track`: 0 the first, 1 the first of Project::moreMusic, ...
+    bool setSongCredit(std::size_t track, const MusicCredit& credit, bool coalesce = false);
     /// The songs after the first; the last loops. Clears the music plan (the next automatic edit makes a new one).
     bool setMoreMusic(const std::vector<std::filesystem::path>& files);
     bool setDevLog(const DevLog& devlog, bool coalesce = false);

@@ -2,6 +2,9 @@
 
 ## 0.8.7
 
+Added:
+- Every song gets its credit on screen when it is first heard, not only the first one. The title comes from the file's name and the artist and album from the first song; each can be changed under the first song's credit. A credit moves up when a callout is on screen with it.
+
 Fixed:
 - With several songs, each now sets the pace of its own part. Shot lengths went by the first song's tempo and the average of all of them, so a slow song after a fast one was cut too slowly, and the other way around. (The cuts were on each song's own beat already.)
 

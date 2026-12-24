@@ -2312,11 +2312,12 @@ void Editor::projectInspector() {
     if (!project.music.empty()) {
         ImGui::SeparatorText("Music credit on screen");
         MusicCredit credit = project.musicCredit;
-        bool creditChanged = ImGui::Checkbox("Show at the start", &credit.show);
+        bool creditChanged = ImGui::Checkbox("Show as each song starts", &credit.show);
         creditChanged |= ImGui::InputText("Song", &credit.title);
         creditChanged |= ImGui::InputText("Artist", &credit.artist);
         creditChanged |= ImGui::InputText("Album", &credit.album);
         if (creditChanged) session_.setMusicCredit(credit, true);
+        moreCreditsEditor();
     }
 
     ImGui::SeparatorText("End card");
@@ -2855,13 +2856,14 @@ void Editor::cardsWindow() {
     }
 
     if (!project.music.empty()) {
-        ImGui::SeparatorText("Music credit (shown at the start)");
+        ImGui::SeparatorText("Music credit (shown as each song starts)");
         MusicCredit credit = project.musicCredit;
         bool creditChanged = ImGui::Checkbox("Show the music credit", &credit.show);
         creditChanged |= ImGui::InputText("Song", &credit.title);
         creditChanged |= ImGui::InputText("Artist", &credit.artist);
         creditChanged |= ImGui::InputText("Album", &credit.album);
         if (creditChanged) session_.setMusicCredit(credit, true);
+        moreCreditsEditor();
     }
 
     if (BrandConfig* b = editedBrand().ok() ? &*editedBrand().config : nullptr) {

@@ -876,6 +876,24 @@ void Editor::footageMarksList(const ProjectSource& source) {
     }
 }
 
+void Editor::moreCreditsEditor() {
+    for (std::size_t track = 1; track <= session_.project().moreMusic.size(); ++track) {
+        const Project& project = session_.project();
+        const MusicCredit shown = creditFor(project, track);  // with the blanks filled in
+        MusicCredit credit = track <= project.moreCredits.size() ? project.moreCredits[track - 1] : MusicCredit{};
+        ImGui::PushID(static_cast<int>(track + 4000));
+        if (ImGui::TreeNode("song", "Song %d: %s", static_cast<int>(track + 1), shown.title.c_str())) {
+            bool changed = ImGui::InputTextWithHint("Song", shown.title.c_str(), &credit.title);
+            changed |= ImGui::InputTextWithHint("Artist", shown.artist.c_str(), &credit.artist);
+            changed |= ImGui::InputTextWithHint("Album", shown.album.c_str(), &credit.album);
+            ImGui::TextDisabled("Left blank: the file's name, and the first song's artist and album.");
+            if (changed) session_.setSongCredit(track, credit, true);
+            ImGui::TreePop();
+        }
+        ImGui::PopID();
+    }
+}
+
 void Editor::moreMusicEditor() {
     const Project& project = session_.project();
     std::vector<fs::path> songs = project.moreMusic;

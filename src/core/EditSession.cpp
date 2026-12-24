@@ -1104,7 +1104,7 @@ bool EditSession::setMusic(const fs::path& file, double gainDb, Time musicIn, bo
         // The other cuts' places in the old song mean nothing in the new one.
         for (Cut& cut : project_.cuts) cut.timing.musicPlan.clear(), cut.timing.musicIn = Time{};
     }
-    if (file.empty()) project_.moreMusic.clear();
+    if (file.empty()) project_.moreMusic.clear(), project_.moreCredits.clear();
     project_.music = file;
     project_.musicGainDb = gainDb;
     project_.musicIn = musicIn;
@@ -1121,7 +1121,19 @@ bool EditSession::setDevLog(const DevLog& devlog, bool coalesce) {
 bool EditSession::setMoreMusic(const std::vector<fs::path>& files) {
     if (project_.moreMusic == files) return true;
     begin("Change the songs", false);
+    // Each song keeps what was written about it, wherever it is in the list now.
+    std::vector<MusicCredit> credits(files.size());
+    std::vector<bool> taken(project_.moreMusic.size(), false);
+    for (std::size_t i = 0; i < files.size(); ++i) {
+        for (std::size_t was = 0; was < std::min(taken.size(), project_.moreCredits.size()); ++was) {
+            if (taken[was] || project_.moreMusic[was] != files[i]) continue;
+            credits[i] = project_.moreCredits[was];
+            taken[was] = true;
+            break;
+        }
+    }
     project_.moreMusic = files;
+    project_.moreCredits = std::move(credits);
     project_.musicPlan.clear();
     for (Cut& cut : project_.cuts) cut.timing.musicPlan.clear();
     return commit();
@@ -1138,6 +1150,16 @@ bool EditSession::setMusicCredit(const MusicCredit& credit, bool coalesce) {
     if (project_.musicCredit == credit) return true;
     begin("Change music credit", coalesce);
     project_.musicCredit = credit;
+    return commit();
+}
+
+bool EditSession::setSongCredit(std::size_t track, const MusicCredit& credit, bool coalesce) {
+    if (track == 0) return setMusicCredit(credit, coalesce);
+    if (track > project_.moreMusic.size()) return false;
+    if (track <= project_.moreCredits.size() && project_.moreCredits[track - 1] == credit) return true;
+    begin("Change the credit of song " + std::to_string(track + 1), coalesce);
+    project_.moreCredits.resize(project_.moreMusic.size());
+    project_.moreCredits[track - 1] = credit;
     return commit();
 }
 
