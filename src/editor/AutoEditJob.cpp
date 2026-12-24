@@ -232,6 +232,7 @@ AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
     edit.transitionLength = project.edit.transitionLength;
     edit.transitionSounds = project.edit.transitionSounds;
     edit.transitionAtDrop = project.edit.transitionAtDrop;
+    edit.fightsOnly = project.edit.fightsOnly;
     edit.dropSeconds = project.edit.drop;
     edit.impactAmount = project.edit.impacts;
     edit.hook = project.edit.hook;

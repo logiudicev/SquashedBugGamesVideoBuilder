@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.4
+
+New:
+- **Fights only**, in Auto Edit and on the simple screen (`autoedit --fights-only`): leaves out running and standing about. When there is not enough fighting for the length asked for, the video is made shorter instead of being filled up. Parts marked must-use still go in.
+
 ## 0.8.3
 
 Improved:

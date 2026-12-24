@@ -364,6 +364,7 @@ Project readProject(const Node& root, const fs::path& baseDir) {
         edit.requireObject();
         project.edit.kind = static_cast<int>(edit.integer("kind", 0, 2, 1));
         project.edit.seconds = edit.number("seconds", 0.0, 600.0, 0.0);
+        project.edit.fightsOnly = edit.boolean("fights_only", false);
         project.edit.ignoreHud = static_cast<int>(edit.integer("ignore_hud", 0, 2, 0));
         project.edit.bpm = edit.number("bpm", 0.0, 400.0, 0.0);
         project.edit.barShift = static_cast<int>(edit.integer("bar_shift", 0, 3, 0));
@@ -1241,6 +1242,7 @@ std::string projectToJson(const Project& given, const fs::path& baseDir) {
         if (e.hook != usual.hook) root["auto_edit"]["hook"] = e.hook;
         if (!e.hookText.empty()) root["auto_edit"]["hook_text"] = e.hookText;
         if (e.opening != 0) root["auto_edit"]["opening"] = e.opening;
+        if (e.fightsOnly) root["auto_edit"]["fights_only"] = true;
         if (e.transitions != usual.transitions || e.transitionStyle != usual.transitionStyle || e.transitionPick != usual.transitionPick ||
             e.transitionLength != usual.transitionLength || e.transitionSounds != usual.transitionSounds ||
             e.transitionAtDrop != usual.transitionAtDrop) {

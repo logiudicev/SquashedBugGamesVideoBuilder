@@ -1303,3 +1303,52 @@ TEST_CASE("short shots at a slow tempo can still freeze on a hit, and no hit fol
     }
     CHECK(found > 0);
 }
+
+TEST_CASE("fights only: running is left out and the edit is shorter instead", "[autoedit][fights]") {
+    // Two captures of a minute: ten seconds of fighting, twenty of running, and so on.
+    Setup s(2, 60.0);
+    const auto fighting = [](std::size_t window) { return (window / 40) % 3 == 0; };
+    for (FootageAnalysis& a : s.analyses) {
+        for (std::size_t i = 0; i < a.windows.size(); ++i) {
+            a.windows[i].usable = true;
+            a.windows[i].intensity = fighting(i) ? 0.8f : 0.3f;
+        }
+    }
+    s.options.profile = PacingProfile::Trailer;
+    s.options.bodySeconds = 60.0;
+    const auto running = [&](const AutoEditResult& result) {
+        double seconds = 0;
+        for (const Clip& clip : result.cut.clips) {
+            for (std::int64_t f = 0; f < clip.durationFrames; ++f) {
+                const Time at = clip.sourceIn + s.options.frameRate.timeOf(static_cast<std::int64_t>(clipSourceFrames(clip, f)));
+                if (!fighting(s.analyses[0].windowAt(at))) seconds += 1.0 / s.options.frameRate.perSecond();
+            }
+        }
+        return seconds;
+    };
+    const AutoEditResult filled = autoEdit(s.sources, s.options);
+    REQUIRE(filled.error.empty());
+    CHECK(running(filled) > 15.0);  // forty seconds of fighting do not fill sixty
+    s.options.fightsOnly = true;
+    const AutoEditResult only = autoEdit(s.sources, s.options);
+    REQUIRE(only.error.empty());
+    const double length = s.options.frameRate.timeOf(only.cut.bodyFrames()).seconds();
+    INFO(length << " s, of it running " << running(only));
+    CHECK(length < 42.0);
+    CHECK(length > 20.0);
+    CHECK(running(only) < 0.12 * length);
+    REQUIRE_FALSE(only.notes.empty());
+    CHECK_THAT(only.notes.front(), Catch::Matchers::ContainsSubstring("enough fighting for about"));
+    // A must-use part goes in although it is no fight.
+    s.sources[0].marks = {{MarkKind::Must, Time::fromSeconds(20), Time::fromSecondsRounded(21.0)}};
+    const AutoEditResult marked = autoEdit(s.sources, s.options);
+    CHECK(std::any_of(marked.cut.clips.begin(), marked.cut.clips.end(), [](const Clip& c) {
+        return c.source == "s1" && c.sourceIn < Time::fromSecondsRounded(20.6) && c.sourceIn > Time::fromSeconds(18);
+    }));
+    // The choice is kept with the project.
+    Project project = s.asProject(only.cut);
+    project.edit.fightsOnly = true;
+    const ProjectLoadResult again = parseProject(projectToJson(project, "/tmp"), "/tmp");
+    REQUIRE(again.ok());
+    CHECK(again.project->edit.fightsOnly);
+}
