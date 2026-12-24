@@ -123,6 +123,9 @@ public:
     bool setClipRamp(const std::string& clipId, const SpeedRamp& ramp, bool coalesce = false);
     /// A freeze on a hit inside the clip; `impact.enabled` false takes it away.
     bool setClipImpact(const std::string& clipId, const ImpactFrame& impact, bool coalesce = false);
+    /// What the camera does during the shot, and the effect laid over it.
+    bool setClipCamera(const std::string& clipId, const Camera& camera, bool coalesce = false);
+    bool setClipLook(const std::string& clipId, const ShotLook& look, bool coalesce = false);
     /// Sets how the clip arrives. `frames` 0 or less: the type's usual length.
     /// The length is shortened to fit both shots. `coalesce` merges a run of
     /// changes (dragging the length) into one undo step.

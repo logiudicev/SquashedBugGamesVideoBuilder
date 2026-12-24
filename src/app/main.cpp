@@ -192,7 +192,8 @@ int main(int argc, char** argv) {
     autoCommand->add_option("--cut", autoCut,
                             "Which cut to make, by id or name; a cut the project does not have is added (default: the first)");
     autoCommand->add_option("--seed", autoSeed, "Which version to make (default: the project's seed)");
-    autoCommand->add_option("--length", autoLength, "Length of the clips part in seconds (default: the profile's)");
+    autoCommand->add_option("--length", autoLength, "Length of the clips part in seconds, however long; -1 for no limit: as long as the footage lasts (default: the profile's)")
+        ->check(CLI::Range(tbr::kNoLimit, tbr::kLongestEdit));
     autoCommand->add_option("--bpm", autoBpm, "Use this tempo instead of detecting it");
     bool autoNoHook = false;
     bool autoFights = false;
@@ -206,7 +207,11 @@ int main(int argc, char** argv) {
         ->check(CLI::Range(0, 2));
     std::string autoHookText;
     autoCommand->add_option("--hook-text", autoHookText, "Words shown large over the first two seconds of a teaser or loop");
-    int autoImpacts = -1;
+    int autoImpacts = -1, autoCamera = -1, autoEffects = -1;
+    autoCommand->add_option("--camera", autoCamera, "Camera moves around the hero: 0 none, 1 some shots, 2 most (default: the project's, usually 1)")
+        ->check(CLI::Range(0, 2));
+    autoCommand->add_option("--effects", autoEffects, "Effects over shots: 0 none, 1 a few on hard hits, 2 more (default: the project's, usually 1)")
+        ->check(CLI::Range(0, 2));
     autoCommand->add_option("--impacts", autoImpacts, "Impact frames on the hardest hits: 0 none, 1 a few, 2 more (default: the project's, usually 1)")
         ->check(CLI::Range(0, 2));
     double autoDrop = -1.0;
@@ -316,7 +321,8 @@ int main(int argc, char** argv) {
     makeCommand->add_option("--seed", makeSeed, "Which version of the edit to make");
     makeCommand->add_option("--variations", make.variations, "Make this many different edits of the same material (1 to 20)")
         ->check(CLI::Range(1, 20));
-    makeCommand->add_option("--length", makeLength, "Length of the clips part in seconds (default: the profile's)");
+    makeCommand->add_option("--length", makeLength, "Length of the clips part in seconds, however long; -1 for no limit: as long as the footage lasts (default: the profile's)")
+        ->check(CLI::Range(tbr::kNoLimit, tbr::kLongestEdit));
     makeCommand->add_option("--bpm", makeBpm, "Use this tempo instead of detecting it");
     makeCommand->add_option("--bar-shift", makeBarShift, "Start the bars 1, 2 or 3 beats later")->check(CLI::Range(0, 3));
     makeCommand->add_option("--hud", makeHud, "Screen areas to ignore when judging footage: none, bars or corners");
@@ -559,6 +565,7 @@ int main(int argc, char** argv) {
             // what was made and makes it again as the same kind.
             tbr::EditChoices choices = session.project().edit;
             choices.kind = autoKind;
+            if (autoLength < 0.0) autoLength = tbr::kNoLimit;
             choices.seconds = autoLength;
             choices.bpm = autoBpm;
             choices.barShift = autoBarShift;
@@ -571,6 +578,8 @@ int main(int argc, char** argv) {
             if (autoOpening >= 0) choices.opening = autoOpening;
             if (!autoHookText.empty()) choices.hookText = autoHookText;
             if (autoDrop >= 0.0) choices.drop = autoDrop;
+            if (autoCamera >= 0) choices.camera = autoCamera;
+            if (autoEffects >= 0) choices.effects = autoEffects;
             if (autoImpacts >= 0) choices.impacts = autoImpacts;
             session.setEditChoices(choices, false);
         }
@@ -985,7 +994,7 @@ int main(int argc, char** argv) {
         for (const std::string& sound : makeSounds) pass(make.newArgs, "--sound", sound);
         if (!makeKeepHud) make.newArgs.emplace_back("--detect-hud");
         make.seed = makeSeed;
-        pass(make.autoArgs, "--length", number(makeLength));
+        pass(make.autoArgs, "--length", makeLength < 0.0 ? std::string("-1") : number(makeLength));
         pass(make.autoArgs, "--bpm", number(makeBpm));
         if (makeBarShift > 0) pass(make.autoArgs, "--bar-shift", std::to_string(makeBarShift));
         pass(make.autoArgs, "--hud", makeHud);

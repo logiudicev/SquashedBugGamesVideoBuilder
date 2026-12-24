@@ -651,6 +651,83 @@ TEST_CASE("an edge trimmed off a capture stays hidden through a whip pan", "[ren
     }
 }
 
+TEST_CASE("no new transition or camera move ever shows an edge that was trimmed off", "[render][transitions][trim][camera]") {
+    Fixture f;
+    f.project.sources.front().trim.left = 0.30;  // the gray and the yellow bar
+    RenderReport report;
+    const auto yellow = [](const media::Image& image) {
+        int count = 0;
+        for (int y = 0; y < image.height / 2; y += 2) {
+            for (int x = 0; x < image.width; x += 2) {
+                const std::uint8_t* p = image.at(x, y);
+                count += p[0] > 120 && p[1] > 120 && p[2] < 80;
+            }
+        }
+        return count;
+    };
+    for (const char* preset : {"16x9-1080p", "9x16-1080p"}) {
+        RenderOptions options = f.options(preset);
+        options.preset.width /= 4;
+        options.preset.height /= 4;
+        const auto check = [&](const Project& project, std::int64_t frame) {
+            media::Image out;
+            const std::string error = renderStill(project, f.brand, options, frame, out, report);
+            INFO(error << " at frame " << frame << " of " << preset);
+            REQUIRE(error.empty());
+            CHECK(yellow(out) == 0);
+        };
+        // (Not those that pull the colors apart or bring yellow light of their own.)
+        for (const TransitionType type : {TransitionType::Spin, TransitionType::WarpSpeed, TransitionType::Pixelate, TransitionType::Swirl,
+                                          TransitionType::SeamlessSlide, TransitionType::Shatter, TransitionType::TvOff}) {
+            INFO(transitionLabel(type));
+            for (const std::int64_t frame : {52, 57, 59, 60, 62, 67}) check(twoShots(f.project, type), frame);
+        }
+        for (int m = 1; m < kCameraMoveCount; ++m) {
+            INFO(cameraMoveLabel(static_cast<CameraMove>(m)));
+            Project project = f.project;
+            project.cuts.front().overlays.clear();
+            Clip& clip = project.cuts.front().clips.front();
+            clip.camera = {static_cast<CameraMove>(m), 2.0};
+            clip.framing["1:1"].centerX = 0.0;  // the hero right at the trimmed edge
+            for (const std::int64_t frame : {0, 20, 40, 59}) check(project, frame);
+        }
+    }
+}
+
+TEST_CASE("every camera move and shot effect is seen, in widescreen too, and only on its own shot", "[render][camera]") {
+    Fixture f;
+    RenderOptions options = f.options("16x9-1080p");
+    options.preset.width = 480;
+    options.preset.height = 270;
+    RenderReport report;
+    const auto still = [&](Camera camera, ShotLook look, std::int64_t frame) {
+        Project project = twoShots(f.project, TransitionType::Cut);
+        Clip& clip = project.cuts.front().clips.front();
+        clip.camera = camera;
+        clip.look = look;
+        clip.hitFrame = 20;
+        media::Image out;
+        const std::string error = renderStill(project, f.brand, options, frame, out, report);
+        INFO(error);
+        REQUIRE(error.empty());
+        return out;
+    };
+    const auto most = [&](Camera camera, ShotLook look) {
+        double change = 0.0;
+        for (const std::int64_t frame : {2, 24, 30, 55}) change = std::max(change, difference(still(camera, look, frame), still({}, {}, frame)));
+        CHECK(difference(still(camera, look, 75), still({}, {}, 75)) < 0.5);
+        return change;
+    };
+    for (int m = 1; m < kCameraMoveCount; ++m) {
+        INFO(cameraMoveLabel(static_cast<CameraMove>(m)));
+        CHECK(most({static_cast<CameraMove>(m), 1.0}, {}) > 1.5);
+    }
+    for (int e = 1; e < kShotEffectCount; ++e) {
+        INFO(shotEffectLabel(static_cast<ShotEffect>(e)));
+        CHECK(most({}, {static_cast<ShotEffect>(e), 1.0}) > 0.8);
+    }
+}
+
 TEST_CASE("the studio card in a tall frame has its blurred picture behind it, not black", "[render][card]") {
     Fixture f;
     // A full picture for a logo, in the capture's shape: in 9:16 it is a band across the middle.

@@ -7,7 +7,9 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <map>
 #include <set>
 
 using namespace tbr;
@@ -1367,4 +1369,116 @@ TEST_CASE("the cutting shifts gear with the drums, at one tempo and level", "[au
     const std::size_t calm = shotsBefore(0.0f), usual = shotsBefore(0.5f), wild = shotsBefore(1.0f);
     CHECK(calm < usual);
     CHECK(usual < wild);
+}
+
+TEST_CASE("camera moves and effects are placed by themselves, change no shot, and leave locked clips alone", "[autoedit][camera]") {
+    Setup s;
+    const AutoEditResult plain = autoEdit(s.sources, s.options);
+    const auto count = [](const Cut& cut) {
+        std::pair<int, int> n{0, 0};
+        for (const Clip& clip : cut.clips) {
+            n.first += clip.camera.move != CameraMove::Still;
+            n.second += clip.look.effect != ShotEffect::None;
+        }
+        return n;
+    };
+    CHECK(count(plain.cut) == std::pair{0, 0});
+    std::pair<int, int> before{0, 0};
+    for (int amount = 1; amount <= 2; ++amount) {
+        s.options.cameraAmount = s.options.effectAmount = amount;
+        s.options.impactAmount = 0;
+        const AutoEditResult made = autoEdit(s.sources, s.options);
+        REQUIRE(made.cut.clips.size() == plain.cut.clips.size());
+        REQUIRE(validateProject(s.asProject(made.cut)).empty());
+        CameraMove previous = CameraMove::Still;
+        for (std::size_t i = 0; i < made.cut.clips.size(); ++i) {
+            const Clip& clip = made.cut.clips[i];
+            REQUIRE(clip.source == plain.cut.clips[i].source);
+            REQUIRE(clip.sourceIn == plain.cut.clips[i].sourceIn);
+            CHECK(clip.camera.move != CameraMove::Handheld);  // only ever by hand
+            if (amount == 1 && previous != CameraMove::Still) CHECK(clip.camera.move == CameraMove::Still);
+            previous = clip.camera.move;
+        }
+        const auto now = count(made.cut);
+        CHECK(now.first > before.first);
+        before = now;
+    }
+    CHECK(before.second >= 3);
+
+    // Made again with a clip the user locked with a move of its own.
+    Cut kept = plain.cut;
+    const std::size_t mine = kept.clips.size() / 2;
+    kept.clips[mine].locked = true;
+    kept.clips[mine].camera = {CameraMove::Handheld, 1.7};
+    kept.clips[mine].look = {ShotEffect::Comic, 0.6};
+    s.options.keepLockedFrom = &kept;
+    const AutoEditResult again = autoEdit(s.sources, s.options);
+    const auto found = std::find_if(again.cut.clips.begin(), again.cut.clips.end(), [](const Clip& c) { return c.locked; });
+    REQUIRE(found != again.cut.clips.end());
+    CHECK(found->camera == kept.clips[mine].camera);
+    CHECK(found->look == kept.clips[mine].look);
+}
+
+TEST_CASE("a long video builds up again and again, uses no footage twice, and is made quickly", "[autoedit][length]") {
+    // Ten minutes of video from sixteen minutes of captures.
+    Setup s(4, 240.0);
+    s.options.beats = music(700.0, 140.0);
+    s.options.bodySeconds = 600.0;
+    s.options.cameraAmount = 1;
+    const auto start = std::chrono::steady_clock::now();
+    const AutoEditResult made = autoEdit(s.sources, s.options);
+    const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    INFO(made.error << " took " << took << " s, " << made.cut.clips.size() << " shots");
+    REQUIRE(made.error.empty());
+    REQUIRE(validateProject(s.asProject(made.cut)).empty());
+    CHECK(static_cast<double>(made.cut.bodyFrames()) / 60.0 == Catch::Approx(600.0).margin(5.0));
+    CHECK(took < 60.0);
+
+    std::map<std::string, std::vector<std::pair<Time, Time>>> shown;
+    for (const Clip& clip : made.cut.clips) shown[clip.source].emplace_back(clip.sourceIn, clip.sourceIn + Time::fromSecondsRounded(clipSourceFrames(clip, clip.durationFrames) / 60.0 - 0.001));
+    for (auto& [id, parts] : shown) {
+        std::sort(parts.begin(), parts.end());
+        for (std::size_t i = 1; i < parts.size(); ++i) REQUIRE(parts[i].first >= parts[i - 1].second);
+    }
+    // Neither a crawl nor flicker for minutes on end: every five minutes hold
+    // both long shots and short ones.
+    for (std::int64_t from = 0; from + 18000 <= made.cut.bodyFrames(); from += 18000) {
+        std::int64_t longest = 0, shortest = 100000;
+        for (const Clip& clip : made.cut.clips) {
+            if (clip.timelineFrame < from || clip.timelineFrame >= from + 18000) continue;
+            longest = std::max(longest, clip.durationFrames);
+            shortest = std::min(shortest, clip.durationFrames);
+        }
+        CHECK(longest >= 90);
+        CHECK(shortest <= 45);
+    }
+}
+
+TEST_CASE("with no limit the edit is as long as the footage lasts", "[autoedit][length]") {
+    Setup s(3, 60.0);
+    s.options.beats = music(400.0);
+    const double all = footageSeconds(s.sources, false), fights = footageSeconds(s.sources, true);
+    CHECK(all > 120.0);
+    CHECK(all <= 180.0);
+    CHECK(fights > 0.0);
+    CHECK(fights < all);
+    s.sources[0].marks.push_back({MarkKind::Never, Time{}, Time::fromSeconds(60)});
+    CHECK(footageSeconds(s.sources, false) < all - 30.0);
+    s.sources[0].marks.clear();
+
+    s.options.bodySeconds = all;
+    s.options.allFootage = true;
+    const AutoEditResult made = autoEdit(s.sources, s.options);
+    REQUIRE(made.error.empty());
+    const double seconds = static_cast<double>(made.cut.bodyFrames()) / 60.0;
+    CHECK(seconds > all * 0.85);  // not half of it left in scraps too short to use
+    CHECK(seconds <= all + 2.0);
+    for (const std::string& note : made.notes) {
+        CHECK(note.find("instead of") == std::string::npos);
+        CHECK(note.find("shorter edit") == std::string::npos);
+    }
+    // Asking for far more than there is, in seconds, does not give more.
+    s.options.allFootage = false;
+    s.options.bodySeconds = 1000.0;
+    CHECK(static_cast<double>(autoEdit(s.sources, s.options).cut.bodyFrames()) / 60.0 <= seconds + 1.0);
 }

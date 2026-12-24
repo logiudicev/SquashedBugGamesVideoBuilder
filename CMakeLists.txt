@@ -49,7 +49,7 @@ if(NOT DEFINED VCPKG_INSTALLED_DIR)
 endif()
 
 project(TBRTrailerStudio
-  VERSION 0.8.7
+  VERSION 0.9.0
   DESCRIPTION "Automated promo and trailer studio for Titans: Blood Rage"
   LANGUAGES C CXX)
 
@@ -146,6 +146,7 @@ add_library(tbr_core STATIC
   src/core/SafeFile.cpp
   src/core/CrashLog.cpp
   src/core/Relink.cpp
+  src/core/CameraMoves.cpp
   src/core/TimelineView.cpp
   src/core/Relink.hpp
   src/core/SafeZones.cpp
@@ -243,6 +244,7 @@ tbr_embed_shaders(tbr_render
     shaders/compositor/fs_copy.sc
     shaders/compositor/fs_image.sc
     shaders/compositor/fs_output.sc
+    shaders/compositor/fs_overlay.sc
     shaders/compositor/fs_text.sc
   INCLUDES shaders/compositor/common.sh)
 
@@ -328,6 +330,7 @@ add_executable(tbr_studio
   src/app/FileBrowser.cpp
   src/app/FileBrowser.hpp
   src/app/MakeAll.cpp
+  src/app/PrefilledText.cpp
   src/app/MakeAll.hpp
   src/app/ExportQueue.hpp
   src/app/StudioApp.cpp
@@ -375,6 +378,7 @@ if(TBR_BUILD_TESTS)
   add_executable(tbr_tests
     tests/test_audio_output.cpp
     tests/test_auto_editor.cpp
+    tests/test_camera_moves.cpp
     tests/test_safe_file.cpp
     tests/test_timeline_edits.cpp
     tests/test_beat_tracker.cpp
@@ -404,6 +408,8 @@ if(TBR_BUILD_TESTS)
     tests/test_folder_listing.cpp
     tests/test_formats_and_sounds.cpp
     tests/test_relink.cpp
+    tests/test_prefilled_text.cpp
+    src/app/PrefilledText.cpp
     tests/test_timeline_view.cpp
     tests/test_safe_zones.cpp
     tests/test_sound_design.cpp
@@ -412,7 +418,7 @@ if(TBR_BUILD_TESTS)
     tests/test_text_motion.cpp
     tests/test_log.cpp
     tests/test_time.cpp)
-  target_link_libraries(tbr_tests PRIVATE tbr_core tbr_media tbr_graphics tbr_audio tbr_analysis tbr_autoedit tbr_warnings Catch2::Catch2WithMain)
+  target_link_libraries(tbr_tests PRIVATE tbr_core tbr_media tbr_graphics tbr_audio tbr_analysis tbr_autoedit tbr_warnings imgui::imgui Catch2::Catch2WithMain)
   target_compile_definitions(tbr_tests PRIVATE TBR_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   include(Catch)
   catch_discover_tests(tbr_tests)

@@ -1,4 +1,5 @@
 #include "app/Editor.hpp"
+#include "app/PrefilledText.hpp"
 
 #include "core/CubeLut.hpp"
 #include "core/FolderListing.hpp"
@@ -1779,7 +1780,7 @@ void Editor::clipInspector(const Clip& clip) {
     const float latestStart = std::max(0.0f, sourceSeconds - static_cast<float>(clipSourceFrames(clip, clip.durationFrames) / rate.perSecond()));
     bool changed = ImGui::SliderFloat("Starts at", &start, 0.0f, latestStart, "%.2f s in the footage", ImGuiSliderFlags_AlwaysClamp);
     start = std::min(start, std::max(latestStart, static_cast<float>(clip.sourceIn.seconds())));
-    changed |= ImGui::SliderFloat("Length", &length, static_cast<float>(1.0 / fps), std::min(maxLength, 30.0f), "%.2f s");
+    changed |= ImGui::SliderFloat("Length", &length, static_cast<float>(1.0 / fps), maxLength, "%.2f s", maxLength > 30.0f ? ImGuiSliderFlags_Logarithmic : ImGuiSliderFlags_None);
     if (changed) {
         const auto frames = std::max<std::int64_t>(1, std::llround(static_cast<double>(length) * fps));
         session_.trimClip(clip.id, Time::fromSecondsRounded(start), frames, true);
@@ -1848,6 +1849,27 @@ void Editor::clipInspector(const Clip& clip) {
             impact.strength = std::clamp(static_cast<double>(strength), 0.25, 2.0);
             session_.setClipImpact(clip.id, impact, true);
         }
+    }
+    const auto chooser = [&](const char* label, auto chosen, int count, auto name, auto hint, auto choose) {
+        using Kind = decltype(chosen);
+        if (!ImGui::BeginCombo(label, name(chosen), ImGuiComboFlags_HeightLargest)) return;
+        for (int i = 0; i < count; ++i) {
+            const auto kind = static_cast<Kind>(i);
+            if (ImGui::Selectable(name(kind), kind == chosen)) choose(kind);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", hint(kind));
+        }
+        ImGui::EndCombo();
+    };
+    chooser("Camera", clip.camera.move, kCameraMoveCount, cameraMoveLabel, cameraMoveHint, [&](CameraMove move) { session_.setClipCamera(clip.id, {move, clip.camera.strength}); });
+    if (clip.camera.move != CameraMove::Still) {
+        float strength = static_cast<float>(clip.camera.strength);
+        if (ImGui::SliderFloat("How far", &strength, 0.25f, 2.0f, "%.2fx", ImGuiSliderFlags_AlwaysClamp)) session_.setClipCamera(clip.id, {clip.camera.move, strength}, true);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The camera looks where the framing below does: at the hero, or where you put it.");
+    }
+    chooser("Effect", clip.look.effect, kShotEffectCount, shotEffectLabel, shotEffectHint, [&](ShotEffect effect) { session_.setClipLook(clip.id, {effect, clip.look.strength}); });
+    if (clip.look.effect != ShotEffect::None) {
+        float strength = static_cast<float>(clip.look.strength);
+        if (ImGui::SliderFloat("How strong", &strength, 0.25f, 2.0f, "%.2fx", ImGuiSliderFlags_AlwaysClamp)) session_.setClipLook(clip.id, {clip.look.effect, strength}, true);
     }
     if (ImGui::BeginCombo("Arrives with", transitionLabel(clip.transition.type), ImGuiComboFlags_HeightLargest)) {
         for (int i = 0; i < kTransitionTypeCount; ++i) {
@@ -2728,7 +2750,7 @@ void Editor::brandPanel() {
     BrandConfig titleOnly;
     titleOnly.gameTitle = b.gameTitle;
     const std::string automaticPrefix = exportPrefix(titleOnly);
-    changed |= ImGui::InputTextWithHint("Names start with", automaticPrefix.c_str(), &b.filePrefix);
+    changed |= prefilledText("Names start with", automaticPrefix, b.filePrefix);
     ImGui::TextDisabled("For example %s_%s_main_16x9-1080p_60fps_v01.mp4", exportPrefix(b).c_str(), "My-Trailer");
 
     for (const std::string& warning : edited.warnings) {
@@ -3258,7 +3280,9 @@ void Editor::makePanel() {
         ImGui::BeginDisabled(running);
         ImGui::SetNextItemWidth(-FLT_MIN);
         ImGui::Combo("##kind", &autoProfile_, "Teaser (about 20 s)\0Trailer (about 60 s)\0Loop (about 12 s)\0");
+        lengthControls();
         transitionControls(false);
+        cameraControls(false);
         ImGui::EndDisabled();
     }
     if (running) {
@@ -3550,6 +3574,38 @@ void Editor::finishAutoEdit() {
     autoPlay_ = !showMarker_;  // show the result straight away, unless clips are being marked
 }
 
+void Editor::lengthControls() {
+    bool noLimit = autoLength_ < 0.0f;
+    if (ImGui::Checkbox("No limit on length", &noLimit)) autoLength_ = noLimit ? static_cast<float>(kNoLimit) : 0.0f;
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("The video runs for as long as there is footage worth showing: everything that is\nnot still, dark or marked never-use, or every fight with \"Fights only\".\nThe songs take turns, and come round again if the video outlasts them.\nExporting needs about 3 GB of memory for each hour of video.");
+    }
+    if (noLimit) return;
+    float minutes = autoLength_;
+    const int whole = static_cast<int>(std::lround(autoLength_));
+    const std::string shown = autoLength_ <= 0.0f ? "usual for this kind" : whole < 60 ? std::format("{} s", whole) : std::format("{}:{:02} min", whole / 60, whole % 60);
+    if (ImGui::SliderFloat("Length", &minutes, 0.0f, 1800.0f, shown.c_str(), ImGuiSliderFlags_Logarithmic)) {
+        autoLength_ = std::round(std::clamp(minutes, 0.0f, static_cast<float>(kLongestEdit)));
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("All the way left: the usual length. Ctrl+click (Cmd on a Mac) to type any number of seconds, past the end of the slider too.\nExporting needs about 3 GB of memory for each hour of video.");
+}
+
+void Editor::cameraControls(bool full) {
+    const auto width = [full] {
+        if (!full) ImGui::SetNextItemWidth(-ImGui::GetFontSize() * 6.0f);
+    };
+    width();
+    ImGui::Combo("Camera moves", &autoCamera_, "None\0Some shots\0Most shots\0");
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("The camera pushes in, pulls out, follows the hero up close or snaps in on a hit,\nin every shape, widescreen too. \"Most shots\" adds sweeps, step zooms and tilts.\nAny shot's own can be changed in the Inspector.");
+    }
+    width();
+    ImGui::Combo("Shot effects", &autoEffects_, "None\0A few, on the hardest hits\0More, of every kind\0");
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Speed lines, a shockwave or glowing edges on the hardest hits. \"More\" adds old tape,\ncomic print and black and white with one color. Any shot's own can be changed in the Inspector.");
+    }
+}
+
 void Editor::transitionControls(bool full) {
     if (full) ImGui::SeparatorText("Transitions");
     const auto width = [full] {
@@ -3625,7 +3681,7 @@ void Editor::autoEditPanel() {
         ImGui::TextDisabled("The recording, chapters and polish are in the Dev log tab.");
     } else {
         ImGui::Combo("Kind", &autoProfile_, "Teaser (about 20 s)\0Trailer (about 60 s)\0Loop (about 12 s)\0");
-        ImGui::SliderFloat("Length", &autoLength_, 0.0f, 120.0f, autoLength_ <= 0.0f ? "usual for this kind" : "%.0f s");
+        lengthControls();
         if (!noFootage) {
             footageMarksButton(session_.project().sources.front().id);
             footageMarksSummary();
@@ -3732,6 +3788,8 @@ void Editor::autoEditPanel() {
             ImGui::SetTooltip("On a hard hit the picture freezes for a moment, punched in, shaken and flashed,\nwith a heavy impact sound, then snaps back up to speed: the hit lands harder.\nAny shot can have one or lose it in the Inspector (\"Freeze on the hit\").");
         }
         transitionControls(true);
+        ImGui::SeparatorText("Camera and effects");
+        cameraControls(true);
     }
     ImGui::EndDisabled();
 
@@ -4163,7 +4221,7 @@ void Editor::popups(bool& quit) {
 EditChoices Editor::shownChoices() const {
     return {autoProfile_, static_cast<double>(autoLength_), autoMask_, static_cast<double>(autoBpm_), autoBarShift_, autoStudioCard_, autoHideHud_, autoNotice_,
             autoTransitions_, autoTransitionStyle_, autoTransitionPick_, static_cast<double>(autoTransitionLength_),
-            autoTransitionSounds_, autoTransitionAtDrop_, autoImpacts_, autoDrop_, autoHook_, autoHookText_, autoOpening_, autoFightsOnly_, autoSongSeconds_};
+            autoTransitionSounds_, autoTransitionAtDrop_, autoImpacts_, autoDrop_, autoHook_, autoHookText_, autoOpening_, autoFightsOnly_, autoSongSeconds_, autoCamera_, autoEffects_};
 }
 
 void Editor::frame(const char* rendererName, bool& quit) {
@@ -4192,6 +4250,8 @@ void Editor::frame(const char* rendererName, bool& quit) {
         autoOpening_ = kept.opening;
         autoFightsOnly_ = kept.fightsOnly;
         autoSongSeconds_ = kept.songSeconds;
+        autoCamera_ = kept.camera;
+        autoEffects_ = kept.effects;
         choicesShown_ = shownChoices();
     }
     // Letting go of a control ends its undo step.

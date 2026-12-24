@@ -104,8 +104,8 @@ namespace {
 
 namespace fs = std::filesystem;
 
-/// Joined music is made this long, then trimmed to the edit: far more than
-/// any video here needs.
+/// Joined music is made this long (or as long as the edit, if that is longer),
+/// then trimmed to the edit.
 constexpr std::int64_t kLongestJoinedSeconds = 30 * 60;
 
 /// Reads a song and finds its beats. Up to ten minutes of it are heard,
@@ -222,6 +222,13 @@ AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
     edit.seed = options.seed;
     edit.frameRate = project.frameRate;
     edit.bodySeconds = options.bodySeconds;
+    const bool noLimit = options.bodySeconds < 0.0 && !spotlight && !devlog;
+    if (noLimit) {
+        edit.bodySeconds = std::clamp(footageSeconds(sources, project.edit.fightsOnly), 6.0, kLongestEdit);
+        edit.allFootage = true;
+    }
+    edit.cameraAmount = project.edit.camera;
+    edit.effectAmount = project.edit.effects;
     edit.callouts = options.callouts;
     edit.studioCard = options.studioCard;
     edit.noticeSeconds = options.noticeSeconds;
@@ -298,7 +305,7 @@ AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
             }
             musicLength = joined.length;
         } else if (joinSongs) {
-            joined = joinMusic(songs, Time::fromSecondsRounded(project.musicCrossfadeSeconds), Time::fromSeconds(kLongestJoinedSeconds));
+            joined = joinMusic(songs, Time::fromSecondsRounded(project.musicCrossfadeSeconds), std::max(Time::fromSeconds(kLongestJoinedSeconds), videoFor(std::max(edit.bodySeconds, 0.0)) + Time::fromSeconds(60)));
             edit.beats = joined.beats;
             musicLength = joined.length;
         } else {
@@ -395,6 +402,12 @@ AutoEditJobResult runAutoEdit(const AutoEditJobOptions& options) {
     }
     result.cut = std::move(edited.cut);
     aimImpacts(result.cut, project);
+    if (noLimit) {
+        const auto whole = std::lround(project.frameRate.timeOf(result.cut.bodyFrames()).seconds());
+        char length[32];
+        std::snprintf(length, sizeof length, "%ld:%02ld", whole / 60, whole % 60);
+        result.notes.push_back(std::string("No limit: the video runs for as long as the ") + (project.edit.fightsOnly ? "fights last" : "footage lasts") + ", " + length + ".");
+    }
     result.musicIn = edited.musicIn;
     result.dropFrame = edited.dropFrame;
     result.musicPlan = finishPlan(joined, result.musicIn, result.cut, project.frameRate);
