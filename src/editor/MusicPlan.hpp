@@ -30,6 +30,15 @@ struct JoinedMusic {
 /// song after its last bar for the fade.
 [[nodiscard]] JoinedMusic joinMusic(const std::vector<SongBeats>& songs, Time crossfade, Time atLeast);
 
+/// Joins the best of each song instead of whole songs, for a video that
+/// changes song as it goes. In order, each plays its strongest stretch of
+/// about `each` seconds (whole bars, starting on a downbeat, best of all
+/// where the song kicks in) before the next takes over; after the last the
+/// first comes round again with another stretch. `each` of 0 or less shares
+/// `video` evenly: every song once. The music lasts a little longer than
+/// `video`, without a change of song in what is over.
+[[nodiscard]] JoinedMusic mixMusic(const std::vector<SongBeats>& songs, Time crossfade, Time video, Time each);
+
 /// Drops the pieces that start at or after `end` (in joined time).
 void trimMusicPlan(std::vector<MusicPiece>& pieces, Time end);
 

@@ -90,6 +90,8 @@ struct AutoEditOptions {
     /// Leave out everything but fights (and what is marked must-use); the edit
     /// is made shorter when they do not fill it.
     bool fightsOnly = false;
+    /// The music was put together for this edit: it plays from its first bar.
+    bool musicFromStart = false;
 };
 
 struct AutoEditResult {

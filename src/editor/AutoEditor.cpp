@@ -293,10 +293,15 @@ AutoEditResult autoEditOnce(const std::vector<AutoEditSource>& sources, const Au
         const auto needed = static_cast<std::size_t>((wanted + options.endCardSeconds) / introBeatSeconds);
         double bestScore = -1.0;
         std::size_t best = first;
-        for (std::size_t beat = first; beat + needed < grid.beats.size(); beat += barBeats) {
+        const std::size_t only = first;
+        for (std::size_t beat = first; beat + needed < grid.beats.size() && !(options.musicFromStart && beat > only); beat += barBeats) {
             const std::size_t end = endFor(beat);
             std::size_t drop = 0;
             const double onDrop = dropIn(beat, end, drop);
+            if (options.musicFromStart) {
+                dropBeat = drop;
+                break;
+            }
             if (dropByHand ? onDrop <= 0.0 && bestScore >= 10.0 : onDrop <= 0.0 && energyAt(beat, beat + barBeats) < 0.5) continue;
             const std::size_t tailBeats = std::max<std::size_t>(4, (end - beat) / 4);
             const double whole = energyAt(beat, end), tail = energyAt(end - std::min(tailBeats, end - beat), end);

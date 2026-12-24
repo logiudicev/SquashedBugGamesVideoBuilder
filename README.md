@@ -483,6 +483,8 @@ Adjusting by hand:
   setting around them; on the simple screen the button is **Make it again**, and
   **Let go of my changes** hands every shot back). These settings are saved with
   the project, so a new project starts from the defaults.
+- Several songs? Add them with **Add songs after it...** and the video changes song by itself,
+  on a bar line, with the strongest stretch of each. **Change song** sets how often.
 - Too much running about? Tick **Fights only**. The video comes out shorter if there is not
   enough fighting to fill it. On the command line: `autoedit --fights-only`.
 - If health bars or timers are being mistaken for action, set **Not action** in Auto Edit

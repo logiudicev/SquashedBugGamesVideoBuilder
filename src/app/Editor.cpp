@@ -4119,7 +4119,7 @@ void Editor::popups(bool& quit) {
 EditChoices Editor::shownChoices() const {
     return {autoProfile_, static_cast<double>(autoLength_), autoMask_, static_cast<double>(autoBpm_), autoBarShift_, autoStudioCard_, autoHideHud_, autoNotice_,
             autoTransitions_, autoTransitionStyle_, autoTransitionPick_, static_cast<double>(autoTransitionLength_),
-            autoTransitionSounds_, autoTransitionAtDrop_, autoImpacts_, autoDrop_, autoHook_, autoHookText_, autoOpening_, autoFightsOnly_};
+            autoTransitionSounds_, autoTransitionAtDrop_, autoImpacts_, autoDrop_, autoHook_, autoHookText_, autoOpening_, autoFightsOnly_, autoSongSeconds_};
 }
 
 void Editor::frame(const char* rendererName, bool& quit) {
@@ -4147,6 +4147,7 @@ void Editor::frame(const char* rendererName, bool& quit) {
         autoHookText_ = kept.hookText;
         autoOpening_ = kept.opening;
         autoFightsOnly_ = kept.fightsOnly;
+        autoSongSeconds_ = kept.songSeconds;
         choicesShown_ = shownChoices();
     }
     // Letting go of a control ends its undo step.

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.5
+
+New:
+- Songs change by themselves. With several songs in a trailer, teaser or loop, the video is shared evenly between them, each playing its strongest stretch instead of its beginning, and every change lands on a bar line and a cut. **Change song**, under the list of songs, sets another pace: every 8, 15, 30 or 60 seconds, or when each song ends (as before). On the command line: `autoedit --song-seconds`. An existing project changes when its edit is made again.
+
 ## 0.8.4
 
 New:
