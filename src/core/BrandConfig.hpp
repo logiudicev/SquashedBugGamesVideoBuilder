@@ -51,8 +51,12 @@ struct BrandConfig {
     Color shadow{0x00, 0x00, 0x00, 0xFF};
 
     std::filesystem::path displayFont;  ///< Titles and slams.
-    std::filesystem::path bodyFont;     ///< Callouts and small print.
+    std::filesystem::path calloutFont;  ///< Callouts; empty: the title font.
+    std::filesystem::path bodyFont;     ///< Buttons, labels and small print.
     std::filesystem::path defaultLut;   ///< Optional .cube grade; may be empty.
+    double gradeStrength = 1.0;         ///< How much of the grade is applied, 0 to 2 (2: twice as far).
+
+    [[nodiscard]] const std::filesystem::path& fontForCallouts() const { return calloutFont.empty() ? displayFont : calloutFont; }
 
     /// Optional pictures behind the end card and the studio's opening card.
     /// Empty: the end card sits on the blurred key art or last shot, and the

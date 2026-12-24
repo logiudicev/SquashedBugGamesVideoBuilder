@@ -29,12 +29,13 @@ struct UsedRange {
 };
 
 /// How many beats a shot should last at this point of the edit.
-/// `progress` runs 0 to 1 through the body; `energy` is the music's;
+/// `progress` runs 0 to 1 through the body; `energy` is the music's, and
+/// `busy` how busy its playing is, against the rest of the song (0.5: as usual);
 /// `beatSeconds` is the length of one beat of the grid.
 ///
 /// Profiles are written in seconds, because that is what a viewer feels,
 /// and then rounded to 1, 2, 4 or 8 beats so that cuts stay musical.
-int beatsPerShot(PacingProfile profile, double progress, double energy, double beatSeconds) {
+int beatsPerShot(PacingProfile profile, double progress, double energy, double busy, double beatSeconds) {
     double seconds;
     switch (profile) {
         case PacingProfile::Teaser:
@@ -53,7 +54,10 @@ int beatsPerShot(PacingProfile profile, double progress, double energy, double b
     // Loud passages run a little faster and quiet ones slower. The effect is
     // mild on purpose: heavily compressed music is loud everywhere, and must
     // not turn the whole edit into a montage.
-    seconds *= 1.35 - 0.6 * std::clamp(energy, 0.0, 1.0);
+    const double loudness = 1.35 - 0.6 * std::clamp(energy, 0.0, 1.0);
+    // The cutting shifts gear with the drums: twice as fast when they race,
+    // half as fast in half time. Together never more than that one gear.
+    seconds *= std::clamp(loudness * std::exp2(1.0 - 2.0 * std::clamp(busy, 0.0, 1.0)), 0.5, 2.0);
     const double beats = seconds / std::max(beatSeconds, 0.05);
     const int power = static_cast<int>(std::lround(std::log2(std::max(beats, 0.01))));
     return 1 << std::clamp(power, 0, 3);
@@ -193,10 +197,12 @@ AutoEditResult autoEditOnce(const std::vector<AutoEditSource>& sources, const Au
         for (std::size_t i = 0; i < grid.beats.size(); ++i) {
             doubled.beats.push_back(grid.beats[i]);
             if (grid.energy.size() == grid.beats.size()) doubled.energy.push_back(grid.energy[i]);
+            if (grid.busy.size() == grid.beats.size()) doubled.busy.push_back(grid.busy[i]);
             if (hasParts) doubled.parts.push_back(grid.parts[i]);
             if (i + 1 < grid.beats.size()) {
                 doubled.beats.push_back(Time{(grid.beats[i].ticks() + grid.beats[i + 1].ticks()) / 2});
                 if (grid.energy.size() == grid.beats.size()) doubled.energy.push_back((grid.energy[i] + grid.energy[i + 1]) / 2);
+                if (grid.busy.size() == grid.beats.size()) doubled.busy.push_back(grid.busy[i]);
                 if (hasParts) doubled.parts.push_back(grid.parts[i]);
             }
         }
@@ -354,7 +360,8 @@ AutoEditResult autoEditOnce(const std::vector<AutoEditSource>& sources, const Au
     std::vector<Slot> slots;
     for (std::size_t beat = first; beat < last;) {
         const double progress = paced(static_cast<double>(beatFrame(beat)) / static_cast<double>(bodyFrames));
-        int length = beatsPerShot(options.profile, progress, energyAt(beat, std::min(beat + 4, last)), beatSeconds);
+        int length = beatsPerShot(options.profile, progress, energyAt(beat, std::min(beat + 4, last)),
+                                  grid.busy.size() == grid.beats.size() ? static_cast<double>(grid.busy[beat]) : 0.5, beatSeconds);
         // Long shots start and end on bar lines; never run past the end.
         const std::size_t inBar = (dropBeat && beat >= dropBeat ? beat - dropBeat : beat - first) % 4;
         if (length >= 4 && inBar != 0) length = static_cast<int>(4 - inBar);

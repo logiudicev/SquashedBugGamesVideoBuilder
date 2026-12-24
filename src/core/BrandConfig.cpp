@@ -200,11 +200,18 @@ BrandConfig fromJson(const Json& root, const fs::path& baseDir, std::vector<std:
 
     const Json* fonts = section(root, "fonts");
     readPath(fonts, "fonts", "display", baseDir, config.displayFont);
+    readPath(fonts, "fonts", "callout", baseDir, config.calloutFont);
     readPath(fonts, "fonts", "body", baseDir, config.bodyFont);
 
     std::string lut;
     readString(&root, "", "default_lut", lut);
     config.defaultLut = resolvePath(lut, baseDir);
+    if (const Json* strength = find(root, "grade_strength")) {
+        if (!strength->is_number() || strength->get<double>() < 0.0 || strength->get<double>() > 2.0) {
+            throw FieldError("\"grade_strength\" must be a number from 0 to 2");
+        }
+        config.gradeStrength = strength->get<double>();
+    }
 
     if (const Json* endCard = section(root, "end_card")) {
         if (const Json* hold = find(*endCard, "hold_seconds")) {
@@ -244,6 +251,7 @@ BrandConfig fromJson(const Json& root, const fs::path& baseDir, std::vector<std:
     warnIfMissing(config.studioLogo, "Studio logo", warnings);
     warnIfMissing(config.gameLogo, "Game logo", warnings);
     warnIfMissing(config.displayFont, "Display font", warnings);
+    if (!config.calloutFont.empty()) warnIfMissing(config.calloutFont, "Callout font", warnings);
     warnIfMissing(config.bodyFont, "Body font", warnings);
     if (!config.defaultLut.empty()) warnIfMissing(config.defaultLut, "Default LUT", warnings);
     if (!config.endCardBackground.empty()) warnIfMissing(config.endCardBackground, "End card background", warnings);
@@ -360,8 +368,10 @@ nlohmann::ordered_json brandToJson(const BrandConfig& config, const fs::path& ba
                       {"text", toHexColor(config.text)},
                       {"shadow", toHexColor(config.shadow)}};
     root["fonts"] = {{"display", relativeTo(config.displayFont, baseDir)},
+                     {"callout", relativeTo(config.calloutFont, baseDir)},
                      {"body", relativeTo(config.bodyFont, baseDir)}};
     root["default_lut"] = relativeTo(config.defaultLut, baseDir);
+    root["grade_strength"] = config.gradeStrength;
     root["end_card"] = {{"hold_seconds", config.endCardHoldSeconds},
                         {"legal_line", config.legalLine},
                         {"background", relativeTo(config.endCardBackground, baseDir)}};
@@ -385,7 +395,7 @@ nlohmann::ordered_json brandToJson(const BrandConfig& config, const fs::path& ba
 }
 
 /// The keys of a profile that hold file paths, as JSON pointers; lists of paths end in "/*".
-constexpr const char* kPathKeys[] = {"/studio/logo",       "/game/logo",          "/fonts/display",          "/fonts/body",
+constexpr const char* kPathKeys[] = {"/studio/logo",       "/game/logo",          "/fonts/display",          "/fonts/callout",     "/fonts/body",
                                      "/default_lut",       "/end_card/background", "/studio_card/background", "/content_notice/image",
                                      "/sounds/whoosh/*",   "/sounds/impact/*",    "/sounds/riser/*",         "/platform_badges/*/image"};
 
@@ -504,7 +514,7 @@ std::vector<std::string> brandOverrideNames(std::string_view overrides) {
         {"colors", "colors"}, {"fonts", "fonts"}, {"sounds", "stock sounds"}, {"content_notice", "content notice"},
         {"export", "file names"}, {"end_card", "end card"}, {"studio_card", "studio card background"},
         {"platform_badges", "platform badges"}, {"calls_to_action", "calls to action"}, {"feature_callouts", "feature callouts"},
-        {"default_lut", "color grade"}, {"default_call_to_action", "usual call to action"}};
+        {"default_lut", "color grade"}, {"grade_strength", "color grade"}, {"default_call_to_action", "usual call to action"}};
     for (const auto& [section, value] : root.items()) {
         if (const auto found = whole.find(section); found != whole.end()) {
             add(found->second);

@@ -536,6 +536,21 @@ TEST_CASE("an impact frame flashes and punches in on the hit, and leaves the res
     CHECK(difference(still(hit, 8), still(f.project, 8)) < 0.5);
     // On the hit: a flash, far brighter than the shot itself.
     CHECK(brightness(still(hit, 10)) > brightness(still(f.project, 10)) * 1.3);
+    // The afterglow is light, not a gray veil: what is black stays black.
+    {
+        const media::Image glow = still(hit, 11);
+        int darkest = 255;
+        for (int y = 0; y < 270; ++y) {
+            for (int x = 0; x < 480; ++x) darkest = std::min(darkest, std::max({int{glow.at(x, y)[0]}, int{glow.at(x, y)[1]}, int{glow.at(x, y)[2]}}));
+        }
+        const media::Image plain = still(f.project, 11);
+        int plainDarkest = 255;
+        for (int y = 0; y < 270; ++y) {
+            for (int x = 0; x < 480; ++x) plainDarkest = std::min(plainDarkest, std::max({int{plain.at(x, y)[0]}, int{plain.at(x, y)[1]}, int{plain.at(x, y)[2]}}));
+        }
+        INFO("darkest " << darkest << ", without the hit " << plainDarkest);
+        CHECK(darkest <= plainDarkest + 40);
+    }
     // While it holds: the picture is punched in and shaken, so it differs from the plain shot.
     CHECK(difference(still(hit, 13), still(f.project, 13)) > 2.0);
     // Once it has caught up, the shot is exactly where it would have been.

@@ -314,6 +314,10 @@ private:
     bool builtInFiles_ = false;  // preference: never use the desktop's file window
     std::vector<std::filesystem::path> bundledFonts_;  // every font under assets/fonts, found on first use
     bool bundledFontsListed_ = false;
+    std::vector<std::filesystem::path> bundledGrades_;  // every .cube under assets/luts, likewise
+    bool bundledGradesListed_ = false;
+    std::filesystem::path gradeChecked_;  // the grade file gradeError_ is about
+    std::string gradeError_;
     bool brandChanged_ = false;   // edited in the Brand panel, not yet applied and saved
     std::string brandSaveError_;
     std::string statusText_;

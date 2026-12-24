@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.8.6
+
+New:
+- The cutting shifts gear with the drums. A song mixed loud throughout, at one tempo, still goes from half time to double bass drums and back; shots now get longer and shorter with it.
+- Songs whose tempo really changes are followed through the change, instead of being held to one tempo from start to end.
+- **Callout font**, in the Brand panel: callouts always had the title font. Left empty, they still do. Each font now says what it is used for.
+- **Bundled...** and **Strength** (0 to 200 %) for the color grade.
+
+Fixed:
+- A color grade that could not be read was left out without a word. The Brand panel now says what is wrong, and many more files can be read: 1D tables, other input ranges, and those with notes from other programs.
+- The flash of a hit was followed by three frames under a gray veil. The picture now burns bright and settles, and black stays black.
+- Bar lines, and so the cuts, could be a beat off in songs with a steady bass.
+
 ## 0.8.5
 
 New:

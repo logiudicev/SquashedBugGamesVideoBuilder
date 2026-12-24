@@ -248,3 +248,105 @@ TEST_CASE("moving the bar lines moves the parts with them", "[beat][parts]") {
     CHECK(grid.drops().front() % 4 == 1);
     CHECK(std::llabs(static_cast<long long>(grid.drops().front()) - 32) <= 3);
 }
+
+namespace {
+
+struct Hit {
+    double time;
+    bool bar;
+};
+
+/// Drums playing `hits`: a kick on each bar line, softer ones on the other
+/// beats, noise on every second beat and half way between beats.
+std::vector<float> play(const std::vector<Hit>& hits) {
+    const int rate = 48000;
+    std::vector<float> out(static_cast<std::size_t>((hits.back().time + 1.0) * rate), 0.0f);
+    std::uint32_t noise = 1;
+    const auto add = [&](double time, double kick, double hiss) {
+        const auto start = static_cast<std::size_t>(time * rate);
+        for (int i = 0; i < rate / 8 && start + static_cast<std::size_t>(i) < out.size(); ++i) {
+            const double t = static_cast<double>(i) / rate;
+            noise = noise * 1664525u + 1013904223u;
+            const double hissed = static_cast<double>(noise >> 8) / 8388608.0 - 1.0;
+            out[start + static_cast<std::size_t>(i)] += static_cast<float>(kick * std::sin(2.0 * std::numbers::pi * 60.0 * t) * std::exp(-t * 25.0) +
+                                                                          hiss * hissed * std::exp(-t * 50.0));
+        }
+    };
+    for (std::size_t i = 0; i < hits.size(); ++i) {
+        add(hits[i].time, hits[i].bar ? 0.6 : 0.35, i % 2 == 1 ? 0.3 : 0.06);
+        if (i + 1 < hits.size()) add((hits[i].time + hits[i + 1].time) / 2.0, 0.0, 0.1);
+    }
+    return out;
+}
+
+/// The share of the beats of `grid` between two times that are within 50 ms of a true one.
+double onBeat(const BeatGrid& grid, const std::vector<Hit>& hits, double from, double to) {
+    int all = 0, right = 0;
+    for (const Time beat : grid.beats) {
+        if (beat.seconds() < from || beat.seconds() > to) continue;
+        ++all;
+        right += std::any_of(hits.begin(), hits.end(), [&](const Hit& hit) { return std::fabs(beat.seconds() - hit.time) < 0.05; });
+    }
+    return all ? static_cast<double>(right) / all : 0.0;
+}
+
+}  // namespace
+
+TEST_CASE("the beats follow a song whose tempo changes", "[beat][tempo]") {
+    // 100 BPM for about half a minute, then 140 for as long.
+    std::vector<Hit> hits;
+    double time = 0.5;
+    for (int i = 0; i < 48; ++i, time += 60.0 / 100.0) hits.push_back({time, i % 4 == 0});
+    const double change = time;
+    for (int i = 0; i < 72; ++i, time += 60.0 / 140.0) hits.push_back({time, i % 4 == 0});
+    const BeatGrid grid = trackBeats(play(hits));
+    // (Fast parts may be counted in half time, as above, but on the beat.)
+    CHECK(onBeat(grid, hits, 2.0, change - 4.0) > 0.95);
+    CHECK(onBeat(grid, hits, change + 4.0, time - 2.0) > 0.95);
+}
+
+TEST_CASE("a song that starts right on its first bar has its bar lines there", "[beat]") {
+    // The second beat of each bar has slightly more bass than the first.
+    const int rate = 48000;
+    std::vector<float> out(static_cast<std::size_t>(rate) * 40, 0.0f);
+    for (int n = 0; n < 78; ++n) {
+        const auto start = static_cast<std::size_t>(n * rate / 2);
+        const double gain = n % 4 == 1 ? 0.53 : n % 4 == 0 ? 0.5 : 0.45;
+        for (int i = 0; i < rate / 8; ++i) {
+            const double t = static_cast<double>(i) / rate;
+            out[start + static_cast<std::size_t>(i)] += static_cast<float>(gain * std::sin(2.0 * std::numbers::pi * 60.0 * t) * std::exp(-t * 25.0));
+        }
+    }
+    const BeatGrid grid = trackBeats(out);
+    REQUIRE(grid.beats.size() > 40);
+    const double bar = grid.beats[static_cast<std::size_t>(grid.firstDownbeat)].seconds() / 2.0;
+    CHECK(std::fabs(bar - std::round(bar)) * 2.0 < 0.05);
+}
+
+TEST_CASE("busy playing is told from calm at the same tempo and level", "[beat][busy]") {
+    // 120 BPM throughout: sixteen bars with a hit on every beat, sixteen with four times as many.
+    const int rate = 48000;
+    std::vector<float> out(static_cast<std::size_t>(rate) * 65, 0.0f);
+    std::uint32_t noise = 1;
+    for (int n = 0; n < 512; ++n) {
+        const double time = n * 0.125;
+        if (time < 32.0 && n % 4 != 0) continue;
+        const auto start = static_cast<std::size_t>(time * rate);
+        for (int i = 0; i < rate / 12; ++i) {
+            noise = noise * 1664525u + 1013904223u;
+            const double t = static_cast<double>(i) / rate;
+            out[start + static_cast<std::size_t>(i)] += static_cast<float>(0.4 * (static_cast<double>(noise >> 8) / 8388608.0 - 1.0) * std::exp(-t * 60.0));
+        }
+    }
+    const BeatGrid grid = trackBeats(out);
+    REQUIRE(grid.busy.size() == grid.beats.size());
+    double calm = 0, wild = 0;
+    int calms = 0, wilds = 0;
+    for (std::size_t i = 0; i < grid.beats.size(); ++i) {
+        const double t = grid.beats[i].seconds();
+        if (t > 5 && t < 26) calm += grid.busy[i], ++calms;
+        if (t > 38 && t < 58) wild += grid.busy[i], ++wilds;
+    }
+    CHECK(calm / calms < 0.2);
+    CHECK(wild / wilds > 0.8);
+}

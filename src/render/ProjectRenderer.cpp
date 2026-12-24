@@ -244,7 +244,7 @@ public:
         if (!brand_.defaultLut.empty()) {
             const CubeLutResult lut = loadCubeLut(brand_.defaultLut);
             if (lut.ok()) {
-                compositor_.setGrade(*lut.lut);
+                compositor_.setGrade(*lut.lut, static_cast<float>(brand_.gradeStrength));
             } else {
                 report_.warnings.push_back("Color grade not applied: " + lut.error);
             }
@@ -352,6 +352,7 @@ public:
         recordedFiles_.clear();
         report_.warnings.clear();
         if (options_.soundOnly) return;  // no pictures to swap
+        compositor_.setGradeStrength(static_cast<float>(brand_.gradeStrength));
         const auto reload = [&](GpuImage& image, const std::filesystem::path& before, const std::filesystem::path& now, const char* what,
                                 bool& transparent) {
             if (before == now) return;
@@ -920,6 +921,14 @@ private:
         Framing placed = clip.framingFor(options_.preset.aspect);
         // (During a freeze on a hit the crop holds with the picture, and catches up with it.)
         placed.centerX = placed.centerXAt(pictureFrame(clip, frame - clip.timelineFrame));
+        // Short of full white a flash burns the picture brighter, as light
+        // does: thin white laid over it reads as a gray veil. (A dip to white
+        // is a slow fade, and a color flash a tint: those are laid over.)
+        if (look.flash > 0.0f && !look.accentFlash && !look.fade) {
+            const float solid = std::clamp((look.flash - 0.3f) / 0.5f, 0.0f, 1.0f);
+            look.brightness *= 1.0f + 4.0f * look.flash;
+            look.flash *= solid * solid * (3.0f - 2.0f * solid);
+        }
         const FramingResult framing = computeFraming(player.gpu.width, player.gpu.height, player.source->hudCrop, placed, width_, height_,
                                                      player.source->trim);
         const auto rect = [](const Box& b) {
@@ -1011,6 +1020,7 @@ private:
         float glitch = 0;
         float colorSplit = 0;
         float brightness = 1.0f;
+        bool fade = false;             ///< The flash is a smooth fade to white, not a burst of light.
         bool hold = false;             ///< Show the incoming shot's first picture (hit-stop).
         float slash = -1.0f;           ///< Where a slash wipe's band is, 0 to 1 across the frame; negative: none.
         bool accentFlash = false;      ///< The flash is in the brand's accent color, not white.
@@ -1101,6 +1111,7 @@ private:
             case TransitionType::DipToWhite: {
                 const float smooth = nearCut * nearCut * (3.0f - 2.0f * nearCut);
                 look.flash = smooth;
+                look.fade = true;
                 break;
             }
             case TransitionType::Strobe:
@@ -1175,8 +1186,8 @@ private:
         Style style;
         const bool title = name == "title", callout = name == "callout";
         const float size = (title ? 170.0f : callout ? 92.0f : 34.0f) * unit_ * static_cast<float>(scale);
-        // Titles and callouts share the heavy display face; small print uses the body face.
-        style.text.font = (title || callout) ? brand_.displayFont : brand_.bodyFont;
+        // Callouts share the titles' heavy face unless they have their own; small print uses the body face.
+        style.text.font = title ? brand_.displayFont : callout ? brand_.fontForCallouts() : brand_.bodyFont;
         style.text.size = std::max(size, 4.0f);
         style.text.tracking = title ? 15.0f : callout ? 25.0f : 60.0f;
         style.text.lineSpacing = (title || callout) ? 0.95f : 1.1f;
