@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.7
+
+Fixed:
+- With several songs, each now sets the pace of its own part. Shot lengths went by the first song's tempo and the average of all of them, so a slow song after a fast one was cut too slowly, and the other way around. (The cuts were on each song's own beat already.)
+
 ## 0.8.6
 
 New:
