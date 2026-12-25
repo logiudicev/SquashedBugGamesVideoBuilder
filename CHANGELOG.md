@@ -14,6 +14,7 @@ Changed:
 
 Fixed:
 - "Other moments" made the same pictures again when a video had fewer than twelve shots.
+- Closing the program after opening the Thumbnails window crashed it on the way out, and preferences changed since were lost.
 
 ## 0.10.0
 

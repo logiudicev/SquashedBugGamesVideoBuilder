@@ -230,8 +230,6 @@ Editor::~Editor() {
     autoEdit_.cancel = true;
     if (autoEdit_.worker.joinable()) autoEdit_.worker.join();
     exports_.cancelAll();
-    finishThumbnails();
-    openThumbnails({});
     rememberPreferences();
     sound_.unload();
     audio_.stop();
@@ -239,6 +237,7 @@ Editor::~Editor() {
 
 void Editor::releaseGpu() {
     pause();
+    openThumbnails({});  // writes what is still to be written, and lets go of the textures
     renderer_.reset();
     markerRenderer_.reset();
 }
