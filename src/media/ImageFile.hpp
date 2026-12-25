@@ -16,4 +16,8 @@ namespace tbr::media {
 /// on success, otherwise the reason.
 [[nodiscard]] std::string savePng(const Image& image, const std::filesystem::path& file);
 
+/// The same as a JPEG of high quality, for places that limit a picture's size
+/// in bytes. Transparency is lost.
+[[nodiscard]] std::string saveJpeg(const Image& image, const std::filesystem::path& file);
+
 }  // namespace tbr::media

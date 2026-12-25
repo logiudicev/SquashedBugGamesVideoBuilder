@@ -60,6 +60,7 @@ TEST_CASE("make turns captures into rendered movies, a thumbnail and a project",
     }
     std::string error;
     CHECK(media::loadImage(options.folder / "TBR_Out-there_thumbnail_v01.png", error).width == 1280);
+    CHECK(media::loadImage(options.folder / "TBR_Out-there_thumbnails_v01" / "tiktok-reels-shorts-B-close-up.jpg", error).height == 1920);
 
     // An unknown format is refused before anything is written.
     options.presetIds = {"3x2-1080p"};

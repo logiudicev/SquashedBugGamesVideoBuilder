@@ -365,6 +365,19 @@ private:
     BrandLoadResult& editedBrand() { return brandForProject_ ? brand_ : globalBrand_; }
     /// Makes brand_ from the profile and the project's own values.
     void remakeBrand();
+    /// The thumbnails window: a set at a time, with every picture shown.
+    struct ThumbnailView {
+        std::filesystem::path file;
+        bgfx::TextureHandle texture = BGFX_INVALID_HANDLE;
+        bool failed = false;
+    };
+    void thumbnailWindow();
+    void openThumbnails(const std::filesystem::path& folder);  // shows a finished set; empty: none
+    bool showThumbnails_ = false;
+    std::vector<ThumbnailView> thumbnailViews_;
+    std::filesystem::path thumbnailFolder_;
+    int thumbnailSet_ = 0;
+    int thumbnailPlace_ = 0;
     bool showBrand_ = false;   // the simple screen: the brand settings as a window of their own
     bool fullEditor_ = false;  // false: the simple screen; true: timeline, inspector and the rest
     void makePanel();          // the simple screen's one panel: footage, the edit, export

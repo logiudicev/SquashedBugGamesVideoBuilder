@@ -190,6 +190,8 @@ public:
     /// The songs after the first; the last loops. Clears the music plan (the next automatic edit makes a new one).
     bool setMoreMusic(const std::vector<std::filesystem::path>& files);
     bool setDevLog(const DevLog& devlog, bool coalesce = false);
+    bool setThumbnailWords(const std::string& words, bool coalesce);
+    bool setClickbaitWords(const std::string& words, bool coalesce);
     bool setMusicCrossfade(double seconds, bool coalesce = false);
     /// Hides a HUD that was found automatically: every capture without a
     /// trim or blur patch of its own gets these. One undo step. Returns how

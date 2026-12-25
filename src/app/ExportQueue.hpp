@@ -22,7 +22,9 @@ struct ExportJob {
     std::filesystem::path output;
     std::filesystem::path snapshot;    ///< Copy of the project as it was when export was pressed.
     bool draft = false;
-    bool thumbnail = false;            ///< The box-art thumbnail (a PNG) rather than a movie.
+    bool thumbnails = false;           ///< A set of thumbnails (`output` is a folder) rather than a movie.
+    int thumbnailSet = 0;              ///< 0 the best moments, 1 the next best, ...
+    long long thumbnailFrame = -1;     ///< 0 or more: from this frame of the cut.
     long long stillFrame = -1;         ///< 0 or more: one frame of the cut as a PNG rather than a movie.
     State state = State::Waiting;
     double progress = 0.0;
@@ -46,9 +48,10 @@ public:
                                   const std::vector<OutputPreset>& presets, const std::filesystem::path& folder,
                                   bool draft);
 
-    /// Queues the box-art thumbnail for the project: a PNG made from the brand
-    /// profile, to go with the movies. Returns an error message or empty.
-    [[nodiscard]] std::string addThumbnail(const Project& project, const std::filesystem::path& folder);
+    /// Queues a set of thumbnails from a cut, in a new folder inside `folder`
+    /// (see makeThumbnails for `set` and `frame`). Returns an error message or empty.
+    [[nodiscard]] std::string addThumbnails(const Project& project, const std::string& cutId, const std::filesystem::path& folder,
+                                            int set = 0, long long frame = -1);
 
     /// Queues one frame of a cut as a full-size PNG ("poster frame") in the
     /// given format. Returns an error message or empty.
@@ -95,5 +98,10 @@ private:
 /// "<prefix>_<project>_thumbnail_v01.png": the first version number not already used in `folder`.
 [[nodiscard]] std::filesystem::path thumbnailFileName(const std::filesystem::path& folder, const Project& project,
                                                       const std::string& prefix);
+
+/// "<prefix>_<project>_thumbnails_v01": a folder name not already used in
+/// `folder`, nor by one of `promised`.
+[[nodiscard]] std::filesystem::path thumbnailFolderName(const std::filesystem::path& folder, const Project& project, const std::string& prefix,
+                                                        const std::vector<std::filesystem::path>& promised = {});
 
 }  // namespace tbr

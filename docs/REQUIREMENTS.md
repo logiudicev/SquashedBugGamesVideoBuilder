@@ -316,7 +316,8 @@ Status: **Done** in the current milestone, or the milestone number where it is p
 | FR-7.8 | File names follow a pattern, default `TBR_<cut>_<format>_<fps>fps_v<nn>.mp4`. Existing files are never overwritten without asking. | Done: a new version number is used instead |
 | FR-7.9 | An export report (JSON) beside each file: project, cut, seed, program version, format and encoder, duration, measured loudness and peak, warnings. | Done |
 | FR-7.10 | Poster frame export (PNG) from any frame, at any format, for thumbnails. | Done: **Save this frame** in the Export panel, and `render --still N` |
-| FR-7.11 | A box-art thumbnail (PNG, 1280 x 720 by default) written with every export: the game as a big-box release at an angle, built from the brand profile's key art, logo, colors and fonts, with an optional headline. Also `tbr_studio thumbnail`. | Done |
+| FR-7.11 | A box-art thumbnail (1280 x 720 by default), one of every set of thumbnails: the game as a big-box release at an angle, built from the brand profile's key art, logo, colors and fonts, with an optional headline. Also `tbr_studio thumbnail`. | Done |
+| FR-7.12 | A set of thumbnails and covers from the video's best moments, written with every export and from a window of its own: seven different ideas (two of them clickbait for fun) in the sizes of YouTube, TikTok/Reels/Shorts, Instagram and square, with the user's own words, other moments, or a chosen frame. Also `tbr_studio thumbnails`. | Done |
 
 ### FR-8 Diagnostics
 

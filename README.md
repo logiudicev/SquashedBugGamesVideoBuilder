@@ -65,7 +65,8 @@ What you can run today:
 | `tbr_studio probe <file>` | Describes a capture: codec, size, frame rate (and whether it is variable), color, sound |
 | `tbr_studio transcode <in> <out.mp4> --preset 9x16-1080p` | Converts one capture to one output format: constant 60 fps, picture fitted, sound in sync. Add `--prores` (with a `.mov` name), `--draft`, `--pixel-sharp`, `--fps` |
 | `tbr_studio render <project.tbrproj> <out.mp4> --preset 9x16-2160p` | Renders a cut of a project. `--still 120` with a `.png` name renders one frame instead. See [docs/PROJECT_FORMAT.md](docs/PROJECT_FORMAT.md) |
-| `tbr_studio make captures/*.mp4 song.mp3 -o out/` | Does everything in one go: creates the project, edits it to the music, renders every shape (1080p, or 4K with `--4k`) and writes the thumbnail into `out/` |
+| `tbr_studio make captures/*.mp4 song.mp3 -o out/` | Does everything in one go: creates the project, edits it to the music, renders every shape (1080p, or 4K with `--4k`) and writes the thumbnails into `out/` |
+| `tbr_studio thumbnails <project> <folder>` | Makes a set of thumbnails and covers from the video's best moments, for YouTube, TikTok, Reels, Shorts, Instagram and square. `--words "ONE\|PUNCH"`, `--set 2` for the next best moments, `--frame 1000` for a moment of your own, `--place youtube` for one place only |
 | `tbr_studio thumbnail <out.png>` | Writes a 1280 x 720 box-art thumbnail (the game as a big-box release) from the brand profile. `--headline "OUT\|NOW"` adds words beside the box, `--size 1920x1080` changes the size, `--turn -32` shows the other side |
 | `tbr_studio testpattern <out.mp4> --preset 16x9-2160p` | Writes a reference movie (bars, ramp, moving marker, beep and flash each second) for checking color and sync through a player or an upload |
 | `tbr_tests` | Unit tests |
@@ -568,7 +569,7 @@ tbr_studio make captures/*.mp4 "We're Comin' For Ya.mp3" -o "out/Launch trailer"
 That writes into `out/Launch trailer/`:
 
 - one movie per shape (16:9, 9:16, 1:1, 4:5) at 1080p; add `--4k` for 4K, or pick with `--presets 16x9-2160p,9x16-1080p`
-- the box-art thumbnail
+- a folder of thumbnails for YouTube, TikTok, Reels, Shorts and Instagram, and the box-art picture
 - a small `.json` report beside each movie: settings, length, the measured loudness and peak, and YouTube chapter times
 - a `.txt` beside each movie when the project has links or chapters: the video's description, ready to paste
 - the project file, which you can open in the editor to adjust anything and export again
@@ -583,12 +584,38 @@ different edit of the same material, and `--variations 3` makes three different 
 (`_v01`, `_v02`, `_v03`, each with its own project file); `--draft` encodes quickly for a first look. If one format
 fails the others are still rendered, and the command exits with an error code.
 
+### Thumbnails and covers
+
+Every export from the editor also makes a set of thumbnails in `<prefix>_<project>_thumbnails_v01`
+(uncheck **Thumbnails** in the Export panel to skip it). **View > Thumbnails...** makes and shows
+them without exporting. The frames are the video's own best moments: sharp, colorful, with a blow
+landing. Each set has seven different ideas:
+
+| | Idea |
+|---|---|
+| A | The biggest hit, with a few large words |
+| B | A close-up without words |
+| C | Two moments either side of a slash |
+| D | The whole fight, with the game's title |
+| E | Clickbait, all in good fun: red circle, fat arrow, tilted words |
+| F | Clickbait with a magnifier |
+| G | The box art |
+
+Each comes for YouTube (3840 x 2160), as a cover for TikTok, Reels and Shorts (1080 x 1920, with the
+words inside the part a profile page shows), for an Instagram post (1080 x 1350) and square (1080 x 1080).
+
+- **Words** and **Clickbait words** are saved with the project. Left empty, they come from your
+  callouts and from the program's own lines.
+- **Other moments** makes another set from the next best frames; **From the frame in the preview**
+  uses the one you paused on. Earlier sets stay in their folders.
+- The strips along the top and bottom, where games keep health bars and scores, are cropped away.
+
+**Save this frame** next to the Export button writes the frame under the playhead as a full-size
+PNG, for posters and store pages.
+
 ### The box-art thumbnail
 
-Every export from the editor also writes `<prefix>_<project>_thumbnail_v01.png` next to the movies
-(uncheck **Box-art thumbnail** in the Export panel to skip it). **Save this frame** next to the
-Export button writes the frame under the playhead as a full-size PNG, for posters and store pages. It shows the game as a classic
-big-box PC release, built from the brand profile: the game's key art on the cover, the title on
+It shows the game as a classic big-box PC release, built from the brand profile: the game's key art on the cover, the title on
 the spine, the studio logo and name, and the brand colors behind it.
 
 ![The box-art thumbnail](docs/images/thumbnail.jpg)

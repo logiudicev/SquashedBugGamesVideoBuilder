@@ -334,6 +334,8 @@ Project readProject(const Node& root, const fs::path& baseDir) {
     }
     Project project;
     project.name = root.string("name", "Untitled");
+    project.thumbnailWords = root.string("thumbnail_words", "");
+    project.clickbaitWords = root.string("clickbait_words", "");
     project.mode = readEnum(root, "mode", kModes, ProjectMode::Trailer);
     if (root.has("frame_rate")) {
         const Node rate = root.at("frame_rate");
@@ -1368,6 +1370,8 @@ std::string projectToJson(const Project& given, const fs::path& baseDir) {
     OrderedJson root;
     root["schema_version"] = Project::kSchemaVersion;
     root["name"] = project.name;
+    if (!project.thumbnailWords.empty()) root["thumbnail_words"] = project.thumbnailWords;
+    if (!project.clickbaitWords.empty()) root["clickbait_words"] = project.clickbaitWords;
     root["mode"] = toText(kModes, project.mode);
     root["frame_rate"] = {project.frameRate.num, project.frameRate.den};
     root["seed"] = project.seed;

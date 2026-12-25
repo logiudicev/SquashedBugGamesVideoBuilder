@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.0
+
+New:
+- **Thumbnails for every platform.** Each export also makes a set from the video's best moments: a big hit with large words, a close-up without words, two moments side by side, the whole fight with the title, two clickbait ones (all in good fun) and the box art. Each comes in the size for YouTube, TikTok/Reels/Shorts, Instagram and square.
+- **View > Thumbnails...** shows them all, takes your own words, makes another set from other moments, or uses the frame you paused on.
+- `tbr_studio thumbnails` does the same from a terminal, and `make` includes a set.
+
+Changed:
+- The box art is now one of the set, instead of a file of its own beside each export from the editor.
+
 ## 0.9.2
 
 Added:
