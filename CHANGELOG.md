@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.1
+
+Fixed:
+- In a video longer than all its songs together, a song could come round again as only its silent last two seconds. Songs now come round whole.
+- With several songs, one played to its end could leave a hole of a second or two where it had faded away. It is now left before it fades.
+
 ## 0.9.0
 
 New:
