@@ -131,8 +131,25 @@ public:
     /// changes (dragging the length) into one undo step.
     bool setClipTransition(const std::string& clipId, TransitionType type, std::int64_t frames = 0, bool coalesce = false);
 
-    /// Adds a text overlay and returns its id.
+    /// Adds a text overlay and returns its id. Where another text already
+    /// stands at that time it goes to a free row: bottom, top, then the middle.
     std::string addTextOverlay(const std::string& text, std::int64_t timelineFrame, std::int64_t durationFrames);
+
+    // The text cards of the brand profile, by their place in its list, as
+    // they stand in this cut. The automatic edit places them; these change
+    // them directly, whether or not the edit may be made again.
+
+    /// The id text card `index` has in a cut.
+    [[nodiscard]] static std::string textCardId(std::size_t index);
+    /// Puts card `index` in the widest stretch without a text, from a cut
+    /// where one is near. `own`: a new edit keeps it there; otherwise a new
+    /// edit places it itself. Returns its id, or nothing when it is there already.
+    std::string placeTextCard(std::size_t index, const std::string& text, bool own = true);
+    /// New words for card `index`. The automatic edit may still move it.
+    /// False when it is not in this cut, or `text` is empty.
+    bool setTextCardWords(std::size_t index, const std::string& text);
+    /// Takes card `index` out and moves the later ones up in the numbering.
+    bool removeTextCard(std::size_t index);
     /// Puts a picture file on screen for a while. Returns its id.
     std::string addPictureOverlay(const std::filesystem::path& file, std::int64_t timelineFrame, std::int64_t durationFrames);
     /// Places a sound file on the timeline. Returns its id, or nothing if the list is full.

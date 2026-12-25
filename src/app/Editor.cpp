@@ -25,6 +25,7 @@
 #include <cmath>
 #include <cstdio>
 #include <format>
+#include <numeric>
 
 namespace tbr {
 namespace {
@@ -998,6 +999,21 @@ void Editor::previewPanel() {
             previewCenter_.y -= io.MouseDelta.y / (size.y * previewZoom_);
         }
         if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) previewZoom_ = 1.0f;
+        // A text in the picture is changed by clicking it.
+        if (ImGui::IsItemHovered() && renderer_ && error.empty()) {
+            const float px = shown0.x + (io.MousePos.x - min.x) / (size.x * previewZoom_), py = shown0.y + (io.MousePos.y - min.y) / (size.y * previewZoom_);
+            std::string under;
+            for (const CutRenderer::ShownText& shown : renderer_->shownTexts()) {
+                if (px >= shown.left && px <= shown.right && py >= shown.top && py <= shown.bottom) under = shown.id;  // the last drawn is on top
+            }
+            const auto& overlays = session_.cut().overlays;
+            if (std::any_of(overlays.begin(), overlays.end(), [&](const Overlay& o) { return o.id == under && o.kind == OverlayKind::Text; })) {
+                ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                ImGui::SetTooltip("Click to change this text");
+                // (A drag moves a zoomed picture instead.)
+                if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) && ImGui::GetIO().MouseDragMaxDistanceSqr[0] < 16.0f) openText(under);
+            }
+        }
 
     }
 
@@ -1258,7 +1274,10 @@ void Editor::timelinePanel() {
     // Overlays that overlap in time are stacked in lanes.
     std::vector<int> lanes(cut.overlays.size(), 0);
     std::vector<std::int64_t> laneEnds;
-    for (std::size_t i = 0; i < cut.overlays.size(); ++i) {
+    std::vector<std::size_t> byStart(cut.overlays.size());
+    std::iota(byStart.begin(), byStart.end(), std::size_t{0});
+    std::stable_sort(byStart.begin(), byStart.end(), [&](std::size_t a, std::size_t b) { return cut.overlays[a].timelineFrame < cut.overlays[b].timelineFrame; });
+    for (const std::size_t i : byStart) {
         std::size_t lane = 0;
         while (lane < laneEnds.size() && laneEnds[lane] > cut.overlays[i].timelineFrame) ++lane;
         if (lane == laneEnds.size()) laneEnds.push_back(0);
@@ -2150,12 +2169,12 @@ void Editor::ignoreAreasInspector(const ProjectSource& source) {
     }
 }
 
-void Editor::overlayInspector(const Overlay& original) {
+void Editor::overlayInspector(const Overlay& original, bool words) {
     const Rate rate = session_.project().frameRate;
     const double fps = rate.perSecond();
     Overlay overlay = original;
     bool changed = false;
-    ImGui::SeparatorText(overlayKindName(overlay.kind));
+    if (words) ImGui::SeparatorText(overlayKindName(overlay.kind));
     if (overlay.kind == OverlayKind::Picture) {
         std::error_code ec;
         const bool there = fs::is_regular_file(overlay.file, ec);
@@ -2184,7 +2203,7 @@ void Editor::overlayInspector(const Overlay& original) {
     }
     if (overlay.kind == OverlayKind::Text) {
         std::string text = overlay.text;
-        if (ImGui::InputTextMultiline("##text", &text, ImVec2(-FLT_MIN, ImGui::GetFontSize() * 4.5f)) && !text.empty()) {
+        if (words && ImGui::InputTextMultiline("##text", &text, ImVec2(-FLT_MIN, ImGui::GetFontSize() * 4.5f)) && !text.empty()) {
             overlay.text = text;
             changed = true;
         }
@@ -2716,8 +2735,17 @@ void Editor::brandPanel() {
     };
     ImGui::SeparatorText("Calls to action (end card)");
     lineList("cta", b.callsToAction, "Add a call to action", "WISHLIST NOW", true, &b.defaultCallToAction);
-    ImGui::SeparatorText("Feature callouts (in the edit)");
-    lineList("callouts", b.featureCallouts, "Add a callout", "YOUR FEATURE HERE", false, nullptr);
+    if (!brandForProject_ && session_.project().brandOverrides.find("feature_callouts") != std::string::npos) {
+        // The profile's list while this project keeps its own: this video does not follow it.
+        ImGui::SeparatorText("Feature callouts (in the edit)");
+        lineList("callouts", b.featureCallouts, "Add a callout", "YOUR FEATURE HERE", false, nullptr);
+    } else {
+        ImGui::PushID("callouts");
+        bool remake = false;
+        textCardsEditor(&b, changed, remake);
+        cardsRemake_ |= remake;
+        ImGui::PopID();
+    }
 
     ImGui::SeparatorText("Platform badges (end card)");
     {
@@ -2826,6 +2854,140 @@ void Editor::remakeBrand() {
     rendererStale_ = true;
 }
 
+void Editor::openText(const std::string& id) {
+    pause();
+    if (fullEditor_) {
+        clearSelection();
+        selectedOverlay_ = id;
+        ImGui::SetWindowFocus("Inspector");
+    } else {
+        showCards_ = true;
+        openCard_ = id;
+        openCardScroll_ = true;
+    }
+}
+
+void Editor::textCardsEditor(BrandConfig* b, bool& changed, bool& remake) {
+    ImGui::SeparatorText("Callouts (text cards during the trailer)");
+    ImGui::TextDisabled("\"Edit\": when it shows, where, how big, how it arrives.");
+    const auto textOf = [&](const std::string& id) -> const Overlay* {
+        for (const Overlay& overlay : session_.cut().overlays) {
+            if (overlay.id == id && overlay.kind == OverlayKind::Text) return &overlay;
+        }
+        return nullptr;
+    };
+    // The end of a row, and what it opens. (The session changes under a pointer to the text: it is looked up each time.)
+    const float editWidth = ImGui::CalcTextSize("Close").x + ImGui::GetStyle().FramePadding.x * 2.0f + ImGui::GetStyle().ItemSpacing.x;
+    const auto editButton = [&](const std::string& id) {
+        const Overlay* overlay = textOf(id);
+        const bool open = overlay && openCard_ == id;
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!overlay);
+        if (ImGui::Button(open ? "Close" : "Edit", ImVec2(editWidth - ImGui::GetStyle().ItemSpacing.x, 0))) {
+            openCard_ = open ? std::string{} : id;
+            if (!open) seek(overlay->timelineFrame + overlay->durationFrames / 2);
+        }
+        ImGui::EndDisabled();
+    };
+    const auto details = [&](const std::string& id) {
+        const Overlay* overlay = textOf(id);
+        if (!overlay || openCard_ != id) return;
+        ImGui::Indent();
+        if (openCardScroll_) ImGui::SetScrollHereY(0.3f), openCardScroll_ = false;
+        const Overlay copy = *overlay;
+        overlayInspector(copy, false);
+        ImGui::Unindent();
+        ImGui::Spacing();
+    };
+    // A card is put in, changed or taken out at once, without making the
+    // edit again. Where the edit is the automatic one, the next one made
+    // places the card itself; in an edit changed by hand it stays put.
+    // (An edit being made right now was begun with the old cards: again, then.)
+    const bool planned = session_.project().mode == ProjectMode::Trailer && cutIsAutomatic() && !session_.project().sources.empty();
+    const auto placeNow = [&](std::size_t index, const std::string& text) {
+        const std::string id = session_.placeTextCard(index, text, !planned);
+        if (id.empty()) return;
+        openCard_ = id;
+        openCardScroll_ = true;
+        if (const Overlay* placed = textOf(id)) seek(placed->timelineFrame + placed->durationFrames / 2);
+    };
+    const std::size_t cards = b ? b->featureCallouts.size() : 0;
+    std::optional<std::size_t> remove;
+    for (std::size_t i = 0; i < cards; ++i) {
+        const std::string id = EditSession::textCardId(i);
+        const Overlay* overlay = textOf(id);
+        ImGui::PushID(static_cast<int>(i));
+        if (ImGui::SmallButton("x")) remove = i;
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(-editWidth);
+        // A card changed by hand in this trailer shows its own words.
+        std::string words = overlay && overlay->locked ? overlay->text : b->featureCallouts[i];
+        if (ImGui::InputText("##callout", &words)) {
+            b->featureCallouts[i] = words;
+            changed = true;
+            session_.setTextCardWords(i, words);
+        }
+        editButton(id);
+        if (!textOf(id) && !autoEdit_.running && !cardsRemake_ && !autoEditWanted_ && session_.cut().bodyFrames() > 0) {
+            ImGui::TextDisabled("Not in this video.");
+            ImGui::SameLine();
+            ImGui::BeginDisabled(b->featureCallouts[i].empty());
+            if (ImGui::SmallButton("Put it in")) placeNow(i, b->featureCallouts[i]);
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                ImGui::SetTooltip("The automatic edit found no room for it.\nThis puts it where there is the most room; move it from there.");
+            }
+        }
+        details(id);
+        ImGui::PopID();
+    }
+    if (remove) {
+        b->featureCallouts.erase(b->featureCallouts.begin() + static_cast<std::ptrdiff_t>(*remove));
+        session_.removeTextCard(*remove);
+        openCard_.clear();  // the numbers moved
+        changed = true;
+        remake = remake || (planned && autoEdit_.running);
+    }
+    if (b && ImGui::Button("Add a callout")) {
+        b->featureCallouts.emplace_back("YOUR FEATURE HERE");
+        changed = true;
+        placeNow(b->featureCallouts.size() - 1, b->featureCallouts.back());
+        remake = remake || (planned && autoEdit_.running);
+    }
+
+    // The other texts of this video: added on the timeline, or by an edit with more cards than the list has now.
+    std::vector<std::string> others;
+    for (const Overlay& overlay : session_.cut().overlays) {
+        bool listed = overlay.kind != OverlayKind::Text;
+        for (std::size_t i = 0; i < cards && !listed; ++i) listed = overlay.id == EditSession::textCardId(i);
+        if (!listed) others.push_back(overlay.id);
+    }
+    if (others.empty()) return;
+    ImGui::TextDisabled("Other texts in this video");
+    ImGui::PushID("others");
+    for (const std::string& id : others) {
+        const Overlay* overlay = textOf(id);
+        if (!overlay) continue;
+        ImGui::PushID(id.c_str());
+        if (ImGui::SmallButton("x")) {
+            session_.removeOverlay(id);
+            ImGui::PopID();
+            continue;
+        }
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(-editWidth);
+        Overlay renamed = *overlay;
+        const float lines = 1.0f + static_cast<float>(std::count(renamed.text.begin(), renamed.text.end(), '\n'));
+        const bool typed = lines > 1.0f ? ImGui::InputTextMultiline("##text", &renamed.text, ImVec2(-editWidth, ImGui::GetTextLineHeight() * lines + ImGui::GetStyle().FramePadding.y * 2.0f))
+                                        : ImGui::InputText("##text", &renamed.text);
+        if (typed && !renamed.text.empty()) session_.updateOverlay(renamed, true);
+        editButton(id);
+        details(id);
+        ImGui::PopID();
+    }
+    ImGui::PopID();
+}
+
 void Editor::cardsWindow() {
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 30, viewport->WorkSize.y * 0.85f), ImGuiCond_Appearing);
@@ -2888,27 +3050,7 @@ void Editor::cardsWindow() {
         moreCreditsEditor();
     }
 
-    if (BrandConfig* b = editedBrand().ok() ? &*editedBrand().config : nullptr) {
-        ImGui::SeparatorText("Text cards during the trailer");
-        ImGui::TextDisabled("Shown between shots, in this order.");
-        std::optional<std::size_t> remove;
-        for (std::size_t i = 0; i < b->featureCallouts.size(); ++i) {
-            ImGui::PushID(static_cast<int>(i));
-            if (ImGui::SmallButton("x")) remove = i;
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(-FLT_MIN);
-            if (ImGui::InputText("##callout", &b->featureCallouts[i])) changed = remake = true;
-            ImGui::PopID();
-        }
-        if (remove) {
-            b->featureCallouts.erase(b->featureCallouts.begin() + static_cast<std::ptrdiff_t>(*remove));
-            changed = remake = true;
-        }
-        if (ImGui::Button("Add a text card")) {
-            b->featureCallouts.emplace_back("YOUR FEATURE HERE");
-            changed = remake = true;
-        }
-    }
+    textCardsEditor(editedBrand().ok() ? &*editedBrand().config : nullptr, changed, remake);
 
     ImGui::SeparatorText("End card");
     showButton("end", session_.cut().bodyFrames() + session_.cut().endCard.durationFrames / 2);
@@ -3549,8 +3691,23 @@ void Editor::finishAutoEdit() {
         return;
     }
     if (!autoEdit_.hudLooked.empty()) hudLookedIn_ = autoEdit_.hudLooked;
+    // A text or card of the user's taken out while the edit was being made stays out.
+    Cut made = result.cut;
+    std::erase_if(made.overlays, [&](const Overlay& overlay) {
+        const auto& now = session_.cut().overlays;
+        return overlay.locked && std::none_of(now.begin(), now.end(), [&](const Overlay& o) { return o.id == overlay.id; });
+    });
     const int hudHidden = autoEdit_.hud.any() ? session_.applyHudFix(autoEdit_.hud.trim, autoEdit_.hud.covers, autoEdit_.hudExcept) : 0;
-    if (!session_.applyAutoEdit(result.cut, result.musicIn, autoEdit_.seed, result.musicPlan)) {
+    // Text cards given other words meanwhile show the new ones.
+    if (const BrandConfig* b = brand()) {
+        for (std::size_t i = 0; i < b->featureCallouts.size(); ++i) {
+            if (b->featureCallouts[i].empty()) continue;
+            for (Overlay& overlay : made.overlays) {
+                if (overlay.id == EditSession::textCardId(i) && !overlay.locked) overlay.text = b->featureCallouts[i];
+            }
+        }
+    }
+    if (!session_.applyAutoEdit(made, result.musicIn, autoEdit_.seed, result.musicPlan)) {
         status("The automatic edit could not be applied.", true);
         return;
     }

@@ -137,7 +137,9 @@ private:
     void shortcuts();
 
     void clipInspector(const Clip& clip);
-    void overlayInspector(const Overlay& overlay);
+    void overlayInspector(const Overlay& overlay, bool words = true);
+    void textCardsEditor(BrandConfig* brand, bool& changed, bool& remake);
+    void openText(const std::string& id);  // a text clicked in the preview: opens where it is changed
     void projectInspector();
 
     void ensureRenderer();
@@ -348,6 +350,8 @@ private:
     bool rendererStale_ = false;  // the brand changed: the preview has to take it in
     bool showCards_ = false;   // the cards window: opening card, music credit, text cards, end card
     std::optional<std::filesystem::path> studioLogoSeen_;  // to notice a new studio logo
+    std::string openCard_;     // the text whose place, time and look are open in the cards window
+    bool openCardScroll_ = false;  // bring it into view once
     bool cardsRemake_ = false; // a card change the automatic edit has to be made again for
     void cardsWindow();
     void hideHudCheckbox();

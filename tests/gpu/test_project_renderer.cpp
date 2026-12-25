@@ -877,3 +877,30 @@ TEST_CASE("a later song is credited as it takes over, clear of a callout on scre
         CHECK(std::abs((lifted.second - lifted.first) - (alone.second - alone.first)) <= 14);
     }
 }
+
+TEST_CASE("the renderer tells where each text is, for clicking it", "[gpu][render][textcards]") {
+    Fixture f;
+    Project project = f.project;
+    Overlay words;
+    words.id = "callout1";
+    words.text = "CLICK ME";
+    words.anchor = Anchor::Bottom;
+    words.timelineFrame = 0;
+    words.durationFrames = 40;
+    project.cuts.front().overlays = {words};
+    CutRenderer renderer(project, f.brand, f.options("16x9-1080p"));
+    REQUIRE(renderer.prepare().empty());
+    media::Image out;
+    REQUIRE(renderer.drawFrame(20, out).empty());
+    REQUIRE(renderer.shownTexts().size() == 1);
+    const CutRenderer::ShownText shown = renderer.shownTexts().front();
+    CHECK(shown.id == "callout1");
+    CHECK(shown.left > 0.1f);
+    CHECK(shown.right < 0.9f);
+    CHECK(shown.right > shown.left + 0.1f);
+    CHECK(shown.top > 0.6f);
+    CHECK(shown.bottom <= 1.0f);
+    CHECK(shown.bottom > shown.top);
+    REQUIRE(renderer.drawFrame(50, out).empty());  // after it
+    CHECK(renderer.shownTexts().empty());
+}

@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.9.2
+
+Added:
+- "Cards and text" has an Edit button on every text card: when it shows, for how long, where, how big and how it arrives.
+- Texts added on the timeline are listed there too.
+- Click a text in the preview to change it.
+
+Fixed:
+- Adding, changing or removing a text card shows at once, without making the whole edit again.
+- In a trailer with a shot changed by hand, changing a text card's words or adding one did nothing to the video. Both now show at once.
+- The Brand tab's callouts changed only the profile, never the video being edited. They are now the same list as in "Cards and text".
+- A card the automatic edit found no room for says so, with a button to put it in.
+- A card in the way of a text of your own moves to the next bar instead of being left out.
+- Texts added at the same moment no longer lie on top of each other.
+- A text removed while the edit is being made no longer comes back.
+
 ## 0.9.1
 
 Fixed:
