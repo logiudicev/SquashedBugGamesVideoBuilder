@@ -833,6 +833,22 @@ bool EditSession::setClipTransition(const std::string& clipId, TransitionType ty
     return commit();
 }
 
+namespace {
+
+/// The first of bottom, top and middle where no other text stands during these frames; the bottom when all are taken.
+Anchor freeRow(const Cut& cut, std::int64_t from, std::int64_t length) {
+    for (const Anchor row : {Anchor::Bottom, Anchor::Top, Anchor::Center}) {
+        const bool taken = std::any_of(cut.overlays.begin(), cut.overlays.end(), [&](const Overlay& o) {
+            return (o.kind == OverlayKind::Text || o.kind == OverlayKind::MoveName) && static_cast<int>(o.anchor) / 3 == static_cast<int>(row) / 3 &&
+                   o.timelineFrame < from + length && from < o.endFrame();
+        });
+        if (!taken) return row;
+    }
+    return Anchor::Bottom;
+}
+
+}  // namespace
+
 std::string EditSession::addTextOverlay(const std::string& text, std::int64_t timelineFrame, std::int64_t durationFrames) {
     begin("Add text", false);
     Overlay overlay;
@@ -841,9 +857,89 @@ std::string EditSession::addTextOverlay(const std::string& text, std::int64_t ti
     overlay.text = text;
     overlay.timelineFrame = timelineFrame;
     overlay.durationFrames = durationFrames;
+    overlay.anchor = freeRow(editCut(), timelineFrame, durationFrames);
     const std::string id = overlay.id;
     editCut().overlays.push_back(std::move(overlay));
     return commit() ? id : std::string{};
+}
+
+std::string EditSession::textCardId(std::size_t index) { return "callout" + std::to_string(index + 1); }
+
+std::string EditSession::placeTextCard(std::size_t index, const std::string& text, bool own) {
+    const std::string id = textCardId(index);
+    const auto& overlays = editCut().overlays;
+    const std::int64_t body = editCut().bodyFrames();
+    if (text.empty() || body < 1 || std::any_of(overlays.begin(), overlays.end(), [&](const Overlay& o) { return o.id == id; })) return {};
+    // The stretches taken: every text and full-screen card, in order of time.
+    std::vector<std::pair<std::int64_t, std::int64_t>> taken;
+    for (const Overlay& o : overlays) {
+        if (o.kind == OverlayKind::ProgressBar || o.kind == OverlayKind::Captions || o.kind == OverlayKind::StudioLogo ||
+            o.kind == OverlayKind::GameLogo || o.kind == OverlayKind::Picture) continue;
+        taken.emplace_back(o.timelineFrame, o.endFrame());
+    }
+    taken.emplace_back(body, body);
+    std::sort(taken.begin(), taken.end());
+    std::int64_t from = 0, widest = -1, start = 0;
+    for (const auto& [begins, ends] : taken) {
+        if (std::min(begins, body) - from > widest) widest = std::min(begins, body) - from, start = from;
+        from = std::max(from, ends);
+    }
+    const std::int64_t wanted = std::max<std::int64_t>(project_.frameRate.indexAt(Time::fromSeconds(2)), 1);
+    begin("Add a text card", false);
+    Overlay overlay;
+    overlay.id = id;
+    overlay.locked = own;
+    overlay.text = text;
+    // In the middle of the gap; with no real gap, as long as it should be all the same, on a free row.
+    overlay.durationFrames = std::min(wanted, body);
+    overlay.timelineFrame = std::clamp<std::int64_t>(start + (std::max<std::int64_t>(widest, 0) - overlay.durationFrames) / 2, 0, body - overlay.durationFrames);
+    // Shots change on the beat: from the nearest cut that leaves it inside the gap.
+    std::int64_t nearest = -1;
+    for (const Clip& clip : editCut().clips) {
+        const std::int64_t at = clip.timelineFrame;
+        if (at < start || at + overlay.durationFrames > start + widest) continue;
+        if (nearest < 0 || std::abs(at - overlay.timelineFrame) < std::abs(nearest - overlay.timelineFrame)) nearest = at;
+    }
+    if (nearest >= 0) overlay.timelineFrame = nearest;
+    overlay.anchor = freeRow(editCut(), overlay.timelineFrame, overlay.durationFrames);
+    editCut().overlays.push_back(std::move(overlay));
+    return commit() ? id : std::string{};
+}
+
+bool EditSession::setTextCardWords(std::size_t index, const std::string& text) {
+    if (text.empty()) return false;
+    const std::string id = textCardId(index);
+    const auto find = [&] {
+        auto& overlays = editCut().overlays;
+        return std::find_if(overlays.begin(), overlays.end(), [&](const Overlay& o) { return o.id == id; });
+    };
+    if (find() == editCut().overlays.end()) return false;
+    if (find()->text == text) return true;
+    begin("Change text", true, id);
+    find()->text = text;
+    return commit();
+}
+
+bool EditSession::removeTextCard(std::size_t index) {
+    const auto& now = editCut().overlays;
+    // The later ones, up to the last there is (the numbers may have gaps: a card that did not fit).
+    const auto numberOf = [](const Overlay& o) -> std::size_t {
+        constexpr std::string_view prefix = "callout";
+        if (!o.id.starts_with(prefix) || o.id.size() == prefix.size() || o.id.size() > prefix.size() + 6) return 0;
+        std::size_t number = 0;
+        for (const char c : std::string_view(o.id).substr(prefix.size())) {
+            if (c < '0' || c > '9') return 0;
+            number = number * 10 + static_cast<std::size_t>(c - '0');
+        }
+        return number;
+    };
+    if (std::none_of(now.begin(), now.end(), [&](const Overlay& o) { return numberOf(o) > index; })) return false;
+    begin("Remove a text card", false);
+    std::erase_if(editCut().overlays, [&](const Overlay& o) { return numberOf(o) == index + 1; });
+    for (Overlay& o : editCut().overlays) {
+        if (const std::size_t number = numberOf(o); number > index + 1) o.id = textCardId(number - 2);
+    }
+    return commit();
 }
 
 std::string EditSession::addPictureOverlay(const fs::path& file, std::int64_t timelineFrame, std::int64_t durationFrames) {

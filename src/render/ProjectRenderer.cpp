@@ -373,6 +373,8 @@ public:
         return compositor_.end(out, true, static_cast<std::uint32_t>(frame));
     }
 
+    const std::vector<CutRenderer::ShownText>& shownTexts() const { return shownTexts_; }
+
     std::string drawFrameLive(std::int64_t frame, bgfx::TextureHandle& texture, bool& flipped) {
         if (std::string error = compose(frame); !error.empty()) return error;
         texture = compositor_.endLive(flipped, static_cast<std::uint32_t>(frame));
@@ -381,6 +383,7 @@ public:
 
     std::string compose(std::int64_t frame) {
         compositor_.begin(width_, height_);
+        shownTexts_.clear();
         const std::int64_t body = cut_->bodyFrames();
         if (frame < body) {
             // A freeze-frame reveal holds the picture from the moment it starts, in gray.
@@ -1783,6 +1786,10 @@ private:
         }
         float x = 0, y = 0;
         place(overlay.anchor, metrics->blockWidth, metrics->blockHeight, x, y);
+        {
+            const auto across = static_cast<float>(width_), down = static_cast<float>(height_);
+            shownTexts_.push_back({overlay.id, x / across, y / down, (x + metrics->blockWidth) / across, (y + metrics->blockHeight) / down});
+        }
         // Arrival: titles slam in from oversize, callouts rise into place.
         TextAnimation animation = overlay.animation;
         if (animation == TextAnimation::Auto) {
@@ -2744,6 +2751,7 @@ private:
     std::map<std::size_t, const audio::SfxSound*> effectSounds_;  // into builtSounds_ or recordedSounds_
     std::map<std::tuple<SfxKind, std::uint64_t, SfxMotion>, audio::SfxSound> builtSounds_;
     std::vector<float> duckKey_;
+    std::vector<CutRenderer::ShownText> shownTexts_;  ///< On the frame drawn last.
     bool recordedListed_ = false;
     std::map<SfxKind, std::vector<std::filesystem::path>> recordedFiles_;
     std::map<std::filesystem::path, audio::SfxSound> recordedSounds_;
@@ -2776,6 +2784,8 @@ bool CutRenderer::update(const Project& project, const BrandConfig& brand) {
 }
 std::int64_t CutRenderer::totalFrames() const { return impl_->renderer.totalFrames(); }
 std::string CutRenderer::drawFrame(std::int64_t frame, media::Image& out) { return impl_->renderer.drawFrame(frame, out); }
+const std::vector<CutRenderer::ShownText>& CutRenderer::shownTexts() const { return impl_->renderer.shownTexts(); }
+
 std::string CutRenderer::drawFrameLive(std::int64_t frame, bgfx::TextureHandle& texture, bool& flipped) {
     return impl_->renderer.drawFrameLive(frame, texture, flipped);
 }

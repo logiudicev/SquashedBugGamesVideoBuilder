@@ -1321,23 +1321,31 @@ AutoEditResult autoEditOnce(const std::vector<AutoEditSource>& sources, const Au
     while (firstBar + 1 < bars && (grid.beats[first + firstBar * 4] - result.musicIn).seconds() < calloutsNotBefore) ++firstBar;
     const std::size_t room = bars > firstBar + 2 ? bars - firstBar - 2 : 1;
     for (std::size_t i = 0; i < calloutCount; ++i) {
+        if (options.callouts[i].empty()) continue;
         const std::size_t bar = firstBar + (i * room) / std::max<std::size_t>(calloutCount, 1);
-        const std::size_t beat = first + std::min(bar, bars - 1) * 4;
         Overlay overlay;
         overlay.id = "callout" + std::to_string(i + 1);
         overlay.text = options.callouts[i];
         overlay.style = "callout";
         overlay.anchor = Anchor::Bottom;
-        overlay.timelineFrame = beatFrame(beat);
-        // Up to six beats, but gone before the next one comes.
+        // Its own version, changed by hand, is kept already.
+        if (std::any_of(result.cut.overlays.begin(), result.cut.overlays.end(), [&](const Overlay& o) { return o.id == overlay.id; })) continue;
         const std::size_t nextBar = i + 1 < calloutCount ? firstBar + ((i + 1) * room) / calloutCount : bars;
-        const std::size_t endBeat = std::min({beat + 6, last, std::max(first + nextBar * 4, beat + 3)});
-        overlay.durationFrames = std::max<std::int64_t>(1, beatFrame(endBeat) - overlay.timelineFrame);
-        const bool clash = std::any_of(result.cut.overlays.begin(), result.cut.overlays.end(), [&](const Overlay& o) {
-            return o.id == overlay.id || (o.kind != OverlayKind::StudioCard && o.kind != OverlayKind::Notice &&
-                                          overlay.timelineFrame < o.endFrame() && o.timelineFrame < overlay.endFrame());
-        });
-        if (!clash && overlay.endFrame() <= body) result.cut.overlays.push_back(std::move(overlay));
+        // Where a text of the user's stands, on one of the next bars before the following card's.
+        for (std::size_t at = bar; at < std::max(nextBar, bar + 1); ++at) {
+            const std::size_t beat = first + std::min(at, bars - 1) * 4;
+            overlay.timelineFrame = beatFrame(beat);
+            // Up to six beats, but gone before the next one comes.
+            const std::size_t endBeat = std::min({beat + 6, last, std::max(first + nextBar * 4, beat + 3)});
+            overlay.durationFrames = std::max<std::int64_t>(1, beatFrame(endBeat) - overlay.timelineFrame);
+            const bool clash = std::any_of(result.cut.overlays.begin(), result.cut.overlays.end(), [&](const Overlay& o) {
+                return o.kind != OverlayKind::StudioCard && o.kind != OverlayKind::Notice && overlay.timelineFrame < o.endFrame() &&
+                       o.timelineFrame < overlay.endFrame();
+            });
+            if (clash || overlay.endFrame() > body) continue;
+            result.cut.overlays.push_back(std::move(overlay));
+            break;
+        }
     }
     return result;
 }

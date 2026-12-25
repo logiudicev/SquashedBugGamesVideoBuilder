@@ -696,3 +696,77 @@ TEST_CASE("each cut keeps its own opening, so three openings of one edit can sit
     REQUIRE(again.ok());
     for (std::size_t i = 0; i < 3; ++i) CHECK(again.project->cuts[i].timing.opening == static_cast<int>(i));
 }
+
+TEST_CASE("text cards are changed, added and taken out in an edit changed by hand", "[edit][textcards]") {
+    Three t;
+    Cut cut = t.session.cut();
+    Overlay card;
+    card.id = EditSession::textCardId(0);
+    card.text = "ONE";
+    card.timelineFrame = 5;
+    card.durationFrames = 20;
+    cut.overlays = {card};
+    REQUIRE(t.session.applyAutoEdit(cut, Time{}, 1, {}));
+    REQUIRE(t.session.moveClip(t.a, 1));  // a shot moved by hand: the edit is not made again by itself
+    REQUIRE(t.session.cut().handEdited);
+    const auto find = [&](std::size_t index) -> const Overlay* {
+        for (const Overlay& o : t.session.cut().overlays) {
+            if (o.id == EditSession::textCardId(index)) return &o;
+        }
+        return nullptr;
+    };
+
+    // New words are in the video at once; the automatic edit may still move the card.
+    REQUIRE(t.session.setTextCardWords(0, "ONE, CHANGED"));
+    REQUIRE(find(0));
+    CHECK(find(0)->text == "ONE, CHANGED");
+    CHECK_FALSE(find(0)->locked);
+    CHECK_FALSE(t.session.setTextCardWords(0, ""));  // half way through typing: the old words stay
+    CHECK(find(0)->text == "ONE, CHANGED");
+    CHECK_FALSE(t.session.setTextCardWords(1, "NOT THERE"));
+
+    // Added ones go in, clear of the others, and can be changed like any text.
+    REQUIRE(t.session.placeTextCard(1, "TWO") == EditSession::textCardId(1));
+    CHECK(t.session.placeTextCard(1, "TWO AGAIN").empty());
+    REQUIRE_FALSE(t.session.placeTextCard(2, "THREE", false).empty());
+    CHECK(find(1)->locked);
+    CHECK_FALSE(find(2)->locked);  // the next automatic edit places this one itself
+    const std::int64_t body = t.session.cut().bodyFrames();
+    for (std::size_t i = 0; i < 3; ++i) {
+        REQUIRE(find(i));
+        CHECK(find(i)->endFrame() <= body);
+        for (std::size_t k = 0; k < i; ++k) {
+            const bool together = find(i)->timelineFrame < find(k)->endFrame() && find(k)->timelineFrame < find(i)->endFrame();
+            CHECK((!together || find(i)->anchor != find(k)->anchor));
+        }
+    }
+    Overlay moved = *find(1);
+    moved.anchor = Anchor::TopRight;
+    moved.scale = 1.4;
+    REQUIRE(t.session.updateOverlay(moved));
+    CHECK(find(1)->scale == 1.4);
+
+    // Taking the first out moves the others up; one step to undo.
+    REQUIRE(t.session.removeTextCard(0));
+    CHECK(find(0)->text == "TWO");
+    CHECK(find(0)->scale == 1.4);
+    CHECK(find(1)->text == "THREE");
+    CHECK_FALSE(find(2));
+    t.session.undo();
+    REQUIRE(find(2));
+    CHECK(find(2)->text == "THREE");
+}
+
+TEST_CASE("texts added at one moment do not lie on top of each other", "[edit][textcards]") {
+    Three t;
+    REQUIRE_FALSE(t.session.addTextOverlay("FIRST", 10, 40).empty());
+    REQUIRE_FALSE(t.session.addTextOverlay("SECOND", 10, 40).empty());
+    REQUIRE_FALSE(t.session.addTextOverlay("THIRD", 30, 40).empty());
+    REQUIRE_FALSE(t.session.addTextOverlay("LATER", 90, 10).empty());
+    const auto& texts = t.session.cut().overlays;
+    REQUIRE(texts.size() == 4);
+    CHECK(texts[0].anchor == Anchor::Bottom);
+    CHECK(texts[1].anchor == Anchor::Top);
+    CHECK(texts[2].anchor == Anchor::Center);
+    CHECK(texts[3].anchor == Anchor::Bottom);
+}

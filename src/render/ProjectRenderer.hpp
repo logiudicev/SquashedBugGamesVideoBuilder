@@ -83,6 +83,12 @@ public:
     /// Draws a frame for showing in the interface in the current GPU frame,
     /// without reading it back. `flipped`: see Compositor::endLive.
     [[nodiscard]] std::string drawFrameLive(std::int64_t frame, bgfx::TextureHandle& texture, bool& flipped);
+    /// A text of the user's on the last frame drawn, and where: 0 to 1 across and down.
+    struct ShownText {
+        std::string id;
+        float left = 0, top = 0, right = 0, bottom = 0;
+    };
+    [[nodiscard]] const std::vector<ShownText>& shownTexts() const;
     /// Interleaved 48 kHz stereo for one frame's worth of time. Frames may be
     /// asked for in any order; consecutive frames continue seamlessly.
     [[nodiscard]] std::string mixAudio(std::int64_t frame, std::vector<float>& out);

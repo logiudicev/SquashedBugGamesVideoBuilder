@@ -1482,3 +1482,32 @@ TEST_CASE("with no limit the edit is as long as the footage lasts", "[autoedit][
     s.options.bodySeconds = 1000.0;
     CHECK(static_cast<double>(autoEdit(s.sources, s.options).cut.bodyFrames()) / 60.0 <= seconds + 1.0);
 }
+
+TEST_CASE("a card in the way of the user's own text moves on instead of being left out", "[autoedit][callouts][textcards]") {
+    Setup setup(6, 120.0);
+    setup.options.callouts = {"ONE", "", "THREE"};
+    const AutoEditResult first = autoEdit(setup.sources, setup.options);
+    REQUIRE(first.error.empty());
+    const auto find = [](const Cut& cut, const std::string& id) -> const Overlay* {
+        for (const Overlay& o : cut.overlays) {
+            if (o.id == id) return &o;
+        }
+        return nullptr;
+    };
+    REQUIRE(find(first.cut, "callout1"));
+    CHECK_FALSE(find(first.cut, "callout2"));  // no words, no card
+    const Overlay* third = find(first.cut, "callout3");
+    REQUIRE(third);
+    // A text of the user's lies right where the third card was.
+    Cut kept = first.cut;
+    Overlay own = *third;
+    own.id = "text1";
+    own.locked = true;
+    kept.overlays = {own};
+    setup.options.keepLockedFrom = &kept;
+    const AutoEditResult second = autoEdit(setup.sources, setup.options);
+    REQUIRE(second.error.empty());
+    const Overlay* moved = find(second.cut, "callout3");
+    REQUIRE(moved);
+    CHECK((moved->timelineFrame >= own.endFrame() || moved->endFrame() <= own.timelineFrame));
+}

@@ -686,6 +686,9 @@ On the simple screen the same settings are behind two buttons:
   shown between shots, and the end card (on or off, how long it holds, the call
   to action, key art, your own background picture, legal line). **Show in
   preview** jumps to the card being changed.
+  **Edit** beside a text card changes when it shows, for how long, where, how
+  big and how it arrives. Texts you added on the timeline are listed under the
+  cards, and clicking a text in the preview opens it.
 - **Look and sound...**: everything in the Brand tab, including **Backgrounds**
   (pictures behind the end card and the studio card) and **Stock sounds** (your
   own whooshes, impacts and risers, used by every project).
