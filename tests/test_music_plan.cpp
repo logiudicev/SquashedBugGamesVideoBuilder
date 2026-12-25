@@ -178,3 +178,30 @@ TEST_CASE("slow and fast songs keep a pace of their own, whichever comes first",
         }
     }
 }
+
+TEST_CASE("in a video longer than all the songs, they come round again whole, without their silent endings", "[music][length]") {
+    // Three songs of about four minutes that fade out and end in silence.
+    std::vector<SongBeats> songs;
+    for (const double bpm : {140.0, 120.0, 150.0}) {
+        SongBeats song;
+        song.length = Time::fromSeconds(240);
+        song.beats = analysis::regularGrid(bpm, Time::fromSecondsRounded(0.5), song.length);
+        song.beats.energy.assign(song.beats.beats.size(), 0.7f);
+        for (std::size_t i = 0; i < song.beats.beats.size(); ++i) {
+            if (song.beats.beats[i] >= Time::fromSeconds(228)) song.beats.energy[i] = 0.02f;
+        }
+        songs.push_back(song);
+    }
+    const Time video = Time::fromSeconds(3600);
+    for (const double each : {0.0, 45.0}) {
+        INFO("each " << each);
+        const JoinedMusic joined = mixMusic(songs, Time::fromSecondsRounded(0.5), video, Time::fromSecondsRounded(each));
+        REQUIRE(joined.length >= video);
+        for (std::size_t i = 0; i < joined.pieces.size(); ++i) {
+            const MusicPiece& piece = joined.pieces[i];
+            INFO("piece " << i << ": song " << piece.track << " from " << piece.sourceIn.seconds() << " for " << piece.length.seconds() << " s");
+            CHECK((piece.sourceIn + piece.length).seconds() <= 230.0);  // never into the silence
+            if (i + 1 < joined.pieces.size()) CHECK(piece.length.seconds() >= (each > 0.0 ? 30.0 : 180.0));
+        }
+    }
+}
