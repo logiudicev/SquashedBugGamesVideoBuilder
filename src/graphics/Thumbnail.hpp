@@ -38,6 +38,38 @@ struct ThumbnailShot {
     float focusX = 0.5f, focusY = 0.55f;
 };
 
+/// What was changed by hand on one thumbnail, as steps away from the automatic
+/// layout: distances are in widths and heights of the thumbnail.
+struct ThumbnailEdit {
+    struct Shift {
+        float x = 0, y = 0;
+        bool operator==(const Shift&) const = default;
+    };
+    Shift picture[2];                    ///< Of each frame behind it ("Two moments" has two).
+    float zoom[2] = {1.0f, 1.0f};        ///< 0.5 to 4, of each frame.
+    Shift words;
+    float wordsSize = 1.0f;              ///< 0.3 to 2.5
+    Shift circle;                        ///< The red circle, or the large one of the magnifier.
+    float circleSize = 1.0f;             ///< 0.3 to 2.5
+    Shift spot;                          ///< What the magnifier looks at.
+    float spotSize = 1.0f;               ///< 0.3 to 2.5; smaller magnifies more.
+    Shift arrow;                         ///< The arrow's tail; its tip stays at the circle.
+    bool showArrow = true, showCircle = true;
+    float brightness = 0.0f;             ///< -1 to 1: half to twice as bright.
+    float color = 1.0f;                  ///< 0 (gray) to 2.
+    bool operator==(const ThumbnailEdit&) const = default;
+};
+
+/// Where the parts of a drawn thumbnail that can be taken hold of are, 0 to 1.
+struct ThumbnailHandles {
+    struct Part {
+        bool shown = false;
+        float x = 0, y = 0;                    ///< Its middle.
+        float halfWidth = 0, halfHeight = 0;
+    };
+    Part words, circle, spot, arrow;
+};
+
 /// Where the movement between two frames a few apart is, looked for near
 /// `nearX` (below 0: anywhere). The picture's middle when nothing moves.
 /// Returns how much moves there, 0 to 1: a blow landing against two men circling.
@@ -62,6 +94,6 @@ double findFocus(const media::Image& before, const media::Image& after, float ne
 /// `words`: what stands on it, or nothing. TwoMoments needs two shots, the
 /// others use the first. Returns an empty image and sets `error` on failure.
 [[nodiscard]] media::Image composeThumbnail(ThumbnailDesign design, std::span<const ThumbnailShot> shots, const std::string& words,
-                                            const BrandConfig& brand, int width, int height, std::string& error);
+                                            const BrandConfig& brand, int width, int height, std::string& error, const ThumbnailEdit& edit = {}, ThumbnailHandles* handles = nullptr);
 
 }  // namespace tbr::graphics

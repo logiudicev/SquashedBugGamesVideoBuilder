@@ -6,6 +6,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstdlib>
+#include <fstream>
 #include <set>
 
 using namespace tbr;
@@ -97,6 +98,90 @@ TEST_CASE("a video of one shot, a chosen frame and a later set all make thumbnai
     CHECK(makeThumbnails(s.project, s.brand, options).files.size() == 7);
     options.frame = 19;
     CHECK(makeThumbnails(s.project, s.brand, options).files.size() == 7);
+}
+
+TEST_CASE("another set of a short video is made of other moments", "[thumbnail]") {
+    // Two shots only: once, every set of such a video was the same.
+    Studio s(2);
+    ThumbnailOptions options;
+    options.places = {"square"};
+    std::set<std::vector<std::uint8_t>> closeUps;
+    std::set<std::vector<std::int64_t>> used;
+    for (int set = 0; set < 3; ++set) {
+        options.set = set;
+        options.folder = s.dir / ("set" + std::to_string(set));
+        const ThumbnailSet made = makeThumbnails(s.project, s.brand, options);
+        INFO(made.error);
+        REQUIRE(made.files.size() == 7);
+        std::string error;
+        closeUps.insert(media::loadImage(made.files[1].file, error).pixels);
+        const ThumbnailAlbum album = loadThumbnailAlbum(options.folder, error);
+        REQUIRE(error.empty());
+        CHECK(album.set == set);
+        std::vector<std::int64_t> frames;
+        for (const ThumbnailPicture& picture : album.pictures) {
+            if (picture.design != "box-art") frames.push_back(album.moments.at(static_cast<std::size_t>(picture.moment[0])).frame);
+        }
+        used.insert(frames);
+    }
+    CHECK(closeUps.size() == 3);
+    CHECK(used.size() == 3);
+}
+
+TEST_CASE("a set keeps its moments, and what is changed on a picture is saved and drawn again", "[thumbnail]") {
+    Studio s(2);
+    ThumbnailOptions options;
+    options.places = {"square"};
+    options.folder = s.dir / "set";
+    REQUIRE(makeThumbnails(s.project, s.brand, options).error.empty());
+    std::string error;
+    ThumbnailAlbum album = loadThumbnailAlbum(options.folder, error);
+    REQUIRE(error.empty());
+    REQUIRE(album.pictures.size() == 7);
+    CHECK(album.moments.size() >= 2);
+    for (const ThumbnailMoment& moment : album.moments) CHECK(fs::exists(moment.file));
+    ThumbnailPicture* circle = nullptr;
+    for (ThumbnailPicture& picture : album.pictures) {
+        if (picture.design == "clickbait-circle") circle = &picture;
+    }
+    REQUIRE(circle);
+    const auto pixels = [&] { return media::loadImage(circle->file, error).pixels; };
+    const auto automatic = pixels();
+    circle->edit.circle = {-0.2f, 0.1f};
+    circle->edit.zoom[0] = 1.5f;
+    circle->edit.showArrow = false;
+    circle->words = "MY OWN\nWORDS";
+    circle->ownWords = true;
+    circle->moment[0] = 1;
+    REQUIRE(redrawThumbnail(album, *circle, s.brand).empty());
+    CHECK(pixels() != automatic);
+    REQUIRE(saveThumbnailAlbum(album).empty());
+
+    const ThumbnailAlbum again = loadThumbnailAlbum(options.folder, error);
+    REQUIRE(again.pictures.size() == 7);
+    for (std::size_t i = 0; i < 7; ++i) {
+        CHECK(again.pictures[i].file == album.pictures[i].file);
+        CHECK(again.pictures[i].edit == album.pictures[i].edit);
+        CHECK(again.pictures[i].words == album.pictures[i].words);
+        CHECK(again.pictures[i].ownWords == album.pictures[i].ownWords);
+        CHECK(again.pictures[i].moment[0] == album.pictures[i].moment[0]);
+        CHECK(again.pictures[i].moment[1] == album.pictures[i].moment[1]);
+    }
+
+    // A list somebody broke, or one that points out of its folder, does no harm.
+    const auto write = [&](const std::string& text) { std::ofstream(options.folder / "thumbnails.json", std::ios::binary) << text; };
+    write("{ not json");
+    CHECK(loadThumbnailAlbum(options.folder, error).pictures.empty());
+    CHECK_FALSE(error.empty());
+    write(R"({"moments":[{"file":"../../secret.jpg","x":9}],"pictures":[{"file":"../out.jpg","place":"square","design":"big-hit"},
+        {"file":"a.jpg","place":"square","design":"nonsense"},{"file":"b.jpg","place":"square","design":"big-hit","moments":[99,"x"],"edit":{"zoom":1e9,"words_x":"no"}}]})");
+    const ThumbnailAlbum odd = loadThumbnailAlbum(options.folder, error);
+    CHECK(error.empty());
+    REQUIRE(odd.pictures.size() == 1);
+    CHECK(odd.pictures[0].moment[0] == 0);
+    CHECK(odd.pictures[0].edit.zoom[0] == 4.0f);
+    CHECK(odd.moments.at(0).file.empty());
+    CHECK_FALSE(redrawThumbnail(odd, odd.pictures[0], s.brand).empty());
 }
 
 TEST_CASE("the words typed for the project are on its thumbnails", "[thumbnail]") {

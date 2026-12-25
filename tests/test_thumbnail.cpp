@@ -212,6 +212,142 @@ TEST_CASE("the clickbait ones point at the fighter, and every set has other word
     CHECK_FALSE(clickbaitWords(-3).empty());
 }
 
+TEST_CASE("each part of a thumbnail goes where it is dragged, and nothing else moves", "[thumbnail][edit]") {
+    const BrandConfig brand = shippedBrand();
+    for (const auto& [width, height] : {std::pair{640, 360}, std::pair{270, 480}, std::pair{360, 360}}) {
+        for (const ThumbnailDesign design : kThumbnailDesigns) {
+            CAPTURE(thumbnailDesignId(design), width, height);
+            const std::vector<ThumbnailShot> shots{{scene(1280, 720, 0.6), 0.6f, 0.6f}, {scene(1280, 720, 0.3), 0.3f, 0.6f}};
+            const auto draw = [&, w = width, h = height](const ThumbnailEdit& edit, ThumbnailHandles& handles) {
+                std::string error;
+                const media::Image image = composeThumbnail(design, shots, "OH NO", brand, w, h, error, edit, &handles);
+                REQUIRE(error.empty());
+                return image;
+            };
+            using Part = ThumbnailHandles::Part;
+            const auto same = [](const Part& a, const Part& b) {
+                return a.shown == b.shown && std::fabs(a.x - b.x) < 1e-4f && std::fabs(a.y - b.y) < 1e-4f && std::fabs(a.halfWidth - b.halfWidth) < 1e-4f;
+            };
+            const auto moved = [](const Part& a, const Part& b) { return std::fabs(a.x + 0.05f - b.x) < 1e-4f && std::fabs(a.y - 0.04f - b.y) < 1e-4f; };
+            ThumbnailHandles before, after;
+            const media::Image plain = draw({}, before);
+            CHECK(before.words.shown == (design != ThumbnailDesign::CloseUp));
+            CHECK(before.circle.shown == (design == ThumbnailDesign::ClickbaitCircle || design == ThumbnailDesign::ClickbaitZoom));
+            CHECK(before.spot.shown == (design == ThumbnailDesign::ClickbaitZoom));
+            CHECK(before.arrow.shown == (design == ThumbnailDesign::ClickbaitCircle));
+
+            struct Handle {
+                ThumbnailEdit::Shift ThumbnailEdit::* shift;
+                Part ThumbnailHandles::* part;
+            };
+            const Handle handles[] = {{&ThumbnailEdit::words, &ThumbnailHandles::words}, {&ThumbnailEdit::circle, &ThumbnailHandles::circle},
+                                      {&ThumbnailEdit::spot, &ThumbnailHandles::spot}, {&ThumbnailEdit::arrow, &ThumbnailHandles::arrow}};
+            for (const Handle& handle : handles) {
+                if (!(before.*handle.part).shown) continue;
+                ThumbnailEdit edit;
+                edit.*handle.shift = {0.05f, -0.04f};
+                CHECK(draw(edit, after).pixels != plain.pixels);
+                for (const Handle& other : handles) {
+                    if (&other == &handle) CHECK(moved(before.*other.part, after.*other.part));
+                    else CHECK(same(before.*other.part, after.*other.part));
+                }
+            }
+            // The picture under them, and its light, move none of them either.
+            for (int kind = 0; kind < 4; ++kind) {
+                ThumbnailEdit edit;
+                if (kind == 0) edit.zoom[0] = 1.8f;
+                if (kind == 1) edit.zoom[0] = 1.8f, edit.picture[0] = {0.1f, 0.0f};
+                if (kind == 2) edit.brightness = -0.5f;
+                if (kind == 3) edit.color = 0.2f;
+                CAPTURE(kind);
+                CHECK(draw(edit, after).pixels != plain.pixels);
+                CHECK((same(before.words, after.words) && same(before.circle, after.circle) && same(before.spot, after.spot) && same(before.arrow, after.arrow)));
+            }
+        }
+    }
+}
+
+TEST_CASE("dragging the picture to the right takes the fighter to the right", "[thumbnail][edit]") {
+    const BrandConfig brand = shippedBrand();
+    const std::vector<ThumbnailShot> shots{{scene(1280, 720, 0.5), 0.5f, 0.6f}};
+    const auto across = [&](float zoom, float x) {
+        ThumbnailEdit edit;
+        edit.zoom[0] = zoom, edit.picture[0].x = x;
+        std::string error;
+        return fighterAcross(composeThumbnail(ThumbnailDesign::CloseUp, shots, "", brand, 640, 360, error, edit), 0, 360);
+    };
+    CHECK(std::fabs(across(1.0f, 0.0f) - 0.5) < 0.03);
+    CHECK(std::fabs(across(1.0f, 0.2f) - 0.7) < 0.03);
+    CHECK(std::fabs(across(1.0f, -0.2f) - 0.3) < 0.03);
+    // The health bar stays out however far it is dragged.
+    for (const float y : {-4.0f, 0.3f, 4.0f}) {
+        ThumbnailEdit edit;
+        edit.picture[0] = {4.0f, y};
+        std::string error;
+        CHECK_FALSE(hasHud(composeThumbnail(ThumbnailDesign::CloseUp, shots, "", brand, 640, 360, error, edit)));
+    }
+}
+
+TEST_CASE("the circle and its arrow can be taken away, and the magnifier shows what is under the small circle", "[thumbnail][edit]") {
+    const BrandConfig brand = shippedBrand();
+    const std::vector<ThumbnailShot> shots{{scene(1280, 720, 0.7, false), 0.7f, 0.6f}};
+    std::string error;
+    const auto red = [](const media::Image& image) {
+        int n = 0;
+        for (int y = 0; y < image.height; ++y) {
+            for (int x = 0; x < image.width; ++x) n += image.at(x, y)[0] > 230 && image.at(x, y)[1] < 60 && image.at(x, y)[2] < 60;
+        }
+        return n;
+    };
+    ThumbnailEdit edit;
+    const int both = red(composeThumbnail(ThumbnailDesign::ClickbaitCircle, shots, "OH NO", brand, 640, 360, error, edit));
+    edit.showArrow = false;
+    const int circle = red(composeThumbnail(ThumbnailDesign::ClickbaitCircle, shots, "OH NO", brand, 640, 360, error, edit));
+    edit.showCircle = false;
+    const int none = red(composeThumbnail(ThumbnailDesign::ClickbaitCircle, shots, "OH NO", brand, 640, 360, error, edit));
+    CHECK(both > circle + 300);
+    CHECK(circle > none + 300);
+    CHECK(none < 30);
+
+    // Blue checks inside the large circle while the small one is on the fighter; gray street when it is not.
+    const auto blue = [&](const ThumbnailEdit& with) {
+        ThumbnailHandles handles;
+        const media::Image image = composeThumbnail(ThumbnailDesign::ClickbaitZoom, shots, "", brand, 640, 360, error, with, &handles);
+        int n = 0, all = 0;
+        for (int y = 0; y < 360; ++y) {
+            for (int x = 0; x < 640; ++x) {
+                if (std::hypot(static_cast<float>(x) - handles.circle.x * 640, static_cast<float>(y) - handles.circle.y * 360) > handles.circle.halfHeight * 360 * 0.8f) continue;
+                const std::uint8_t* p = image.at(x, y);
+                all += 1, n += p[2] > p[0] + 40;
+            }
+        }
+        return static_cast<double>(n) / all;
+    };
+    ThumbnailEdit zoom;
+    CHECK(blue(zoom) > 0.3);
+    zoom.spot = {-0.25f, 0.0f};
+    CHECK(blue(zoom) < 0.05);
+}
+
+TEST_CASE("no edit, however wild, breaks a thumbnail", "[thumbnail][edit]") {
+    const BrandConfig brand = shippedBrand();
+    const std::vector<ThumbnailShot> shots{{scene(640, 360, 0.6), 0.6f, 0.6f}, {scene(640, 360, 0.3), 0.3f, 0.6f}};
+    for (const ThumbnailDesign design : kThumbnailDesigns) {
+        for (const float far : {-1.0f, 1.0f, 40.0f}) {
+            for (const float size : {0.0f, 0.3f, 2.5f, 90.0f}) {
+                ThumbnailEdit edit;
+                edit.picture[0] = edit.picture[1] = edit.words = edit.circle = edit.spot = edit.arrow = {far, -far};
+                edit.zoom[0] = edit.zoom[1] = edit.wordsSize = edit.circleSize = edit.spotSize = size;
+                edit.brightness = far, edit.color = size;
+                CAPTURE(thumbnailDesignId(design), far, size);
+                std::string error;
+                CHECK(composeThumbnail(design, shots, "OH NO", brand, 320, 180, error, edit).width == 320);
+                CHECK(error.empty());
+            }
+        }
+    }
+}
+
 TEST_CASE("only callouts short enough to read go on a thumbnail", "[thumbnail]") {
     CHECK(thumbnailWords("BRUTAL 2.5D COMBAT") == "BRUTAL 2.5D COMBAT");
     CHECK(thumbnailWords("LOCAL CO-OP FOR UP TO FOUR PLAYERS").empty());

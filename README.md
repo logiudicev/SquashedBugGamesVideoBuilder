@@ -607,8 +607,14 @@ words inside the part a profile page shows), for an Instagram post (1080 x 1350)
 - **Words** and **Clickbait words** are saved with the project. Left empty, they come from your
   callouts and from the program's own lines.
 - **Other moments** makes another set from the next best frames; **From the frame in the preview**
-  uses the one you paused on. Earlier sets stay in their folders.
+  uses the one you paused on. Earlier sets stay in their folders, and the arrows go back to them.
 - The strips along the top and bottom, where games keep health bars and scores, are cropped away.
+
+**Click a picture to change it.** Drag the circles, the arrow, the words or the picture behind them,
+and scroll over any of them to change its size. On the right are the words of that picture alone, zoom,
+brightness and color; below are other moments to use instead. The file is saved as you go. A set's
+`thumbnails.json` and `moments` folder are what makes this possible: without them its pictures can
+only be looked at. (The box art is changed in the Brand tab.)
 
 **Save this frame** next to the Export button writes the frame under the playhead as a full-size
 PNG, for posters and store pages.

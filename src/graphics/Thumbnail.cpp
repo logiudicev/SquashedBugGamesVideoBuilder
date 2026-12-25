@@ -132,17 +132,19 @@ Crop cropAround(const ThumbnailShot& shot, int width, int height, float zoom, fl
 /// small picture needs (footage that has them already is left as it is), with
 /// all but the subject pushed back: softer, darker, tinted at the edges.
 /// Returns where the subject came to be, 0 to 1.
-Image developed(const ThumbnailShot& shot, const Crop& crop, int width, int height, const BrandConfig& brand, float pushBack, float& subjectX, float& subjectY) {
+Image developed(const ThumbnailShot& shot, const Crop& crop, int width, int height, const BrandConfig& brand, float pushBack, float& subjectX, float& subjectY, const ThumbnailEdit& edit = {}) {
+    const float exposure = std::exp2(std::clamp(edit.brightness, -1.0f, 1.0f)), saturation = std::clamp(edit.color, 0.0f, 2.0f);
     Image out = resampled(shot.picture, crop.left, crop.top, crop.width, crop.height, width, height);
     subjectX = (shot.focusX * static_cast<float>(shot.picture.width) - crop.left) / crop.width;
     subjectY = (shot.focusY * static_cast<float>(shot.picture.height) - crop.top) / crop.height;
-    // Levels, measured around the subject.
+    // Levels, measured around the subject (or as near to it as the picture comes).
+    const float levelX = std::clamp(subjectX, 0.0f, 1.0f), levelY = std::clamp(subjectY, 0.0f, 1.0f);
     double colorful = 0;
     std::array<int, 256> histogram{};
     int counted = 0;
     for (int y = 0; y < height; y += 3) {
         for (int x = 0; x < width; x += 3) {
-            const float dx = static_cast<float>(x) / static_cast<float>(width) - subjectX, dy = static_cast<float>(y) / static_cast<float>(height) - subjectY;
+            const float dx = static_cast<float>(x) / static_cast<float>(width) - levelX, dy = static_cast<float>(y) / static_cast<float>(height) - levelY;
             if (dx * dx + dy * dy > 0.16f) continue;
             const Rgb c = pixel(out, x, y);
             ++histogram[static_cast<std::size_t>(std::clamp(luma(c), 0.0f, 255.0f))];
@@ -191,7 +193,12 @@ Image developed(const ThumbnailShot& shot, const Crop& crop, int width, int heig
             c = {gray + (c.r - gray) * color, gray + (c.g - gray) * color, gray + (c.b - gray) * color};
             const float shade = 1.0f - 0.62f * away;
             c = {c.r * shade, c.g * shade, c.b * shade};
-            put(out, x, y, mix(c, {edge.r * 0.35f, edge.g * 0.35f, edge.b * 0.35f}, away * 0.22f));
+            c = mix(c, {edge.r * 0.35f, edge.g * 0.35f, edge.b * 0.35f}, away * 0.22f);
+            if (exposure != 1.0f || saturation != 1.0f) {
+                const float l = luma(c);
+                c = {(l + (c.r - l) * saturation) * exposure, (l + (c.g - l) * saturation) * exposure, (l + (c.b - l) * saturation) * exposure};
+            }
+            put(out, x, y, c);
         }
     });
     return out;
@@ -534,7 +541,7 @@ std::string thumbnailWords(const std::string& line, int most) {
 }
 
 Image composeThumbnail(ThumbnailDesign design, std::span<const ThumbnailShot> shots, const std::string& words, const BrandConfig& brand,
-                       int width, int height, std::string& error) {
+                       int width, int height, std::string& error, const ThumbnailEdit& edit, ThumbnailHandles* handles) {
     error.clear();
     const std::size_t needed = design == ThumbnailDesign::TwoMoments ? 2 : 1;
     if (width < 64 || height < 64 || width > 8192 || height > 8192) {
@@ -551,6 +558,51 @@ Image composeThumbnail(ThumbnailDesign design, std::span<const ThumbnailShot> sh
     float subjectX = 0.5f, subjectY = 0.5f;
     // A tall cover's outer eighths are cut off where profiles show it at 3:4,
     // and the app's own signs lie over its lowest part.
+    // Laid out as if nothing had been moved, so that moving one part never makes
+    // another jump: only the picture itself is taken from the moved place.
+    Crop shown;
+    const auto view = [&](std::size_t which, int across, int down, float zoom, float atX, float atY, float pushBack, float& x, float& y) {
+        const ThumbnailShot& from = shots[which];
+        const auto pw = static_cast<float>(from.picture.width), ph = static_cast<float>(from.picture.height);
+        shown = cropAround(from, across, down, zoom, atX, atY);
+        x = (from.focusX * pw - shown.left) / shown.width;
+        y = (from.focusY * ph - shown.top) / shown.height;
+        const float closer = std::clamp(edit.zoom[which], 0.5f, 4.0f);
+        const ThumbnailEdit::Shift moved = edit.picture[which];
+        if (closer != 1.0f || moved != ThumbnailEdit::Shift{}) {
+            const float shape = static_cast<float>(across) / static_cast<float>(down);
+            const float middleX = shown.left + shown.width * 0.5f, middleY = shown.top + shown.height * 0.5f;
+            shown.width = std::min({shown.width / closer, pw, ph * shape});
+            shown.height = shown.width / shape;
+            shown.left = std::clamp(middleX - shown.width * (0.5f + moved.x), 0.0f, pw - shown.width);
+            // Out of the game's own signs along the edges, unless it is zoomed out so far that they must show.
+            const bool clear = shown.height <= ph * (1.0f - kTopStrip - kBottomStrip) + 0.5f;
+            const float highest = clear ? ph * kTopStrip : 0.0f, lowest = clear ? ph * (1.0f - kBottomStrip) : ph;
+            shown.top = std::clamp(middleY - shown.height * (0.5f + moved.y), highest, std::max(highest, lowest - shown.height));
+        }
+        float ignoreX = 0, ignoreY = 0;
+        return developed(from, shown, across, down, brand, pushBack, ignoreX, ignoreY, edit);
+    };
+    ThumbnailHandles parts;
+    const auto part = [&](float x, float y, float halfWidth, float halfHeight) { return ThumbnailHandles::Part{true, x / w, y / h, halfWidth / w, halfHeight / h}; };
+    const auto done = [&](Image image) {
+        if (handles) *handles = parts;
+        return image;
+    };
+    const float larger = std::clamp(edit.wordsSize, 0.3f, 2.5f);
+    const auto block = [&](float across, float down, std::size_t lines) { return stacked(rasterizer, words, brand, across * larger, down * larger, lines, error); };
+    // The shade under the words stays behind when they are moved well away from it.
+    const float shaded = 1.0f - smooth(0.05f, 0.25f, std::hypot(edit.words.x, edit.words.y));
+    const auto placeWords = [&](Image& image, const Block& text, float x, float y, float align) {
+        x += edit.words.x * w, y += edit.words.y * h;
+        drawBlock(image, text, x, y, align, brand);
+        parts.words = part(x + text.width * 0.5f, y + text.height * 0.5f, text.width * 0.5f, text.height * 0.5f);
+    };
+    const auto tiltWords = [&](Image& image, const Block& text, Point middle, float degrees) {
+        middle.x += edit.words.x * w, middle.y += edit.words.y * h;
+        drawTilted(image, text, middle, degrees);
+        parts.words = part(middle.x, middle.y, text.width * 0.5f, text.height * 0.5f);
+    };
     const float topEdge = tall ? h * 0.15f : h * 0.07f, bottomEdge = tall ? h * 0.80f : h * 0.93f;
 
     if (design == ThumbnailDesign::TwoMoments) {
@@ -561,8 +613,8 @@ Image composeThumbnail(ThumbnailDesign design, std::span<const ThumbnailShot> sh
             // One above the other, each filling a little over half.
             const int half = static_cast<int>(h * 0.58f);
             out = Image(width, height);
-            const Image upperShot = developed(shots[0], cropAround(shots[0], width, half, 1.25f, 0.5f, 0.55f), width, half, brand, 0.6f, ignoreX, ignoreY);
-            const Image lowerShot = developed(shots[1], cropAround(shots[1], width, half, 1.25f, 0.5f, 0.55f), width, half, brand, 0.6f, ignoreX, ignoreY);
+            const Image upperShot = view(0, width, half, 1.25f, 0.5f, 0.55f, 0.6f, ignoreX, ignoreY);
+            const Image lowerShot = view(1, width, half, 1.25f, 0.5f, 0.55f, 0.6f, ignoreX, ignoreY);
             const int from = height - half;
             for (int y = 0; y < height; ++y) {
                 for (int x = 0; x < width; ++x) {
@@ -572,8 +624,8 @@ Image composeThumbnail(ThumbnailDesign design, std::span<const ThumbnailShot> sh
                 }
             }
         } else {
-            out = developed(shots[0], cropAround(shots[0], width, height, zoom, 0.25f, 0.56f), width, height, brand, 0.6f, ignoreX, ignoreY);
-            other = developed(shots[1], cropAround(shots[1], width, height, zoom, 0.75f, 0.56f), width, height, brand, 0.6f, ignoreX, ignoreY);
+            out = view(0, width, height, zoom, 0.25f, 0.56f, 0.6f, ignoreX, ignoreY);
+            other = view(1, width, height, zoom, 0.75f, 0.56f, 0.6f, ignoreX, ignoreY);
             for (int y = 0; y < height; ++y) {
                 const float slash = w * 0.5f + (0.5f - static_cast<float>(y) / h) * w * 0.14f;
                 for (int x = static_cast<int>(std::max(0.0f, slash)); x < width; ++x) put(out, x, y, pixel(other, x, y));
@@ -593,86 +645,102 @@ Image composeThumbnail(ThumbnailDesign design, std::span<const ThumbnailShot> sh
             }
         }
         if (!words.empty()) {
-            const Block block = stacked(rasterizer, words, brand, w * (wide ? 0.62f : 0.82f), h * (tall ? 0.13f : 0.22f), 1, error);
-            if (block.lines.empty()) return {};
-            const float y = tall ? h * 0.5f - block.height / 2.0f : bottomEdge - block.height;
-            if (!tall) shadeSide(out, 0, 0, 0.88f, 0.62f, 0.55f);
-            drawBlock(out, block, (w - block.width) / 2.0f, y, 0.5f, brand);
+            const Block text = block(w * (wide ? 0.62f : 0.82f), h * (tall ? 0.13f : 0.22f), 1);
+            if (text.lines.empty()) return {};
+            const float y = tall ? h * 0.5f - text.height / 2.0f : bottomEdge - text.height;
+            if (!tall) shadeSide(out, 0, 0, 0.88f, 0.62f, 0.55f * shaded);
+            placeWords(out, text, (w - text.width) / 2.0f, y, 0.5f);
         }
-        return out;
+        return done(std::move(out));
     }
 
     const ThumbnailShot& shot = shots[0];
     if (design == ThumbnailDesign::CloseUp) {
-        return developed(shot, cropAround(shot, width, height, wide ? 2.2f : 1.3f, 0.5f, 0.52f), width, height, brand, 0.75f, subjectX, subjectY);
+        return done(view(0, width, height, wide ? 2.2f : 1.3f, 0.5f, 0.52f, 0.75f, subjectX, subjectY));
     }
     if (design == ThumbnailDesign::BigHit) {
         if (!wide) {
             // Words above, the blow under them.
-            Image out = developed(shot, cropAround(shot, width, height, tall ? 1.12f : 1.3f, 0.5f, 0.62f), width, height, brand, 0.8f, subjectX, subjectY);
-            const Block block = stacked(rasterizer, words, brand, w * 0.86f, h * (tall ? 0.24f : 0.32f), 3, error);
-            if (!words.empty() && block.lines.empty()) return {};
+            Image out = view(0, width, height, tall ? 1.12f : 1.3f, 0.5f, 0.62f, 0.8f, subjectX, subjectY);
+            const Block text = block(w * 0.86f, h * (tall ? 0.24f : 0.32f), 3);
+            if (!words.empty() && text.lines.empty()) return {};
             if (!words.empty()) {
-                shadeSide(out, 0, 0, 0.0f, tall ? 0.52f : 0.5f, 0.6f);
-                drawBlock(out, block, (w - block.width) / 2.0f, topEdge, 0.5f, brand);
+                shadeSide(out, 0, 0, 0.0f, tall ? 0.52f : 0.5f, 0.6f * shaded);
+                placeWords(out, text, (w - text.width) / 2.0f, topEdge, 0.5f);
             }
-            return out;
+            return done(std::move(out));
         }
         // On whichever side leaves the picture the most room beyond the subject.
         const bool subjectRight = shot.focusX >= 0.5f;
-        Image out = developed(shot, cropAround(shot, width, height, 1.75f, words.empty() ? 0.5f : subjectRight ? 0.70f : 0.30f, 0.54f), width, height, brand, 0.85f, subjectX, subjectY);
-        if (words.empty()) return out;
-        const Block block = stacked(rasterizer, words, brand, w * 0.42f, h * 0.72f, 3, error);
-        if (block.lines.empty()) return {};
+        Image out = view(0, width, height, 1.75f, words.empty() ? 0.5f : subjectRight ? 0.70f : 0.30f, 0.54f, 0.85f, subjectX, subjectY);
+        if (words.empty()) return done(std::move(out));
+        const Block text = block(w * 0.42f, h * 0.72f, 3);
+        if (text.lines.empty()) return {};
         const bool wordsLeft = subjectX >= 0.5f;
-        if (wordsLeft) shadeSide(out, 0.30f, 0.62f, 0, 0, 0.62f);
-        else shadeSide(out, 0.70f, 0.38f, 0, 0, 0.62f);
+        if (wordsLeft) shadeSide(out, 0.30f, 0.62f, 0, 0, 0.62f * shaded);
+        else shadeSide(out, 0.70f, 0.38f, 0, 0, 0.62f * shaded);
         // (The lower right corner is where the video's length is shown.)
-        const float y = wordsLeft ? (h - block.height) / 2.0f : std::min((h - block.height) / 2.0f, h * 0.84f - block.height);
-        drawBlock(out, block, wordsLeft ? w * 0.045f : w * 0.955f - block.width, std::max(y, h * 0.05f), wordsLeft ? 0.0f : 1.0f, brand);
-        return out;
+        const float y = wordsLeft ? (h - text.height) / 2.0f : std::min((h - text.height) / 2.0f, h * 0.84f - text.height);
+        placeWords(out, text, wordsLeft ? w * 0.045f : w * 0.955f - text.width, std::max(y, h * 0.05f), wordsLeft ? 0.0f : 1.0f);
+        return done(std::move(out));
     }
     if (design == ThumbnailDesign::ClickbaitCircle) {
         const float atX = !wide ? 0.5f : shot.focusX >= 0.5f ? 0.70f : 0.30f;
-        Image out = developed(shot, cropAround(shot, width, height, wide ? 1.75f : tall ? 1.1f : 1.25f, atX, 0.6f), width, height, brand, 0.6f, subjectX, subjectY);
+        Image out = view(0, width, height, wide ? 1.75f : tall ? 1.1f : 1.25f, atX, 0.6f, 0.6f, subjectX, subjectY);
         const float lift = wide ? 0.15f : tall ? 0.075f : 0.10f;  // from the middle of the action up to fists and faces
-        const float radius = h * (wide ? 0.27f : tall ? 0.15f : 0.20f), thick = std::min(w, h) * 0.034f;
-        const Point center{std::clamp(subjectX * w, radius * 0.9f, w - radius * 0.9f), std::clamp((subjectY - lift) * h, radius, h * 0.95f - radius)};
+        const float thick = std::min(w, h) * 0.034f;
+        float radius = h * (wide ? 0.27f : tall ? 0.15f : 0.20f);
+        Point center{std::clamp(subjectX * w, radius * 0.9f, w - radius * 0.9f), std::clamp((subjectY - lift) * h, radius, h * 0.95f - radius)};
         const bool wordsLeft = center.x >= w * 0.5f;
-        drawRing(out, center, radius, thick);
-        // The arrow comes from under the words, up to the circle.
+        // The arrow comes from under the words, and points at the circle wherever that is.
         const float side = wordsLeft ? -1.0f : 1.0f;
-        const Point tip = wide ? Point{center.x + side * (radius + thick * 1.1f), center.y + radius * 0.15f}
-                               : Point{center.x + side * (radius + thick) * 0.72f, center.y + (radius + thick) * 0.72f};
-        const Point tail = wide ? Point{wordsLeft ? w * 0.10f : w * 0.90f, h * 0.80f}
-                                : Point{std::clamp(center.x + side * w * 0.42f, w * 0.06f, w * 0.94f), std::min(center.y + radius + h * 0.17f, h * 0.88f)};
-        drawArrow(out, tail, tip, std::min(w, h) * (wide ? 0.085f : 0.06f));
-        if (!words.empty()) {
-            const Block block = stacked(rasterizer, words, brand, w * (wide ? 0.38f : 0.78f), h * (wide ? 0.46f : tall ? 0.20f : 0.26f), 2, error);
-            if (block.lines.empty()) return {};
-            drawTilted(out, block, {wide ? (wordsLeft ? w * 0.235f : w * 0.765f) : w * 0.5f, wide ? h * 0.35f : (tall ? topEdge : h * 0.09f) + block.height * 0.5f}, wordsLeft ? -5.0f : 5.0f);
+        Point tail = wide ? Point{wordsLeft ? w * 0.10f : w * 0.90f, h * 0.80f}
+                          : Point{std::clamp(center.x + side * w * 0.42f, w * 0.06f, w * 0.94f), std::min(center.y + radius + h * 0.17f, h * 0.88f)};
+        tail.x += edit.arrow.x * w, tail.y += edit.arrow.y * h;
+        center.x += edit.circle.x * w, center.y += edit.circle.y * h;
+        radius *= std::clamp(edit.circleSize, 0.3f, 2.5f);
+        const float shaft = std::min(w, h) * (wide ? 0.085f : 0.06f);
+        if (edit.showCircle) {
+            drawRing(out, center, radius, thick);
+            parts.circle = part(center.x, center.y, radius, radius);
         }
-        return out;
+        if (edit.showArrow) {
+            const float apart = std::max(std::hypot(tail.x - center.x, tail.y - center.y), 1.0f), gap = edit.showCircle ? radius + thick * 1.1f : 0.0f;
+            if (apart - gap > shaft) drawArrow(out, tail, {center.x + (tail.x - center.x) / apart * gap, center.y + (tail.y - center.y) / apart * gap}, shaft);
+            parts.arrow = part(tail.x, tail.y, shaft, shaft);
+        }
+        if (!words.empty()) {
+            const Block text = block(w * (wide ? 0.38f : 0.78f), h * (wide ? 0.46f : tall ? 0.20f : 0.26f), 2);
+            if (text.lines.empty()) return {};
+            tiltWords(out, text, {wide ? (wordsLeft ? w * 0.235f : w * 0.765f) : w * 0.5f, wide ? h * 0.35f : (tall ? topEdge : h * 0.09f) + text.height * 0.5f}, wordsLeft ? -5.0f : 5.0f);
+        }
+        return done(std::move(out));
     }
     if (design == ThumbnailDesign::ClickbaitZoom) {
         const bool phone = height * 2 > width * 3;
         const float atX = shot.focusX >= 0.5f ? (wide ? 0.74f : 0.80f) : (wide ? 0.26f : 0.20f);
-        Image out = developed(shot, cropAround(shot, width, height, wide ? 1.3f : 1.0f, atX, 0.68f), width, height, brand, 0.45f, subjectX, subjectY);
-        const float radius = std::min(w, h) * (wide ? 0.32f : phone ? 0.34f : 0.26f), thick = std::min(w, h) * 0.03f;
-        const Point spot{subjectX * w, (subjectY - (wide ? 0.13f : phone ? 0.06f : 0.08f)) * h};
+        Image out = view(0, width, height, wide ? 1.3f : 1.0f, atX, 0.68f, 0.45f, subjectX, subjectY);
+        const float thick = std::min(w, h) * 0.03f;
+        float radius = std::min(w, h) * (wide ? 0.32f : phone ? 0.34f : 0.26f);
+        const float small = radius * 0.42f * std::clamp(edit.spotSize, 0.3f, 2.5f);
+        Point spot{subjectX * w, (subjectY - 0.13f) * h};
         const bool loupeLeft = spot.x >= w * 0.5f;
-        const Point center{loupeLeft ? radius + thick * 1.6f : w - radius - thick * 1.6f, wide ? h * 0.60f : phone ? h * 0.44f : tall ? h * 0.52f : h * 0.56f};
-        const float small = std::min(w, h) * 0.10f;
-        // Up close, a little above the middle of the action: at faces and fists.
+        Point center{loupeLeft ? radius + thick * 1.6f : w - radius - thick * 1.6f, wide ? h * 0.60f : phone ? h * 0.44f : tall ? h * 0.52f : h * 0.56f};
+        spot.x += edit.spot.x * w, spot.y += edit.spot.y * h;
+        center.x += edit.circle.x * w, center.y += edit.circle.y * h;
+        radius *= std::clamp(edit.circleSize, 0.3f, 2.5f);
+        // The large circle holds exactly what the small one is around.
         const int size = static_cast<int>(radius * 2.0f);
-        ThumbnailShot face = shot;
-        face.focusY -= 0.10f;
+        const float scaleX = shown.width / w, scaleY = shown.height / h;
+        const Crop within{shown.left + (spot.x - small) * scaleX, shown.top + (spot.y - small) * scaleY, small * 2.0f * scaleX, small * 2.0f * scaleY};
         float ignoreX = 0, ignoreY = 0;
-        const Image close = developed(face, cropAround(face, size, size, 3.0f, 0.5f, 0.5f), size, size, brand, 0.0f, ignoreX, ignoreY);
+        const Image close = developed(shot, within, size, size, brand, 0.0f, ignoreX, ignoreY, edit);
+        parts.spot = part(spot.x, spot.y, small, small);
+        parts.circle = part(center.x, center.y, radius, radius);
         drawRing(out, spot, small, thick * 0.6f);
         // From the small circle to the large one, when there is room between them.
-        const float apart = std::hypot(center.x - spot.x, center.y - spot.y), from = small + thick, until = apart - radius - thick * 0.9f;
-        if (until - from > thick * 3.0f) {
+        const float apart = std::max(std::hypot(center.x - spot.x, center.y - spot.y), 1.0f), from = small + thick, until = apart - radius - thick * 0.9f;
+        if (edit.showArrow && until - from > thick * 3.0f) {
             const Point along{(center.x - spot.x) / apart, (center.y - spot.y) / apart};
             drawArrow(out, {spot.x + along.x * from, spot.y + along.y * from}, {spot.x + along.x * until, spot.y + along.y * until}, thick * 1.7f);
         }
@@ -685,11 +753,11 @@ Image composeThumbnail(ThumbnailDesign design, std::span<const ThumbnailShot> sh
         }
         drawRing(out, center, radius, thick);
         if (!words.empty()) {
-            const Block block = stacked(rasterizer, words, brand, w * (wide ? 0.66f : 0.80f), h * (wide ? 0.19f : tall ? 0.13f : 0.20f), 1, error);
-            if (block.lines.empty()) return {};
-            drawTilted(out, block, {w * 0.5f, (tall ? topEdge : h * 0.06f) + block.height * 0.5f}, -2.5f);
+            const Block text = block(w * (wide ? 0.66f : 0.80f), h * (wide ? 0.19f : tall ? 0.13f : 0.20f), 1);
+            if (text.lines.empty()) return {};
+            tiltWords(out, text, {w * 0.5f, (tall ? topEdge : h * 0.06f) + text.height * 0.5f}, -2.5f);
         }
-        return out;
+        return done(std::move(out));
     }
     // The whole fight, under its title (the fighters stand on the ground, in the lower half).
     Image out;
@@ -697,15 +765,15 @@ Image composeThumbnail(ThumbnailDesign design, std::span<const ThumbnailShot> sh
     if (phone) {
         // As wide a view as a tall cover allows: a band across it, on itself out of focus.
         const int band = static_cast<int>(w * 1.06f), from = static_cast<int>(h * 0.36f);
-        const Image view = developed(shot, cropAround(shot, width, band, 1.0f, 0.5f, 0.6f), width, band, brand, 0.35f, subjectX, subjectY);
-        const Image soft = softened(view);
+        const Image scene = view(0, width, band, 1.0f, 0.5f, 0.6f, 0.35f, subjectX, subjectY);
+        const Image soft = softened(scene);
         out = Image(width, height);
         const float edge = w * 0.008f;
         for (int y = 0; y < height; ++y) {
             for (int x = 0; x < width; ++x) {
                 const auto row = static_cast<float>(y - from);
                 if (row >= 0 && y - from < band) {
-                    put(out, x, y, pixel(view, x, y - from));
+                    put(out, x, y, pixel(scene, x, y - from));
                 } else if (row >= -edge && row < static_cast<float>(band) + edge) {
                     put(out, x, y, rgb(brand.primary));
                 } else {
@@ -716,17 +784,17 @@ Image composeThumbnail(ThumbnailDesign design, std::span<const ThumbnailShot> sh
             }
         }
     } else {
-        out = developed(shot, cropAround(shot, width, height, 1.0f, 0.5f, 0.66f), width, height, brand, 0.5f, subjectX, subjectY);
+        out = view(0, width, height, 1.0f, 0.5f, 0.66f, 0.5f, subjectX, subjectY);
     }
     if (!words.empty()) {
-        const Block block = stacked(rasterizer, words, brand, w * (wide ? 0.56f : 0.84f), h * (wide ? 0.34f : phone ? 0.19f : 0.26f), phone ? 3 : 2, error);
-        if (block.lines.empty()) return {};
-        if (!phone) shadeSide(out, 0, 0, 0.12f, 0.55f, 0.72f);
+        const Block text = block(w * (wide ? 0.56f : 0.84f), h * (wide ? 0.34f : phone ? 0.19f : 0.26f), phone ? 3 : 2);
+        if (text.lines.empty()) return {};
+        if (!phone) shadeSide(out, 0, 0, 0.12f, 0.55f, 0.72f * shaded);
         // Clear of the subject: over the emptier side.
-        const float x = wide ? (subjectX >= 0.5f ? w * 0.045f : w * 0.955f - block.width) : (w - block.width) / 2.0f;
-        drawBlock(out, block, x, phone ? h * 0.345f - block.height : h * 0.07f, wide ? (subjectX >= 0.5f ? 0.0f : 1.0f) : 0.5f, brand);
+        const float x = wide ? (subjectX >= 0.5f ? w * 0.045f : w * 0.955f - text.width) : (w - text.width) / 2.0f;
+        placeWords(out, text, x, phone ? h * 0.345f - text.height : h * 0.07f, wide ? (subjectX >= 0.5f ? 0.0f : 1.0f) : 0.5f);
     }
-    return out;
+    return done(std::move(out));
 }
 
 }  // namespace tbr::graphics
