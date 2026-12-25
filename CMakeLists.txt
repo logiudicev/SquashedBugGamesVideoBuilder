@@ -49,7 +49,7 @@ if(NOT DEFINED VCPKG_INSTALLED_DIR)
 endif()
 
 project(TBRTrailerStudio
-  VERSION 0.9.2
+  VERSION 0.10.0
   DESCRIPTION "Automated promo and trailer studio for Titans: Blood Rage"
   LANGUAGES C CXX)
 
@@ -203,7 +203,9 @@ add_library(tbr_graphics STATIC
   src/graphics/BoxArt.cpp
   src/graphics/BoxArt.hpp
   src/graphics/TextRaster.cpp
-  src/graphics/TextRaster.hpp)
+  src/graphics/TextRaster.hpp
+  src/graphics/Thumbnail.cpp
+  src/graphics/Thumbnail.hpp)
 target_link_libraries(tbr_graphics
   PUBLIC tbr_core tbr_media
   PRIVATE tbr_warnings Freetype::Freetype harfbuzz::harfbuzz)
@@ -231,7 +233,9 @@ add_library(tbr_render STATIC
   src/render/PreviewSound.cpp
   src/render/PreviewSound.hpp
   src/render/ProjectRenderer.cpp
-  src/render/ProjectRenderer.hpp)
+  src/render/ProjectRenderer.hpp
+  src/render/ThumbnailMaker.cpp
+  src/render/ThumbnailMaker.hpp)
 target_link_libraries(tbr_render
   PUBLIC tbr_core tbr_media tbr_graphics tbr_audio bgfx::bgfx bgfx::bx SDL3::SDL3
   PRIVATE tbr_warnings)
@@ -322,6 +326,7 @@ add_executable(tbr_studio
   src/app/Editor.cpp
   src/app/SoundPictures.cpp
   src/app/SpotlightPanel.cpp
+  src/app/ThumbnailPanel.cpp
   src/app/DevLogPanel.cpp
   src/app/SpeechModel.cpp
   src/app/SpeechModel.hpp
@@ -383,6 +388,7 @@ if(TBR_BUILD_TESTS)
     tests/test_timeline_edits.cpp
     tests/test_beat_tracker.cpp
     tests/test_box_art.cpp
+    tests/test_thumbnail.cpp
     tests/test_brand_config.cpp
     tests/test_cover_up.cpp
     tests/test_cube_lut.cpp
@@ -434,7 +440,8 @@ if(TBR_BUILD_TESTS)
     tests/gpu/test_export_queue.cpp
     tests/gpu/test_make_all.cpp
     tests/gpu/test_preview_sound.cpp
-    tests/gpu/test_project_renderer.cpp)
+    tests/gpu/test_project_renderer.cpp
+    tests/gpu/test_thumbnail_maker.cpp)
   # The export test launches the application itself.
   add_dependencies(tbr_gpu_tests tbr_studio)
   target_link_libraries(tbr_gpu_tests PRIVATE tbr_render tbr_warnings Catch2::Catch2)

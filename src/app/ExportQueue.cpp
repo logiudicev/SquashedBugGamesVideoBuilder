@@ -109,25 +109,30 @@ fs::path thumbnailFileName(const fs::path& folder, const Project& project, const
     }
 }
 
-std::string ExportQueue::addThumbnail(const Project& project, const fs::path& folder) {
+fs::path thumbnailFolderName(const fs::path& folder, const Project& project, const std::string& prefix, const std::vector<fs::path>& promised) {
+    const std::string stem = prefix + "_" + safeName(project.name) + "_thumbnails_v";
+    std::error_code ec;
+    for (int version = 1;; ++version) {
+        fs::path candidate = folder / pathFromUtf8(stem + std::format("{:02}", version));
+        if (std::find(promised.begin(), promised.end(), candidate) == promised.end() && !fs::exists(candidate, ec)) return candidate;
+    }
+}
+
+std::string ExportQueue::addThumbnails(const Project& project, const std::string& cutId, const fs::path& folder, int set, long long frame) {
+    if (std::string missing = missingForCut(project, cutId); !missing.empty()) return missing;
     std::error_code ec;
     fs::create_directories(folder, ec);
     if (ec) return "cannot create the folder " + pathToUtf8(folder) + ": " + ec.message();
     ExportJob job;
-    job.label = "Box-art thumbnail";
-    job.thumbnail = true;
-    job.output = thumbnailFileName(folder, project, filePrefix(project));
-    // Two thumbnails queued together must not pick the same name.
-    for (const ExportJob& other : jobs_) {
-        if (other.thumbnail && other.output == job.output &&
-            (other.state == ExportJob::State::Waiting || other.state == ExportJob::State::Running)) {
-            return {};  // one is already on its way
-        }
-    }
-    if (!project.brandOverrides.empty()) {
-        job.snapshot = folder / pathFromUtf8(".tbr_export_" + std::to_string(++snapshotCounter_) + "_" + std::to_string(SDL_GetTicks()) + ".tbrproj");
-        if (auto error = saveProject(project, job.snapshot)) return *error;
-    }
+    job.snapshot = folder / pathFromUtf8(".tbr_export_" + std::to_string(++snapshotCounter_) + "_" + std::to_string(SDL_GetTicks()) + ".tbrproj");
+    if (auto error = saveProject(project, job.snapshot)) return *error;
+    job.label = "Thumbnails";
+    if (const Cut* cut = project.findCut(cutId); cut && project.cuts.size() > 1) job.label = cut->name + ": thumbnails";
+    job.thumbnails = true;
+    job.thumbnailSet = set;
+    job.thumbnailFrame = frame;
+    job.cutId = cutId;
+    job.output = thumbnailFolderName(folder, project, filePrefix(project), promisedFiles());
     jobs_.push_back(std::move(job));
     return {};
 }
@@ -236,11 +241,11 @@ void ExportQueue::startNext() {
         if (job.stillFrame >= 0) {
             args.insert(args.end(), {"--still", std::to_string(job.stillFrame)});
         }
-        if (job.thumbnail) {
-            args = {pathToUtf8(program), "thumbnail", pathToUtf8(job.output), "--root", pathToUtf8(root_),
-                    "--brand",           pathToUtf8(brandFile_), "--background"};
-            // The project's own brand values (another game's title, say) are in its snapshot.
-            if (!job.snapshot.empty()) args.insert(args.end(), {"--project", pathToUtf8(job.snapshot)});
+        if (job.thumbnails) {
+            args = {pathToUtf8(program), "thumbnails", pathToUtf8(job.snapshot), pathToUtf8(job.output), "--cut", cutId,
+                    "--set", std::to_string(job.thumbnailSet + 1), "--root", pathToUtf8(root_), "--brand", pathToUtf8(brandFile_),
+                    "--backend", backend_, "--background"};
+            if (job.thumbnailFrame >= 0) args.insert(args.end(), {"--frame", std::to_string(job.thumbnailFrame)});
         }
         std::vector<const char*> argv;
         for (const std::string& arg : args) argv.push_back(arg.c_str());

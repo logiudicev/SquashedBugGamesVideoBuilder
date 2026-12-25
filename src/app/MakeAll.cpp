@@ -79,7 +79,7 @@ int makeAll(const MakeAllOptions& options) {
     const std::string name = !options.name.empty() ? options.name : pathToUtf8(folder.filename());
     const fs::path projectFile = folder / pathFromUtf8((name.empty() ? std::string("trailer") : name) + ".tbrproj");
     const int variations = std::clamp(options.variations, 1, 20);
-    const int steps = 1 + variations * (1 + static_cast<int>(presets.size())) + (options.thumbnail ? 1 : 0);
+    const int steps = 1 + variations * (1 + static_cast<int>(presets.size())) + (options.thumbnail ? 2 : 0);
     int step = 0;
     const auto announce = [&](const std::string& what) {
         std::printf("\n[%d/%d] %s\n", ++step, steps, what.c_str());
@@ -139,6 +139,15 @@ int makeAll(const MakeAllOptions& options) {
     }
     const Project& project = *lastProject;
     if (options.thumbnail) {
+        announce("Making thumbnails for YouTube, TikTok, Reels, Shorts and Instagram");
+        const fs::path set = thumbnailFolderName(folder, project, options.filePrefix);
+        arguments = {"thumbnails", pathToUtf8(projectFile), pathToUtf8(set)};
+        append(arguments, options.commonArgs);
+        if (runSelf(arguments) == 0) {
+            written.push_back(set);
+        } else {
+            ++failures;
+        }
         announce("Drawing the box-art thumbnail");
         const fs::path output = thumbnailFileName(folder, project, options.filePrefix);
         arguments = {"thumbnail", pathToUtf8(output)};
@@ -156,7 +165,7 @@ int makeAll(const MakeAllOptions& options) {
     for (const fs::path& file : projects) {
         std::printf("  %s  (open it in tbr_studio to adjust the edit)\n", pathToUtf8(file.filename()).c_str());
     }
-    if (failures > 0) std::fprintf(stderr, "%d of %d outputs failed.\n", failures, static_cast<int>(presets.size()) * variations + (options.thumbnail ? 1 : 0));
+    if (failures > 0) std::fprintf(stderr, "%d of %d outputs failed.\n", failures, static_cast<int>(presets.size()) * variations + (options.thumbnail ? 2 : 0));
     return failures > 0 ? 1 : 0;
 }
 

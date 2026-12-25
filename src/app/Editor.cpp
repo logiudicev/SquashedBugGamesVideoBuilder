@@ -230,6 +230,7 @@ Editor::~Editor() {
     autoEdit_.cancel = true;
     if (autoEdit_.worker.joinable()) autoEdit_.worker.join();
     exports_.cancelAll();
+    openThumbnails({});
     rememberPreferences();
     sound_.unload();
     audio_.stop();
@@ -3283,8 +3284,10 @@ void Editor::exportBody() {
     if (session_.project().cuts.size() > 1) {
         ImGui::Checkbox(std::format("Every cut ({}), not only \"{}\"", session_.project().cuts.size(), session_.cut().name).c_str(), &exportAllCuts_);
     }
-    ImGui::Checkbox("Box-art thumbnail (PNG)", &exportThumbnail_);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("A 1280 x 720 picture of the game as a big-box release,\nmade from the brand profile, for video thumbnails and posts.");
+    ImGui::Checkbox("Thumbnails", &exportThumbnail_);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Seven different ones from the video's best moments, each for YouTube,\nTikTok, Reels and Shorts, Instagram, and square.");
+    ImGui::SameLine();
+    if (ImGui::SmallButton("See and change...")) showThumbnails_ = true;
     const fs::path folder = exportFolder_.empty() ? defaultExportFolder() : exportFolder_;
     {
         // The end of a long path is the part that tells folders apart, and
@@ -3336,7 +3339,7 @@ void Editor::exportBody() {
         } else {
             error = exports_.add(session_.project(), session_.cut().id, chosen, folder, exportDraft_);
         }
-        if (error.empty() && exportThumbnail_) error = exports_.addThumbnail(session_.project(), folder);
+        if (error.empty() && exportThumbnail_) error = exports_.addThumbnails(session_.project(), session_.cut().id, folder);
         if (!error.empty()) status(error, true);
     }
     ImGui::SameLine();
@@ -3486,6 +3489,8 @@ void Editor::makePanel() {
     ImGui::Separator();
     if (ImGui::Button("Cards and text...", ImVec2(-FLT_MIN, 0))) showCards_ = true;
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("The opening card, the music credit, the text cards\nbetween shots and the end card.");
+    if (ImGui::Button("Thumbnails...", ImVec2(-FLT_MIN, 0))) showThumbnails_ = true;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Pictures for YouTube, TikTok, Reels, Shorts and Instagram,\nfrom the video's best moments.");
     if (ImGui::Button("Look and sound...", ImVec2(-FLT_MIN, 0))) showBrand_ = true;
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("For every project: logos, colors, fonts, card backgrounds,\nyour own impacts, risers and whooshes, calls to action.");
     if (ImGui::Button("Fine-tune in the full editor", ImVec2(-FLT_MIN, 0))) {
@@ -4141,6 +4146,7 @@ void Editor::menuBar(const char* rendererName, bool& quit) {
             layoutBuilt_ = false;
         }
         ImGui::MenuItem("Cards and text...", nullptr, &showCards_);
+        ImGui::MenuItem("Thumbnails...", nullptr, &showThumbnails_);
         if (ImGui::MenuItem("Reset layout")) layoutBuilt_ = false;
         ImGui::MenuItem("System check", nullptr, &showChecks_);
         ImGui::MenuItem("Keyboard and mouse shortcuts", "F1", &showShortcuts_);
@@ -4501,6 +4507,7 @@ void Editor::frame(const char* rendererName, bool& quit) {
         if (showBrand_) brandPanel();
     }
     if (showCards_) cardsWindow();
+    if (showThumbnails_) thumbnailWindow();
     saveBrandWhenChanged();
     // Undo, opening a project or a new one can change the project's own brand values.
     if (!brandChanged_ && session_.project().brandOverrides != brandApplied_) remakeBrand();

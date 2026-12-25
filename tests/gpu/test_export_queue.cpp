@@ -107,9 +107,10 @@ TEST_CASE("exports run in the background, report progress and can be canceled", 
     for (const auto& entry : fs::directory_iterator(dir / "out")) leftovers += entry.path().extension() == ".tbrproj";
     CHECK(leftovers == 0);
 
-    // The box-art thumbnail is written next to the movies.
-    REQUIRE(queue.addThumbnail(project, dir / "out").empty());
-    CHECK(queue.jobs().back().output.filename() == "TBR_Queue-test-demo_thumbnail_v01.png");
+    // A set of thumbnails is written next to the movies; two queued together never share a folder.
+    CHECK(thumbnailFolderName(dir / "out", project, "X", {dir / "out" / "X_Queue-test-demo_thumbnails_v01"}).filename() == "X_Queue-test-demo_thumbnails_v02");
+    REQUIRE(queue.addThumbnails(project, "main", dir / "out").empty());
+    CHECK(queue.jobs().back().output.filename() == "TBR_Queue-test-demo_thumbnails_v01");
     for (int i = 0; i < 6000 && queue.busy(); ++i) {
         queue.update();
         SDL_Delay(20);
@@ -118,9 +119,9 @@ TEST_CASE("exports run in the background, report progress and can be canceled", 
     REQUIRE(queue.jobs().back().state == ExportJob::State::Done);
     {
         std::string imageError;
-        const media::Image thumbnail = media::loadImage(queue.jobs().back().output, imageError);
-        CHECK(thumbnail.width == 1280);
-        CHECK(thumbnail.height == 720);
+        const media::Image thumbnail = media::loadImage(queue.jobs().back().output / "youtube-A-big-hit.jpg", imageError);
+        CHECK(thumbnail.width == 3840);
+        CHECK(thumbnail.height == 2160);
     }
 
     // One frame at full size, as a picture.

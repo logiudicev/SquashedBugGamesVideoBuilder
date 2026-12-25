@@ -1253,6 +1253,20 @@ bool EditSession::setMoreMusic(const std::vector<fs::path>& files) {
     return commit();
 }
 
+bool EditSession::setThumbnailWords(const std::string& words, bool coalesce) {
+    if (project_.thumbnailWords == words) return true;
+    begin("Change the thumbnail words", coalesce);
+    project_.thumbnailWords = words;
+    return commit();
+}
+
+bool EditSession::setClickbaitWords(const std::string& words, bool coalesce) {
+    if (project_.clickbaitWords == words) return true;
+    begin("Change the clickbait words", coalesce);
+    project_.clickbaitWords = words;
+    return commit();
+}
+
 bool EditSession::setMusicCrossfade(double seconds, bool coalesce) {
     if (project_.musicCrossfadeSeconds == seconds) return true;
     begin("Change the crossfade", coalesce);

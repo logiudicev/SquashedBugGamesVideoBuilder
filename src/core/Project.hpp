@@ -716,6 +716,9 @@ struct Project {
     bool gameHitsOnly = true;
     Time musicIn{};                  ///< Where in the track the edit starts.
     MusicCredit musicCredit;
+    /// The large words on its thumbnails; empty: from the brand's callouts.
+    std::string thumbnailWords;
+    std::string clickbaitWords;      ///< Those on the clickbait ones; empty: a line of the program's own.
     EditChoices edit;
     std::vector<ProjectSource> sources;
     std::vector<ProjectSound> sounds;  ///< The user's own effect sounds; may be empty.

@@ -33,6 +33,7 @@
 #include "media/ImageFile.hpp"
 #include "render/GpuDevice.hpp"
 #include "render/ProjectRenderer.hpp"
+#include "render/ThumbnailMaker.hpp"
 #include "version.hpp"
 
 #include <CLI/CLI.hpp>
@@ -302,7 +303,7 @@ int main(int argc, char** argv) {
     makeCommand->add_option("--presets", makePresets, "Formats to render, separated by commas (default: every shape at 1080p)");
     makeCommand->add_flag("--4k", make.fourK, "Render every shape at 4K instead of 1080p");
     makeCommand->add_flag("--draft", make.draft, "Encode fast instead of at master quality");
-    makeCommand->add_flag("--no-thumbnail", makeNoThumbnail, "Do not write the box-art thumbnail");
+    makeCommand->add_flag("--no-thumbnail", makeNoThumbnail, "Do not write thumbnails");
     makeCommand->add_option("--headline", make.headline, "Words beside the box on the thumbnail; use | for a new line");
     makeCommand->add_option("--song", makeSong, "Song title for the on-screen music credit (default: from the music file's name)");
     makeCommand->add_option("--artist", makeArtist, "Artist for the music credit");
@@ -342,6 +343,21 @@ int main(int argc, char** argv) {
         ->check(CLI::Range(-60.0, 60.0))
         ->capture_default_str();
 
+    // tbr_studio thumbnails <project> <folder> ...
+    std::string setProject, setFolder, setCut, setWords;
+    int setNumber = 1;
+    std::int64_t setFrame = -1;
+    std::vector<std::string> setPlaces;
+    CLI::App* setCommand = cli.add_subcommand(
+        "thumbnails", "Make a set of thumbnails and covers from a project's best moments: YouTube, TikTok, Reels, Shorts, Instagram, square");
+    setCommand->add_option("project", setProject, "The .tbrproj file")->required();
+    setCommand->add_option("folder", setFolder, "Folder to write them to")->required();
+    setCommand->add_option("--cut", setCut, "Which cut to take them from (default: the first)");
+    setCommand->add_option("--words", setWords, "Words for the designs that have them (default: from the brand's callouts); use | for a new line");
+    setCommand->add_option("--set", setNumber, "1: the best moments, 2: the next best, and so on")->check(CLI::Range(1, 1000))->capture_default_str();
+    setCommand->add_option("--frame", setFrame, "Use this frame of the cut instead of choosing one");
+    setCommand->add_option("--place", setPlaces, "Only for: youtube, tiktok-reels-shorts, instagram-post or square (may be given more than once)");
+
     CLI::App* renderCommand = cli.add_subcommand("render", "Render a cut of a project to a movie, or one frame to a PNG");
     renderCommand->add_option("project", renderProject, "The .tbrproj file")->required();
     renderCommand->add_option("output", renderOutput, "File to write: .mp4, .mov with --prores, or .png with --still")
@@ -359,7 +375,7 @@ int main(int argc, char** argv) {
                             "Print progress as lines (\"progress 0.42\") on standard output, for other programs to read");
     renderCommand->add_option("--encoder", renderEncoder, "Force an H.264 encoder, e.g. h264_nvenc");
     bool background = false;
-    for (CLI::App* command : {renderCommand, thumbCommand}) {
+    for (CLI::App* command : {renderCommand, thumbCommand, setCommand}) {
         command->add_flag("--background", background,
                           "Run at low priority, so the computer stays responsive (the editor's exports use this)");
     }
@@ -1049,6 +1065,47 @@ int main(int argc, char** argv) {
             return 1;
         }
         std::printf("Wrote %s (%d x %d)\n", thumbOutput.c_str(), image.width, image.height);
+        return 0;
+    }
+
+    if (*setCommand) {
+        const auto resourceRoot = tbr::findResourceRoot(tbr::pathFromUtf8(rootText));
+        const tbr::ProjectLoadResult loaded = tbr::loadProject(tbr::pathFromUtf8(setProject));
+        if (!loaded.ok()) {
+            std::fprintf(stderr, "%s\n", loaded.error.c_str());
+            return 1;
+        }
+        const tbr::BrandLoadResult brand = projectBrand(brandFileFor(brandText, resourceRoot), &*loaded.project);
+        if (!brand.ok()) {
+            std::fprintf(stderr, "%s\n", brand.error.c_str());
+            return 1;
+        }
+        tbr::HeadlessGpu headless;
+        if (const std::string error = headless.start(backend); !error.empty()) {
+            std::fprintf(stderr, "%s\n", error.c_str());
+            return 1;
+        }
+        tbr::ThumbnailOptions options;
+        options.cutId = setCut;
+        options.folder = tbr::pathFromUtf8(setFolder);
+        options.words = setWords;
+        std::replace(options.words.begin(), options.words.end(), '|', '\n');
+        options.set = setNumber - 1;
+        options.frame = setFrame;
+        options.places = setPlaces;
+        options.progress = [](double done) {
+            std::printf("progress %.2f\n", done);
+            std::fflush(stdout);
+            return true;
+        };
+        const tbr::ThumbnailSet made = tbr::makeThumbnails(*loaded.project, *brand.config, options);
+        for (const std::string& warning : made.warnings) std::fprintf(stderr, "warning: %s\n", warning.c_str());
+        if (!made.error.empty()) {
+            std::fprintf(stderr, "%s\n", made.error.c_str());
+            tbr::log::toFile(tbr::log::Level::Error, "thumbnails failed: " + made.error);
+            return 1;
+        }
+        for (const tbr::ThumbnailFile& file : made.files) std::printf("Wrote %s\n", tbr::pathToUtf8(file.file).c_str());
         return 0;
     }
 
