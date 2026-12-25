@@ -230,6 +230,7 @@ Editor::~Editor() {
     autoEdit_.cancel = true;
     if (autoEdit_.worker.joinable()) autoEdit_.worker.join();
     exports_.cancelAll();
+    finishThumbnails();
     openThumbnails({});
     rememberPreferences();
     sound_.unload();
@@ -4450,6 +4451,7 @@ void Editor::frame(const char* rendererName, bool& quit) {
         }
     }
     exports_.update();
+    thumbnailWork();
     // Checked a few times a second; written only when something changed.
     if (SDL_GetTicks() - lastPreferencesTicks_ > 300) {
         lastPreferencesTicks_ = SDL_GetTicks();

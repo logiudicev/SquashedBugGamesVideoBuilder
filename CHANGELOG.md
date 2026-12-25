@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.11.0
+
+New:
+- **Every thumbnail can be changed.** Click one in View > Thumbnails..., then drag its circles, arrow, words or the picture itself. Scroll over a part to resize it.
+- Each picture also has its own words, zoom, brightness and color, and a strip of other moments to choose from. "Back to automatic" undoes the lot.
+- Changes are saved by themselves, and are still there to go on with after a restart.
+- Arrows go back to earlier sets.
+
+Changed:
+- Typing new words redraws the set that is shown.
+- The magnifier shows exactly what its small circle is around, and aims higher.
+
+Fixed:
+- "Other moments" made the same pictures again when a video had fewer than twelve shots.
+
 ## 0.10.0
 
 New:

@@ -99,6 +99,10 @@ private:
 [[nodiscard]] std::filesystem::path thumbnailFileName(const std::filesystem::path& folder, const Project& project,
                                                       const std::string& prefix);
 
+/// What the names of a project's thumbnail folders start with, and those there are, oldest first.
+[[nodiscard]] std::string thumbnailFolderStem(const Project& project, const std::string& prefix);
+[[nodiscard]] std::vector<std::filesystem::path> thumbnailFolders(const std::filesystem::path& folder, const std::string& stem);
+
 /// "<prefix>_<project>_thumbnails_v01": a folder name not already used in
 /// `folder`, nor by one of `promised`.
 [[nodiscard]] std::filesystem::path thumbnailFolderName(const std::filesystem::path& folder, const Project& project, const std::string& prefix,

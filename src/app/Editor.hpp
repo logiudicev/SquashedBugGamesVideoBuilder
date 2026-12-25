@@ -18,6 +18,7 @@
 #include "media/MediaInfo.hpp"
 #include "render/PreviewSound.hpp"
 #include "render/ProjectRenderer.hpp"
+#include "render/ThumbnailMaker.hpp"
 
 #include <SDL3/SDL_dialog.h>
 #include <functional>
@@ -25,6 +26,7 @@
 #include <algorithm>
 #include <imgui.h>
 
+#include <future>
 #include <map>
 #include <memory>
 #include <atomic>
@@ -71,7 +73,7 @@ public:
     /// window only needs redrawing when something is clicked or typed.
     /// Gaps in the preview's sound so far (see AudioOutput::underruns).
     [[nodiscard]] std::int64_t soundGaps() const { return audio_.underruns(); }
-    [[nodiscard]] bool animating() const { return playing_ || markerPlaying_ || suggestion_ || hearing_ || download_ || autoEditWanted_ || choicesRemake_ || cardsRemake_ || spotlightRemake_ || autoEdit_.running.load() || exports_.busy(); }
+    [[nodiscard]] bool animating() const { return playing_ || markerPlaying_ || suggestion_ || hearing_ || download_ || autoEditWanted_ || choicesRemake_ || cardsRemake_ || spotlightRemake_ || autoEdit_.running.load() || exports_.busy() || thumbnailChanged_ || thumbnailRedraw_ || thumbnailWriter_.valid() || !thumbnailsToWrite_.empty(); }
 
     [[nodiscard]] const BrandConfig* brand() const { return brand_.ok() ? &*brand_.config : nullptr; }
     [[nodiscard]] std::string windowTitle() const;
@@ -365,19 +367,40 @@ private:
     BrandLoadResult& editedBrand() { return brandForProject_ ? brand_ : globalBrand_; }
     /// Makes brand_ from the profile and the project's own values.
     void remakeBrand();
-    /// The thumbnails window: a set at a time, with every picture shown.
+    /// The thumbnails window: a set at a time with every picture shown, and one of them opened to change it.
     struct ThumbnailView {
-        std::filesystem::path file;
         bgfx::TextureHandle texture = BGFX_INVALID_HANDLE;
+        bool stale = true;        // the file is newer than the texture
         bool failed = false;
     };
     void thumbnailWindow();
+    void thumbnailGrid(float em);
+    void thumbnailEditor(float em);
+    void thumbnailWork();                                      // every frame, open or not: finished sets, pictures to write
     void openThumbnails(const std::filesystem::path& folder);  // shows a finished set; empty: none
+    void editThumbnail(int picture);                           // -1: back to all of them
+    void commitThumbnail();                                    // keeps what was changed and has the picture written
+    void writeThumbnail(std::size_t picture);
+    void finishThumbnails();                                   // waits for every picture to be written
     bool showThumbnails_ = false;
-    std::vector<ThumbnailView> thumbnailViews_;
-    std::filesystem::path thumbnailFolder_;
-    int thumbnailSet_ = 0;
+    ThumbnailAlbum album_;
+    std::vector<ThumbnailView> thumbnailViews_;                // one for each of the album's pictures
+    std::vector<std::filesystem::path> thumbnailSets_;         // this project's, oldest first
+    std::string thumbnailStem_;                                // which project they are of
+    std::filesystem::path thumbnailMade_;                      // the newest set made in this run
     int thumbnailPlace_ = 0;
+    int editedThumbnail_ = -1;
+    bool thumbnailChanged_ = false;                            // since it was last kept
+    bool thumbnailRedraw_ = false;
+    Uint64 thumbnailChangedAt_ = 0;
+    bgfx::TextureHandle editedTexture_ = BGFX_INVALID_HANDLE;
+    graphics::ThumbnailHandles thumbnailHandles_;
+    int thumbnailDrag_ = -1;
+    std::vector<media::Image> momentPictures_;                 // smaller ones, to draw while editing
+    std::vector<bgfx::TextureHandle> momentTextures_;
+    std::vector<std::size_t> thumbnailsToWrite_;
+    std::size_t thumbnailWriting_ = 0;
+    std::future<std::string> thumbnailWriter_;
     bool showBrand_ = false;   // the simple screen: the brand settings as a window of their own
     bool fullEditor_ = false;  // false: the simple screen; true: timeline, inspector and the rest
     void makePanel();          // the simple screen's one panel: footage, the edit, export

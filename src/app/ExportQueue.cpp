@@ -109,8 +109,27 @@ fs::path thumbnailFileName(const fs::path& folder, const Project& project, const
     }
 }
 
+std::string thumbnailFolderStem(const Project& project, const std::string& prefix) { return prefix + "_" + safeName(project.name) + "_thumbnails_v"; }
+
+std::vector<fs::path> thumbnailFolders(const fs::path& folder, const std::string& stem) {
+    std::vector<std::pair<long, fs::path>> found;
+    std::error_code ec;
+    for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = pathToUtf8(it->path().filename());
+        if (name.rfind(stem, 0) != 0 || name.size() == stem.size() || name.size() > stem.size() + 9) continue;
+        const std::string number = name.substr(stem.size());
+        std::error_code missing;
+        if (number.find_first_not_of("0123456789") != std::string::npos || !fs::exists(it->path() / "thumbnails.json", missing)) continue;
+        found.emplace_back(std::strtol(number.c_str(), nullptr, 10), it->path());
+    }
+    std::sort(found.begin(), found.end());
+    std::vector<fs::path> out;
+    for (auto& [number, path] : found) out.push_back(std::move(path));
+    return out;
+}
+
 fs::path thumbnailFolderName(const fs::path& folder, const Project& project, const std::string& prefix, const std::vector<fs::path>& promised) {
-    const std::string stem = prefix + "_" + safeName(project.name) + "_thumbnails_v";
+    const std::string stem = thumbnailFolderStem(project, prefix);
     std::error_code ec;
     for (int version = 1;; ++version) {
         fs::path candidate = folder / pathFromUtf8(stem + std::format("{:02}", version));
